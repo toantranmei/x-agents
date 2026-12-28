@@ -43,4 +43,4 @@ Both live in GitHub Secrets. GitHub cannot show a secret again, so keep a copy i
 
 The Windows service runs with system rights while the app sits in a folder the user can change. The service therefore trusts no file there: it checks the signature and hash of `may-nha.exe` itself before copying it.
 
-There is no paid Apple or Microsoft certificate yet. This only affects the first install, when Windows shows SmartScreen and macOS blocks files downloaded in a browser.
+There is no paid Apple or Microsoft certificate yet. Files downloaded in a browser therefore show a warning at the first install. `scripts/install.ps1` and `scripts/install.sh` avoid it, because files fetched from the command line are not marked as coming from the web. Windows machines with Smart App Control turned on still refuse the app.

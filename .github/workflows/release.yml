@@ -239,15 +239,22 @@ jobs:
           P
           X_AGENTS_GOI="$PWD/goi-win" cargo build --release -p x-agents-setup --target x86_64-pc-windows-gnu
           cp target/x86_64-pc-windows-gnu/release/x-agents-setup.exe ra/x-agents-setup.exe
-          sed "s|@NOI@|$GITHUB_REPOSITORY|g" scripts/install.sh > ra/install.sh
+          scripts/fill-installers.sh "$GITHUB_REPOSITORY" "$BAN" ra
       - name: Publish
         run: |
           {
             cat ghi-day-du.md
-            printf '\n## Install\n\n**Windows 10, 11:** download and open `x-agents-setup.exe`.\n\n**macOS (Apple silicon):**\n\n```sh\ncurl -fsSL https://github.com/%s/releases/latest/download/install.sh | sh\n```\n\nAlready installed? The app updates itself.\n' "$GITHUB_REPOSITORY"
+            printf '\n## Install\n\n**Windows 10, 11**, in PowerShell:\n\n```powershell\nirm https://github.com/%s/releases/latest/download/install.ps1 | iex\n```\n\n**macOS (Apple silicon)**, in Terminal:\n\n```sh\ncurl -fsSL https://github.com/%s/releases/latest/download/install.sh | sh\n```\n\nYou can also download `x-agents-setup.exe` or the `.dmg`. Already installed? The app updates itself.\n' "$GITHUB_REPOSITORY" "$GITHUB_REPOSITORY"
           } > trang.md
           # Upload to a draft first, so no one ever sees a release with files missing.
           # A run that failed halfway leaves its draft behind.
           gh release delete "v$BAN" --yes 2>/dev/null || true
           gh release create "v$BAN" --target "$GITHUB_SHA" --draft --title "x-agents $BAN" --notes-file trang.md ra/* goi/*
           gh release edit "v$BAN" --draft=false --latest
+
+  try:
+    name: Try the installers
+    needs: phat
+    permissions:
+      contents: read
+    uses: ./.github/workflows/installers.yml

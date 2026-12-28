@@ -22,26 +22,32 @@ Git worktree, terminal vẫn sống khi đóng cửa sổ, và cả máy kia c�
 
 ## Cài
 
-| Máy | Cách cài |
-|---|---|
-| **Windows 10, 11** (x64) | Tải rồi mở [x-agents-setup.exe](https://github.com/toantranmei/x-agents/releases/latest/download/x-agents-setup.exe) |
-| **Mac chip M** | Chạy lệnh dưới đây trong Terminal |
-| **Linux**, Mac Intel | [Tự build](#tự-build) |
+**Windows 10, 11** (x64), mở PowerShell rồi chạy:
+
+```powershell
+irm https://github.com/toantranmei/x-agents/releases/latest/download/install.ps1 | iex
+```
+
+**Mac chip M**, chạy trong Terminal:
 
 ```sh
 curl -fsSL https://github.com/toantranmei/x-agents/releases/latest/download/install.sh | sh
 ```
 
+Linux và Mac Intel thì [tự build](#tự-build).
+
 Cài một lần thôi. Từ đó x-agents tự tìm bản mới mỗi 6 tiếng, chỉ tải phần đã đổi, và cài mà không dừng terminal nào.
 
 <details>
-<summary>Lần cài đầu Windows hoặc macOS hiện cảnh báo</summary>
+<summary>Muốn tải file về cài?</summary>
 <br>
 
-App chưa có chứng chỉ trả phí của Microsoft và Apple. Mọi bản cập nhật vẫn được kiểm chữ ký ed25519 trước khi cài.
+App chưa có chứng chỉ trả phí của Microsoft và Apple, nên file tải bằng trình duyệt bị cảnh báo lần đầu. Hai lệnh trên thì không bị. Mọi bản cập nhật vẫn được kiểm chữ ký ed25519 trước khi cài.
 
-- **Windows:** ở bảng xanh SmartScreen, bấm *More info* rồi *Run anyway*.
-- **macOS:** cài bằng lệnh trên thì không bị hỏi. Tải [bản .dmg](https://github.com/toantranmei/x-agents/releases/latest/download/x-agents-mac-arm64.dmg) thì vào *Cài đặt hệ thống › Quyền riêng tư và bảo mật › Vẫn mở*.
+- **Windows:** mở [x-agents-setup.exe](https://github.com/toantranmei/x-agents/releases/latest/download/x-agents-setup.exe). Ở bảng xanh SmartScreen, bấm *More info* rồi *Run anyway*.
+- **macOS:** mở [bản .dmg](https://github.com/toantranmei/x-agents/releases/latest/download/x-agents-mac-arm64.dmg), rồi vào *Cài đặt hệ thống › Quyền riêng tư và bảo mật › Vẫn mở*.
+
+Windows 11 đang bật **Smart App Control** thì mọi app không có chữ ký đều bị chặn, cài cách nào cũng vậy.
 
 </details>
 

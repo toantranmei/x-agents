@@ -26,26 +26,32 @@ Git worktrees, terminals that outlive the window, and your other machine, in one
 
 ## Install
 
-| System | How |
-|---|---|
-| **Windows 10, 11** (x64) | Download and open [x-agents-setup.exe](https://github.com/toantranmei/x-agents/releases/latest/download/x-agents-setup.exe) |
-| **macOS** (Apple silicon) | Run the command below in Terminal |
-| **Linux**, Intel Macs | [Build from source](#build-from-source) |
+**Windows 10, 11** (x64), in PowerShell:
+
+```powershell
+irm https://github.com/toantranmei/x-agents/releases/latest/download/install.ps1 | iex
+```
+
+**macOS** (Apple silicon), in Terminal:
 
 ```sh
 curl -fsSL https://github.com/toantranmei/x-agents/releases/latest/download/install.sh | sh
 ```
 
+On Linux and Intel Macs, [build from source](#build-from-source).
+
 You install once. After that x-agents looks for a new version every six hours, downloads only what changed, and installs it without stopping your terminals.
 
 <details>
-<summary>Windows or macOS shows a warning on first install</summary>
+<summary>Prefer to download a file?</summary>
 <br>
 
-The app does not carry a paid Microsoft or Apple certificate yet. Every update is still checked against an ed25519 signature before it is installed.
+The app does not carry a paid Microsoft or Apple certificate yet, so files downloaded in a browser show a warning the first time. The commands above avoid it. Every update is still checked against an ed25519 signature before it is installed.
 
-- **Windows:** in the blue SmartScreen box, choose *More info*, then *Run anyway*.
-- **macOS:** the command above avoids the warning. If you use the [.dmg](https://github.com/toantranmei/x-agents/releases/latest/download/x-agents-mac-arm64.dmg), open *System Settings › Privacy & Security* and choose *Open Anyway*.
+- **Windows:** open [x-agents-setup.exe](https://github.com/toantranmei/x-agents/releases/latest/download/x-agents-setup.exe). In the blue SmartScreen box, choose *More info*, then *Run anyway*.
+- **macOS:** open the [.dmg](https://github.com/toantranmei/x-agents/releases/latest/download/x-agents-mac-arm64.dmg), then go to *System Settings › Privacy & Security* and choose *Open Anyway*.
+
+If Windows 11 has **Smart App Control** turned on, it blocks every unsigned app, whichever way you install.
 
 </details>
 
