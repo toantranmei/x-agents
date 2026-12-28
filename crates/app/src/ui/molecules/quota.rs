@@ -5,6 +5,7 @@ use crate::ui::tokens;
 use crate::ui::tokens::px;
 use gpui::{prelude::*, *};
 use x_agents_core::agents::Kind;
+use x_agents_lang::t;
 
 /// Một khung giờ, đủ để vẽ. Phần nào cũng tính từ 0 tới 1.
 pub struct Span {
@@ -112,9 +113,9 @@ pub fn quota_line(span: &Span) -> Div {
                 .items_baseline()
                 .gap_2()
                 .child(strong(span.name))
-                .child(note("làm mới sau"))
+                .child(note(t!("resets in")))
                 .child(div().flex_1().child(span.left.clone()))
-                .child(div().text_color(tone(span.used)).child(format!("đã dùng {}", percent(span.used)))),
+                .child(div().text_color(tone(span.used)).child(t!("{} used", percent(span.used)))),
         )
         .child(track(span, relative(1.).into(), px(8.)).mt_1())
         .child(div().relative().h(px(4.)).children(marks))

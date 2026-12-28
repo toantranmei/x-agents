@@ -2,7 +2,7 @@
 
 use crate::desk::{self, clip};
 use crate::office::Office;
-use crate::pipe::{self, Ask, Seen};
+use crate::pipe::{self, Ask};
 use crate::place::{self, TITLE, alarm, wide};
 use crate::service;
 use std::cell::RefCell;
@@ -18,6 +18,8 @@ use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::HiDpi::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
+use x_agents_lang::t;
+use x_agents_meet::Seen;
 use x_agents_meet::{Book, Host, View};
 
 const WIDTH: i32 = 460;
@@ -226,7 +228,7 @@ pub fn run() {
             null(),
         );
         if window.is_null() {
-            return alarm("Không mở được cửa sổ.");
+            return alarm(t!("Could not open the window."));
         }
         WINDOW.store(window as isize, Relaxed);
         let dark: i32 = 1;
@@ -501,66 +503,76 @@ fn draw(pen: &Pen, app: &mut App) {
     pen.text(&state, pen.rect(EDGE + 18, 50, INNER - 18, 23), Look { size: 14, ..SMALL });
 
     pen.fill(pen.rect(EDGE, 88, INNER, 176), color::PANEL, color::LINE, 14);
-    pen.text("Mã ghép máy", pen.rect(EDGE + 18, 98, 200, 24), SMALL);
+    pen.text(t!("Pairing code"), pen.rect(EDGE + 18, 98, 200, 24), SMALL);
     let code = pen.rect(EDGE, 126, INNER, 58);
     match &view.code {
         Some((text, until)) => {
             pen.text(text, code, Look { size: 40, bold: true, mono: true, align: DT_CENTER, ..PLAIN });
             let left = until.saturating_duration_since(Instant::now()).as_secs();
-            let left = format!("còn {}:{:02}", left / 60, left % 60);
+            let left = t!("{}:{:02} left", left / 60, left % 60);
             pen.text(&left, pen.rect(EDGE + 18, 98, INNER - 36, 24), Look { align: DT_RIGHT, ..SMALL });
         }
-        None => {
-            pen.text("đang tạo mã…", code, Look { size: 16, color: color::DIM, align: DT_CENTER, ..PLAIN })
-        }
+        None => pen.text(
+            t!("creating a code…"),
+            code,
+            Look { size: 16, color: color::DIM, align: DT_CENTER, ..PLAIN },
+        ),
     }
     let copied = app.copied.is_some_and(|at| at.elapsed() < Duration::from_secs(3));
     let half = (INNER - 36 - 10) / 2;
     if view.code.is_some() {
         button(
             pen.rect(EDGE + 18, 208, half, 38),
-            if copied { "Đã chép" } else { "Chép mã" },
+            if copied { t!("Copied") } else { t!("Copy this code") },
             Deed::Copy,
             true,
         );
-        button(pen.rect(EDGE + 28 + half, 208, half, 38), "Mã mới", Deed::Renew, false);
+        button(pen.rect(EDGE + 28 + half, 208, half, 38), t!("New code"), Deed::Renew, false);
     }
-    let how =
-        "Trên Mac: mở x-agents › Cài đặt › Điều khiển từ xa, nhập mã này rồi bấm Ghép. Mã chỉ dùng một lần.";
+    let how = t!("On the other machine: open x-agents › Settings › Remote machines, enter this \
+         code and choose Pair. Each code works once.");
     pen.text(how, pen.rect(EDGE, 276, INNER, 40), Look { align: DT_LEFT | DT_WORDBREAK, ..SMALL });
 
     pen.text(
-        "Máy được xem và điều khiển máy này",
+        t!("Machines that can view and control this one"),
         pen.rect(EDGE, 326, INNER, 24),
         Look { bold: true, ..PLAIN },
     );
     if view.peers.is_empty() {
-        pen.text("Chưa có máy nào.", pen.rect(EDGE, 352, INNER, 24), SMALL);
+        pen.text(t!("No machines yet."), pen.rect(EDGE, 352, INNER, 24), SMALL);
     }
     // Ghép nhiều hơn thì hiện những máy mới nhất.
     for (i, peer) in view.peers.iter().rev().take(3).enumerate() {
         let y = 354 + 36 * i as i32;
         let here = view.guest.as_ref() == Some(&peer.name);
         let name = if here {
-            format!("{} · {}", peer.name, if view.driven { "đang điều khiển" } else { "đang nối" })
+            format!("{} · {}", peer.name, if view.driven { t!("in control") } else { t!("connected") })
         } else {
             peer.name.clone()
         };
         let color = if here { color::GOOD } else { color::TEXT };
         pen.text(&name, pen.rect(EDGE, y, INNER - 70, 30), Look { color, ..PLAIN });
-        button(pen.rect(EDGE + INNER - 58, y + 1, 58, 28), "Bỏ", Deed::Forget(peer.id.clone()), false);
+        button(
+            pen.rect(EDGE + INNER - 58, y + 1, 58, 28),
+            t!("Remove"),
+            Deed::Forget(peer.id.clone()),
+            false,
+        );
     }
 
     let on = matches!(app.keeper, Keeper::Service(_));
     pen.fill(pen.rect(EDGE, 470, INNER, 1), color::LINE, color::LINE, 0);
-    pen.text("Dùng cả khi máy khoá", pen.rect(EDGE, 482, INNER, 24), Look { bold: true, ..PLAIN });
+    pen.text(t!("Use while locked"), pen.rect(EDGE, 482, INNER, 24), Look { bold: true, ..PLAIN });
     let (about, tint) = match &app.asking {
-        Some(Ok(())) => ("Đang chờ bạn trả lời hộp hỏi quyền của Windows…", color::CALLING),
+        Some(Ok(())) => (t!("Waiting for you to answer the Windows permission prompt…"), color::CALLING),
         Some(Err(e)) => (e.as_str(), color::DANGER),
-        None if app.keeper.is_old() => ("Dịch vụ đang chạy bản cũ hơn cửa sổ này.", color::CALLING),
-        None if on => ("Đang bật. Đóng cửa sổ này hay khởi động lại máy vẫn vào được.", color::DIM),
+        None if app.keeper.is_old() => {
+            (t!("The service runs an older version than this window."), color::CALLING)
+        }
+        None if on => (t!("On. Works after you close this window or restart the machine."), color::DIM),
         None => (
-            "Vào được màn hình khoá và sau khi khởi động lại. Mở tường lửa Windows cho riêng x-agents.",
+            t!("Reaches the lock screen and works after a restart. Opens the Windows \
+             firewall for x-agents only."),
             color::DIM,
         ),
     };
@@ -568,30 +580,32 @@ fn draw(pen: &Pen, app: &mut App) {
     pen.text(about, about_at, Look { color: tint, align: DT_LEFT | DT_WORDBREAK, ..SMALL });
     let place = pen.rect(EDGE + INNER - 100, 506, 100, 34);
     if app.keeper.is_old() {
-        button(place, "Cập nhật", Deed::TurnOn, true);
+        button(place, t!("Update"), Deed::TurnOn, true);
     } else if on {
-        button(place, "Tắt", Deed::TurnOff, false);
+        button(place, t!("Off"), Deed::TurnOff, false);
     } else {
-        button(place, "Bật", Deed::TurnOn, true);
+        button(place, t!("On"), Deed::TurnOn, true);
     }
     if on {
         let spare = desk::spare::is_installed(&service::spare_folder());
-        pen.text("Khi màn hình tắt", pen.rect(EDGE, 560, INNER, 24), Look { bold: true, ..PLAIN });
+        pen.text(t!("When the screen is off"), pen.rect(EDGE, 560, INNER, 24), Look { bold: true, ..PLAIN });
         let about = if spare {
-            "Đã có màn hình ảo. Nó chỉ bật khi có người điều khiển mà màn hình thật đang tắt."
+            t!("The virtual display is installed. It turns on only when someone is in \
+             control and the real screen is off.")
         } else {
-            "Cài màn hình ảo để vẫn thấy hình khi màn hình tắt hay rút dây."
+            t!("Install the virtual display to keep a picture when the screen is off or \
+             unplugged.")
         };
         let at = pen.rect(EDGE, 586, INNER - 116, 40);
         pen.text(about, at, Look { align: DT_LEFT | DT_WORDBREAK, ..SMALL });
         let at = pen.rect(EDGE + INNER - 100, 584, 100, 34);
         if spare {
-            button(at, "Gỡ", Deed::DropSpare, false);
+            button(at, t!("Uninstall"), Deed::DropSpare, false);
         } else {
-            button(at, "Cài", Deed::AddSpare, true);
+            button(at, t!("Install"), Deed::AddSpare, true);
         }
     } else {
-        let keep = "Chưa bật thì phải để cửa sổ này mở (thu nhỏ được).";
+        let keep = t!("Until you turn this on, keep this window open (it can be minimized).");
         pen.text(keep, pen.rect(EDGE, 562, INNER, 22), SMALL);
     }
     app.buttons = buttons;
@@ -604,9 +618,12 @@ fn state(view: &View) -> (u32, String) {
     match (&view.guest, view.online) {
         (Some(name), _) => (
             color::GOOD,
-            format!("{name} đang {}", if view.driven { "điều khiển máy này" } else { "đo đường nối" }),
+            t!(
+                "{name} is {}",
+                if view.driven { t!("controlling this machine") } else { t!("measuring the connection") }
+            ),
         ),
-        (None, true) => (color::GOOD, "Sẵn sàng nhận kết nối".into()),
-        (None, false) => (color::CALLING, "Đang ra mạng…".into()),
+        (None, true) => (color::GOOD, t!("Ready for connections").into()),
+        (None, false) => (color::CALLING, t!("Going online…").into()),
     }
 }

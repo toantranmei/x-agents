@@ -7,6 +7,7 @@
 use super::*;
 use crate::layout::Frame;
 use std::cell::Cell;
+use x_agents_lang::t;
 
 /// Một cửa sổ đang xem gì: chỗ làm việc, và phần tách riêng nào của nó nếu là cửa sổ riêng.
 pub(crate) type View = (Option<PathBuf>, Option<u64>);
@@ -127,7 +128,7 @@ pub(crate) fn open(paths: Paths, from: Option<Layout>, cx: &mut App) -> Result<(
         ..Default::default()
     };
     let opened = cx.open_window(options, |window, cx| cx.new(|cx| Root::new(paths, layout, window, cx)));
-    opened.map(drop).map_err(|e| format!("Không mở được cửa sổ: {e}"))
+    opened.map(drop).map_err(|e| t!("Could not open the window: {e}"))
 }
 
 impl Root {
@@ -179,7 +180,7 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         let Some(id) = self.layout.pull_out(what) else {
-            return self.say("Chỗ này chỉ còn một tab, tách ra cũng vậy.", cx);
+            return self.say(t!("There is only one tab here, so splitting changes nothing."), cx);
         };
         let mut layout = self.layout.clone();
         self.changed(window, cx);

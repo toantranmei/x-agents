@@ -465,7 +465,7 @@ fn terminals_come_back_after_the_daemon_dies() {
     assert_eq!(terms.iter().map(|t| (t.id, t.resting, t.alive)).collect::<Vec<_>>(), [(term.id, true, true)]);
     assert!(text(&c, term.id).contains("chu-42-cu"));
     let screen = mirror(&c, rx, term.id);
-    until(|| screen.lock().unwrap().text(100).contains("Mở lại sau khi tắt"));
+    until(|| screen.lock().unwrap().text(100).contains("Reopened after a shutdown"));
     // Phím gõ ngay lúc shell còn đang mở cũng không mất.
     c.input(term.id, b"echo dang-o-$(basename \"$PWD\")\n".to_vec()).unwrap();
     until(|| screen.lock().unwrap().text(100).contains("dang-o-con"));

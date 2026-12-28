@@ -3,6 +3,7 @@
 use super::*;
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
+use x_agents_lang::t;
 
 #[derive(Default)]
 pub struct Claude {
@@ -111,11 +112,11 @@ impl Claude {
                 let block = &event["content_block"];
                 let id = match block["type"].as_str().unwrap_or_default() {
                     "text" => {
-                        talk.doing("Đang viết");
+                        talk.doing(t!("Writing"));
                         Some(talk.add(Part::Say { text: text(&block["text"]), done: false }))
                     }
                     "thinking" | "redacted_thinking" => {
-                        talk.doing("Đang nghĩ");
+                        talk.doing(t!("Thinking"));
                         self.thinking = Some(std::time::Instant::now());
                         Some(talk.add(Part::Think { text: String::new(), done: false, secs: 0 }))
                     }
@@ -124,7 +125,7 @@ impl Claude {
                             key: text(&block["id"]),
                             ..look::claude(&text(&block["name"]), &Value::Null, &self.cwd)
                         };
-                        talk.doing(format!("Chuẩn bị {}", look::verb(tool.kind).to_lowercase()));
+                        talk.doing(t!("Preparing {}", look::verb(tool.kind).to_lowercase()));
                         Some(talk.add(Part::Tool(Box::new(tool))))
                     }
                     _ => None,
@@ -370,7 +371,7 @@ impl Claude {
             Some(text) => text.to_owned(),
             None => {
                 let part = |b: &Value| match b["type"].as_str() {
-                    Some("image") => Some("[ảnh]".to_owned()),
+                    Some("image") => Some(t!("[image]").to_owned()),
                     Some("tool_reference") => b["tool_name"].as_str().map(str::to_owned),
                     _ => b["text"].as_str().map(str::to_owned),
                 };
@@ -433,31 +434,31 @@ impl Claude {
                 });
             }
             "status" => match line["status"].as_str() {
-                Some("compacting") => talk.doing("Đang tóm tắt cuộc chat cho gọn"),
+                Some("compacting") => talk.doing(t!("Summarizing the chat to save space")),
                 Some("requesting") => {
                     self.busy(talk);
-                    talk.doing("Đang nghĩ");
+                    talk.doing(t!("Thinking"));
                 }
                 _ => {}
             },
             "api_retry" => {
                 let wait = line["retry_delay_ms"].as_u64().unwrap_or(0).div_ceil(1000);
                 let why = match line["error_status"].as_u64() {
-                    Some(529) => "Máy chủ Claude quá tải",
-                    Some(429) => "Gửi nhanh quá mức cho phép",
-                    Some(500..) => "Máy chủ Claude lỗi",
-                    _ => "Mất mạng",
+                    Some(529) => t!("Claude's servers are overloaded"),
+                    Some(429) => t!("Sending faster than allowed"),
+                    Some(500..) => t!("Claude's servers have an error"),
+                    _ => t!("Network lost"),
                 };
                 let (now, all) = (&line["attempt"], &line["max_retries"]);
-                talk.doing(format!("{why}, thử lại lần {now}/{all} sau {wait} giây"));
+                talk.doing(t!("{why}, retry {now}/{all} in {wait} seconds"));
             }
             "compact_boundary" => {
                 let before = line["compact_metadata"]["pre_tokens"].as_u64().unwrap_or(0);
                 let after = line["compact_metadata"]["post_tokens"].as_u64();
-                let size = after.map_or(String::new(), |n| format!(" còn {}", thousands(n)));
+                let size = after.map_or(String::new(), |n| t!(" to {}", thousands(n)));
                 talk.note(
                     Tone::Info,
-                    format!("Đã tóm tắt phần trước: {}{size} token", thousands(before)),
+                    t!("Summarized the earlier part: {}{size} tokens", thousands(before)),
                     None,
                 );
                 if let Some(after) = after {
@@ -501,7 +502,7 @@ impl Claude {
             "permission_denied" => {
                 self.denied.insert(text(&line["tool_use_id"]));
                 let why = line["decision_reason"].as_str().or(line["message"].as_str()).unwrap_or_default();
-                talk.note(Tone::Warn, format!("Không được phép: {}", first_line(why)), None);
+                talk.note(Tone::Warn, t!("Not allowed: {}", first_line(why)), None);
             }
             "local_command_output" => {
                 let out = plain(&text(&line["content"]));
@@ -534,8 +535,10 @@ impl Claude {
         let errors: Vec<String> =
             blocks(&line["errors"]).filter_map(|e| e.as_str().map(first_line)).collect();
         match line["subtype"].as_str().unwrap_or_default() {
-            "error_max_turns" => talk.note(Tone::Warn, "Đã tới số bước tối đa, gõ “tiếp” để làm tiếp.", None),
-            "error_max_budget_usd" => talk.note(Tone::Warn, "Đã tới mức chi tiêu tối đa.", None),
+            "error_max_turns" => {
+                talk.note(Tone::Warn, t!("Reached the step limit, type “continue” to go on."), None)
+            }
+            "error_max_budget_usd" => talk.note(Tone::Warn, t!("Reached the spending limit."), None),
             _ if failed && !errors.is_empty() => talk.note(Tone::Bad, errors.join("\n"), Some(Fix::Retry)),
             _ => {}
         }
@@ -560,12 +563,13 @@ impl Claude {
                 let server = text(&request["mcp_server_name"]);
                 talk.note(
                     Tone::Warn,
-                    format!("{server} muốn hỏi thêm nhưng chat chưa hỗ trợ, nên đã từ chối."),
+                    t!("{server} wants to ask more, but chat does not support that yet, \
+                     so it was declined."),
                     None,
                 );
                 return vec![Self::reply(&id, json!({"action": "decline"}))];
             }
-            other => return vec![Self::refuse(&id, &format!("không hỗ trợ {other}"))],
+            other => return vec![Self::refuse(&id, &t!("{other} is not supported"))],
         }
         let (name, input) = (text(&request["tool_name"]), request["input"].clone());
         let mut always = Vec::new();
@@ -592,7 +596,11 @@ impl Claude {
                 let by_child = !request["agent_id"].is_null();
                 What::Allow {
                     kind: tool.kind,
-                    verb: format!("{}{}", look::verb(tool.kind), if by_child { " (agent con)" } else { "" }),
+                    verb: format!(
+                        "{}{}",
+                        look::verb(tool.kind),
+                        if by_child { t!(" (subagent)") } else { "" }
+                    ),
                     about: if tool.input.is_empty() { tool.about } else { tool.input },
                     title: tool.title,
                     why: first_line(why),
@@ -634,16 +642,16 @@ impl Claude {
             }
             (Some(Wanted::Rewind(names)), None) if response["response"]["canRewind"] == true => {
                 let count = names.len();
-                let more = if count > 4 { format!(" và {} file nữa", count - 4) } else { String::new() };
+                let more = if count > 4 { t!(" and {} more files", count - 4) } else { String::new() };
                 let some = names[..count.min(4)].join(", ");
                 talk.rewound = Some(Ok(match count {
-                    0 => "Không có file nào phải trả về.".into(),
-                    _ => format!("Đã trả {count} file về như trước câu đó: {some}{more}"),
+                    0 => t!("There were no files to restore.").into(),
+                    _ => t!("Restored {count} files to before that message: {some}{more}"),
                 }));
             }
             (Some(Wanted::Preview(_) | Wanted::Rewind(_)), error) => {
                 let why = error.unwrap_or_else(|| first_line(&text(&response["response"]["error"])));
-                talk.rewound = Some(Err(format!("Claude không trả file về được: {why}")));
+                talk.rewound = Some(Err(t!("Claude could not restore the files: {why}")));
             }
             (Some(Wanted::Take { key, hurry }), None) if response["response"]["cancelled"] == true => {
                 let kept = self.sent.remove(&key);
@@ -667,14 +675,12 @@ impl Claude {
                 return vec![stop, again];
             }
             (Some(Wanted::Mode), Some(e)) => {
-                talk.note(Tone::Warn, format!("Không đổi được mức quyền: {e}"), None)
+                talk.note(Tone::Warn, t!("Could not change the permission mode: {e}"), None)
             }
             (Some(Wanted::Model), Some(e)) => {
-                talk.note(Tone::Warn, format!("Không đổi được model: {e}"), None)
+                talk.note(Tone::Warn, t!("Could not change the model: {e}"), None)
             }
-            (Some(Wanted::Hello), Some(e)) => {
-                talk.note(Tone::Bad, format!("Claude không khởi động được: {e}"), None)
-            }
+            (Some(Wanted::Hello), Some(e)) => talk.note(Tone::Bad, t!("Claude could not start: {e}"), None),
             _ => {}
         }
         Vec::new()
@@ -714,7 +720,7 @@ impl Brain for Claude {
                             .values()
                             .any(|w| matches!(w, Wanted::Take { key: k, .. } if *k == key));
                         if !own {
-                            talk.sent(&key, Sent::Failed("Claude bỏ qua câu này".into()));
+                            talk.sent(&key, Sent::Failed(t!("Claude skipped this message").into()));
                         }
                     }
                     _ => {}
@@ -731,7 +737,7 @@ impl Brain for Claude {
                     .map(|(id, _)| *id);
                 if let Some(item) = gone {
                     self.asks.remove(&item);
-                    talk.answered(item, "Không cần trả lời nữa");
+                    talk.answered(item, t!("No answer needed anymore"));
                 }
             }
             _ => {}
@@ -761,7 +767,7 @@ impl Brain for Claude {
     }
 
     fn answer(&mut self, item: ItemId, answer: Answer, talk: &mut Talk) -> Result<Vec<Value>, String> {
-        let asked = self.asks.remove(&item).ok_or("Agent không còn chờ câu trả lời này")?;
+        let asked = self.asks.remove(&item).ok_or(t!("The agent is no longer waiting for this answer"))?;
         let allow = |input: Value, rules: Vec<Value>| {
             let mut body = json!({"behavior": "allow", "updatedInput": input, "toolUseID": asked.tool});
             if !rules.is_empty() {
@@ -773,7 +779,7 @@ impl Brain for Claude {
         let outcome = match answer {
             Answer::Allow => {
                 out.push(allow(asked.input, Vec::new()));
-                "Đã cho phép".to_owned()
+                t!("Allowed").to_owned()
             }
             Answer::AllowAlways => {
                 // Chỉ trong phiên này: không lặng lẽ sửa file cài đặt của dự án.
@@ -782,7 +788,7 @@ impl Brain for Claude {
                     rule
                 });
                 out.push(allow(asked.input, rules.collect()));
-                "Đã cho phép tới hết phiên".to_owned()
+                t!("Allowed for this session").to_owned()
             }
             Answer::Deny(why) => {
                 self.denied.insert(asked.tool.clone());
@@ -793,22 +799,20 @@ impl Brain for Claude {
                 let why = why.trim();
                 let (message, outcome) = match (what, why) {
                     (Some(What::Questions(_)), "") => {
-                        ("The user skipped these questions.".to_owned(), "Đã bỏ qua".to_owned())
+                        ("The user skipped these questions.".to_owned(), t!("Skipped").to_owned())
                     }
                     (Some(What::Questions(_)), why) => (
                         format!("The user skipped these questions and said instead: {why}"),
-                        format!("Đã bỏ qua: {why}"),
+                        t!("Skipped: {why}"),
                     ),
                     (Some(What::Plan(_)), "") => {
-                        ("The user did not approve this plan.".to_owned(), "Chưa duyệt".to_owned())
+                        ("The user did not approve this plan.".to_owned(), t!("Not approved yet").to_owned())
                     }
                     (Some(What::Plan(_)), why) => {
-                        (format!("The user wants changes to the plan: {why}"), format!("Yêu cầu sửa: {why}"))
+                        (format!("The user wants changes to the plan: {why}"), t!("Asked for changes: {why}"))
                     }
-                    (_, "") => ("The user denied this action.".to_owned(), "Đã từ chối".to_owned()),
-                    (_, why) => {
-                        (format!("The user denied this action and said: {why}"), format!("Đã từ chối: {why}"))
-                    }
+                    (_, "") => ("The user denied this action.".to_owned(), t!("Denied").to_owned()),
+                    (_, why) => (format!("The user denied this action and said: {why}"), t!("Denied: {why}")),
                 };
                 let body = json!({"behavior": "deny", "message": message, "toolUseID": asked.tool});
                 out.push(Self::reply(&asked.request, body));
@@ -825,7 +829,7 @@ impl Brain for Claude {
                 out.push(allow(asked.input, Vec::new()));
                 talk.info(|i| i.mode = mode);
                 out.extend(self.set_mode(talk));
-                "Đã duyệt kế hoạch".to_owned()
+                t!("Plan approved").to_owned()
             }
         };
         talk.answered(item, outcome);
@@ -944,7 +948,7 @@ pub(super) fn said(picked: &BTreeMap<String, Vec<String>>, asked: Option<&Part>)
     let Some(Part::Ask(ask)) = asked else { return String::new() };
     let What::Questions(all) = &ask.what else { return String::new() };
     let all: Vec<String> = all.iter().filter_map(|q| picked.get(&q.id)).map(|a| a.join(", ")).collect();
-    if all.is_empty() { "Đã bỏ qua".into() } else { all.join(" · ") }
+    if all.is_empty() { t!("Skipped").into() } else { all.join(" · ") }
 }
 
 /// "Luôn cho phép" thì cho phép những gì, nói rõ ra.
@@ -954,15 +958,15 @@ fn scope(rules: &[Value]) -> Option<String> {
             "addRules" => {
                 let named = blocks(&r["rules"]).map(|rule| match rule["ruleContent"].as_str() {
                     Some(what) if !what.is_empty() => what.to_owned(),
-                    _ => format!("mọi lần dùng {}", text(&rule["toolName"])),
+                    _ => t!("every use of {}", text(&rule["toolName"])),
                 });
                 Some(named.collect::<Vec<_>>().join(", "))
             }
-            "setMode" if r["mode"] == "acceptEdits" => Some("mọi lần sửa file".into()),
-            "setMode" => Some(format!("chế độ {}", text(&r["mode"]))),
+            "setMode" if r["mode"] == "acceptEdits" => Some(t!("every file edit").into()),
+            "setMode" => Some(t!("{} mode", text(&r["mode"]))),
             "addDirectories" => {
                 let dirs = blocks(&r["directories"]).filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
-                Some(format!("thư mục {dirs}"))
+                Some(t!("folder {dirs}"))
             }
             _ => None,
         }
@@ -980,42 +984,47 @@ fn trouble(error: &str, said: &str) -> (Tone, String, Option<Fix>) {
         | "cloud_credential_error"
         | "verification_required" => {
             // Lời của Claude ở đây chỉ dẫn gõ lệnh, mà nút bên cạnh đã làm việc đó.
-            let text = "Claude chưa đăng nhập, hoặc lần đăng nhập trước đã hết hạn. Bạn dùng tài khoản khác thì sửa \
-                        lệnh trong Cài đặt › Agent, ví dụ: CLAUDE_CONFIG_DIR=~/.claude-khac claude";
+            let text = t!("Claude is not signed in, or the sign-in has expired. If you use another \
+             account, change the command in Settings › Agents, for example: \
+             CLAUDE_CONFIG_DIR=~/.claude-other claude");
             (Tone::Bad, text.into(), Some(Fix::SignIn))
         }
         "billing_error" | "account_on_hold" => {
-            (Tone::Bad, with("Tài khoản Claude có vấn đề thanh toán."), None)
+            (Tone::Bad, with(t!("The Claude account has a billing problem.")), None)
         }
-        "rate_limit" => (Tone::Warn, with("Hết hạn mức Claude."), Some(Fix::Retry)),
-        "overloaded" => (Tone::Warn, with("Máy chủ Claude quá tải."), Some(Fix::Retry)),
+        "rate_limit" => (Tone::Warn, with(t!("Claude usage limit reached.")), Some(Fix::Retry)),
+        "overloaded" => (Tone::Warn, with(t!("Claude's servers are overloaded.")), Some(Fix::Retry)),
         "model_not_found" => {
-            (Tone::Bad, with("Tài khoản không dùng được model này, hãy chọn model khác."), None)
+            (Tone::Bad, with(t!("This account cannot use this model, please choose another.")), None)
         }
-        "max_output_tokens" => (Tone::Warn, "Câu trả lời dài quá mức cho phép nên bị cắt.".into(), None),
-        _ => (Tone::Bad, if said.is_empty() { "Claude báo lỗi.".into() } else { said }, Some(Fix::Retry)),
+        "max_output_tokens" => (Tone::Warn, t!("The answer was too long and was cut off.").into(), None),
+        _ => (
+            Tone::Bad,
+            if said.is_empty() { t!("Claude reported an error.").into() } else { said },
+            Some(Fix::Retry),
+        ),
     }
 }
 
 fn limit(info: &Value, talk: &mut Talk) {
     let name = match info["rateLimitType"].as_str() {
-        Some("five_hour") => "hạn mức 5 giờ",
-        Some(kind) if kind.starts_with("seven_day") => "hạn mức tuần",
-        _ => "hạn mức",
+        Some("five_hour") => t!("5-hour limit"),
+        Some(kind) if kind.starts_with("seven_day") => t!("weekly limit"),
+        _ => t!("usage limit"),
     };
     let at = info["resetsAt"].as_u64().unwrap_or(0);
     let left = at.saturating_sub(status::now()) / 60;
     let when = match (left / 60, left % 60) {
         (0, 0) => String::new(),
-        (0, m) => format!(", mở lại sau {m} phút"),
-        (h, m) if h < 24 => format!(", mở lại sau {h} giờ {m} phút"),
-        (h, _) => format!(", mở lại sau {} ngày", h.div_ceil(24)),
+        (0, m) => t!(", resets in {m} min"),
+        (h, m) if h < 24 => t!(", resets in {h} h {m} min"),
+        (h, _) => t!(", resets in {} days", h.div_ceil(24)),
     };
     let text = match info["status"].as_str() {
-        Some("rejected") => format!("Đã hết {name}{when}."),
+        Some("rejected") => t!("Used up the {name}{when}."),
         Some("allowed_warning") => match info["utilization"].as_f64() {
-            Some(used) => format!("Đã dùng {:.0}% {name}{when}.", used * 100.),
-            None => format!("Sắp hết {name}{when}."),
+            Some(used) => t!("Used {:.0}% of the {name}{when}.", used * 100.),
+            None => t!("Close to the {name}{when}."),
         },
         _ => return,
     };
@@ -1130,7 +1139,7 @@ mod tests {
         let (_, t) = talk(&[near(1.), near(1.)]);
         assert_eq!(t.items.len(), 1);
         assert!(
-            matches!(&t.items[0].part, Part::Note { text, .. } if text.starts_with("Đã hết hạn mức 5 giờ, mở lại sau 1 giờ"))
+            matches!(&t.items[0].part, Part::Note { text, .. } if text.starts_with("Used up the 5-hour limit, resets in 1 h"))
         );
     }
 

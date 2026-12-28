@@ -9,6 +9,7 @@ use super::{Group, Junk, MB};
 use crate::{git, os};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use x_agents_lang::t;
 
 const DAY: u64 = 86400;
 
@@ -58,24 +59,41 @@ type Fixed = (&'static str, &'static str, Group, &'static str);
 use Group::*;
 
 const BY_HAND: &str = "!";
-const EVERYWHERE: &[Fixed] = &[
-    ("npm", ".npm/_cacache", Tools, ""),
-    ("npx", ".npm/_npx", Tools, ""),
-    ("Cargo, gói đã tải", ".cargo/registry/cache", Tools, ""),
-    ("Cargo, mã đã mở gói", ".cargo/registry/src", Tools, ""),
-    ("Cargo, kho git", ".cargo/git/checkouts", Tools, ""),
-    ("Gradle", ".gradle/caches", Tools, ""),
-    ("Bun", ".bun/install/cache", Tools, ""),
-    ("Go, thư viện đã tải", "go/pkg/mod", Tools, ""),
-    ("NuGet", ".nuget/packages", Tools, ""),
-    ("Maven", ".m2/repository", Tools, "có thể có gói bạn tự cài, không tải lại được"),
-    ("Dart", ".pub-cache/hosted", Tools, ""),
-    ("Model của Ollama", ".ollama/models", Models, "xoá rồi thì phải tải lại"),
-    ("Model của LM Studio", ".lmstudio/models", Models, "xoá rồi thì phải tải lại"),
-    ("Model Hugging Face", ".cache/huggingface", Models, "xoá rồi thì phải tải lại"),
-    ("Model PyTorch", ".cache/torch", Models, "xoá rồi thì phải tải lại"),
-    ("Máy ảo Android", ".android/avd", Models, "mất app và dữ liệu trong máy ảo"),
-];
+fn everywhere() -> Vec<Fixed> {
+    vec![
+        ("npm", ".npm/_cacache", Tools, ""),
+        ("npx", ".npm/_npx", Tools, ""),
+        (t!("Cargo, downloaded packages"), ".cargo/registry/cache", Tools, ""),
+        (t!("Cargo, unpacked sources"), ".cargo/registry/src", Tools, ""),
+        (t!("Cargo, git sources"), ".cargo/git/checkouts", Tools, ""),
+        ("Gradle", ".gradle/caches", Tools, ""),
+        ("Bun", ".bun/install/cache", Tools, ""),
+        (t!("Go, downloaded modules"), "go/pkg/mod", Tools, ""),
+        ("NuGet", ".nuget/packages", Tools, ""),
+        (
+            "Maven",
+            ".m2/repository",
+            Tools,
+            t!("may hold packages you installed yourself, which cannot be downloaded again"),
+        ),
+        ("Dart", ".pub-cache/hosted", Tools, ""),
+        (t!("Ollama models"), ".ollama/models", Models, t!("must be downloaded again once deleted")),
+        (t!("LM Studio models"), ".lmstudio/models", Models, t!("must be downloaded again once deleted")),
+        (
+            t!("Hugging Face models"),
+            ".cache/huggingface",
+            Models,
+            t!("must be downloaded again once deleted"),
+        ),
+        (t!("PyTorch models"), ".cache/torch", Models, t!("must be downloaded again once deleted")),
+        (
+            t!("Android virtual devices"),
+            ".android/avd",
+            Models,
+            t!("loses the apps and data in the virtual device"),
+        ),
+    ]
+}
 const UNIX: &[Fixed] = &[
     ("uv", ".cache/uv", Tools, ""),
     ("Yarn", ".cache/yarn", Tools, ""),
@@ -83,61 +101,69 @@ const UNIX: &[Fixed] = &[
     ("Puppeteer", ".cache/puppeteer", Tools, ""),
     ("pre-commit", ".cache/pre-commit", Tools, ""),
 ];
-const MAC: &[Fixed] = &[
-    ("pnpm", "Library/pnpm/store", Tools, ""),
-    ("Xcode, bản build", "Library/Developer/Xcode/DerivedData", Tools, ""),
-    ("Xcode, ký hiệu của iPhone", "Library/Developer/Xcode/iOS DeviceSupport", Tools, ""),
-    (
-        "Xcode, bản lưu trữ",
-        "Library/Developer/Xcode/Archives",
-        Models,
-        "cần để đọc báo lỗi của app đã phát hành",
-    ),
-    ("Máy ảo iPhone, kho tạm", "Library/Developer/CoreSimulator/Caches", Tools, ""),
-    (
-        "Docker, ổ ảo",
-        "Library/Containers/com.docker.docker/Data/vms",
-        Models,
-        "!ổ ảo chứa mọi thứ của Docker, tự nhỏ lại sau khi dọn các mục Docker",
-    ),
-    ("Bản cập nhật iPhone", "Library/iTunes/iPhone Software Updates", Installers, ""),
-];
-const WINDOWS: &[Fixed] = &[
-    ("npm", "AppData/Local/npm-cache", Tools, ""),
-    ("pnpm", "AppData/Local/pnpm/store", Tools, ""),
-    ("pnpm, kho tạm", "AppData/Local/pnpm-cache", Tools, ""),
-    ("Yarn", "AppData/Local/Yarn/Cache", Tools, ""),
-    ("pip", "AppData/Local/pip/cache", Tools, ""),
-    ("uv", "AppData/Local/uv/cache", Tools, ""),
-    ("Go", "AppData/Local/go-build", Tools, ""),
-    ("NuGet, kho tạm", "AppData/Local/NuGet/v3-cache", Tools, ""),
-    ("Trình duyệt Playwright", "AppData/Local/ms-playwright", Tools, ""),
-    ("Kho tạm của card đồ hoạ", "AppData/Local/D3DSCache", Apps, ""),
-    ("Bản ghi khi app bị sập", "AppData/Local/CrashDumps", Logs, ""),
-    (
-        "Docker",
-        "AppData/Local/Docker/wsl",
-        Models,
-        "!ổ ảo chứa mọi thứ của Docker, tự nhỏ lại sau khi dọn các mục Docker",
-    ),
-];
+fn mac() -> Vec<Fixed> {
+    vec![
+        ("pnpm", "Library/pnpm/store", Tools, ""),
+        (t!("Xcode, builds"), "Library/Developer/Xcode/DerivedData", Tools, ""),
+        (t!("Xcode, iPhone symbols"), "Library/Developer/Xcode/iOS DeviceSupport", Tools, ""),
+        (
+            t!("Xcode, archives"),
+            "Library/Developer/Xcode/Archives",
+            Models,
+            t!("needed to read crash reports of released apps"),
+        ),
+        (t!("iPhone simulators, caches"), "Library/Developer/CoreSimulator/Caches", Tools, ""),
+        (
+            t!("Docker, virtual disk"),
+            "Library/Containers/com.docker.docker/Data/vms",
+            Models,
+            t!("!the virtual disk with everything in Docker; it shrinks after you clean the \
+         Docker items"),
+        ),
+        (t!("iPhone updates"), "Library/iTunes/iPhone Software Updates", Installers, ""),
+    ]
+}
+fn windows() -> Vec<Fixed> {
+    vec![
+        ("npm", "AppData/Local/npm-cache", Tools, ""),
+        ("pnpm", "AppData/Local/pnpm/store", Tools, ""),
+        (t!("pnpm, cache"), "AppData/Local/pnpm-cache", Tools, ""),
+        ("Yarn", "AppData/Local/Yarn/Cache", Tools, ""),
+        ("pip", "AppData/Local/pip/cache", Tools, ""),
+        ("uv", "AppData/Local/uv/cache", Tools, ""),
+        ("Go", "AppData/Local/go-build", Tools, ""),
+        (t!("NuGet, cache"), "AppData/Local/NuGet/v3-cache", Tools, ""),
+        (t!("Playwright browsers"), "AppData/Local/ms-playwright", Tools, ""),
+        (t!("Graphics card caches"), "AppData/Local/D3DSCache", Apps, ""),
+        (t!("App crash dumps"), "AppData/Local/CrashDumps", Logs, ""),
+        (
+            "Docker",
+            "AppData/Local/Docker/wsl",
+            Models,
+            t!("!the virtual disk with everything in Docker; it shrinks after you clean the \
+         Docker items"),
+        ),
+    ]
+}
 const LINUX: &[Fixed] = &[("pnpm", ".local/share/pnpm/store", Tools, "")];
 
 /// Thư mục con trong kho tạm chung mà thật ra là của công cụ lập trình.
-const TOOLS: &[(&str, &str)] = &[
-    ("Homebrew", "Homebrew"),
-    ("Yarn", "Yarn"),
-    ("pip", "pip"),
-    ("go-build", "Go"),
-    ("ms-playwright", "Trình duyệt Playwright"),
-    ("CocoaPods", "CocoaPods"),
-    ("node-gyp", "node-gyp"),
-    ("typescript", "TypeScript"),
-    ("electron", "Electron"),
-    ("deno", "Deno"),
-    ("composer", "Composer"),
-    ("JetBrains", "JetBrains"),
-];
+fn tools() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("Homebrew", "Homebrew"),
+        ("Yarn", "Yarn"),
+        ("pip", "pip"),
+        ("go-build", "Go"),
+        ("ms-playwright", t!("Playwright browsers")),
+        ("CocoaPods", "CocoaPods"),
+        ("node-gyp", "node-gyp"),
+        ("typescript", "TypeScript"),
+        ("electron", "Electron"),
+        ("deno", "Deno"),
+        ("composer", "Composer"),
+        ("JetBrains", "JetBrains"),
+    ]
+}
 
 /// Tên mà mọi app viết bằng Chromium hay Electron đặt cho kho tạm của mình.
 const CHROMIUM: &[&str] = &[
@@ -156,16 +182,16 @@ const CHROMIUM: &[&str] = &[
     "extensions_crx_cache",
 ];
 
-fn fixed() -> impl Iterator<Item = &'static Fixed> {
+fn fixed() -> impl Iterator<Item = Fixed> {
     let own = if cfg!(target_os = "macos") {
-        MAC
+        mac()
     } else if cfg!(windows) {
-        WINDOWS
+        windows()
     } else {
-        LINUX
+        LINUX.to_vec()
     };
     let unix = if cfg!(unix) { UNIX } else { &[] };
-    own.iter().chain(unix).chain(EVERYWHERE)
+    own.into_iter().chain(unix.iter().copied()).chain(everywhere())
 }
 
 fn make(group: Group, name: String, path: PathBuf, node: &Node, about: &str) -> Junk {
@@ -190,7 +216,7 @@ pub fn find(nodes: &[Node], root: &Path, home: &Path, apps: &[Open], now: u64) -
     let mut out: Vec<Junk> = Vec::new();
     for (name, rel, group, about) in fixed() {
         if let Some((_, node)) = tree.find(&at(rel)) {
-            out.push(make(*group, (*name).into(), at(rel), node, about));
+            out.push(make(group, name.into(), at(rel), node, about));
         }
     }
     let shared = if cfg!(target_os = "macos") { "Library/Caches" } else { ".cache" };
@@ -206,9 +232,8 @@ pub fn find(nodes: &[Node], root: &Path, home: &Path, apps: &[Open], now: u64) -
             {
                 continue;
             }
-            let tool = TOOLS.iter().find(|(dir, _)| *dir == &*node.name);
-            let (group, name) =
-                tool.map_or_else(|| (Apps, app_name(&node.name)), |(_, n)| (Tools, (*n).into()));
+            let tool = tools().into_iter().find(|(dir, _)| *dir == &*node.name);
+            let (group, name) = tool.map_or_else(|| (Apps, app_name(&node.name)), |(_, n)| (Tools, n.into()));
             out.push(make(group, name, path, node, ""));
         }
     }
@@ -225,7 +250,7 @@ pub fn find(nodes: &[Node], root: &Path, home: &Path, apps: &[Open], now: u64) -
     out.extend(chromium(&tree, home));
     let logs = if cfg!(target_os = "macos") { Some(at("Library/Logs")) } else { None };
     if let Some((path, (id, node))) = logs.and_then(|p| Some((p.clone(), tree.find(&p)?))) {
-        let mut all = make(Logs, "Nhật ký của các app".into(), path.clone(), node, "");
+        let mut all = make(Logs, t!("App logs").into(), path.clone(), node, "");
         // Giữ thư mục mẹ, chỉ bỏ bên trong.
         all.paths = tree.kids(id).map(|(_, n)| path.join(&*n.name)).collect();
         out.push(all);
@@ -270,23 +295,28 @@ pub fn holder<'a>(path: &Path, apps: &'a [Open]) -> Option<&'a Open> {
 
 /// Vài app cất thứ đáng tiếc ngay trong kho tạm. Không chọn sẵn, và nói rõ sẽ mất gì.
 fn precious(path: &Path) -> Option<&'static str> {
-    const LIST: &[(&[&str], &str)] = &[
-        (
-            &["spotify", "tidal", "deezer", "netflix"],
-            "có thể mất nhạc, phim đã tải để dùng khi không có mạng",
-        ),
-        (
-            &["telegram", "whatsapp", "signal", "viber", "zalo"],
-            "có thể mất ảnh, video đã tải trong cuộc trò chuyện",
-        ),
-        (&["raycast", "maccy", "pasteapp", "wiheads", "alfred"], "có thể mất lịch sử chép dán"),
-        (&["jetbrains", "androidstudio"], "mất Local History (các bản sửa cũ) và phải lập chỉ mục lại"),
-        (&["dropbox", "onedrive", "googledrive", "drivefs"], "có thể có file chưa kịp đồng bộ"),
-        (&["1password", "bitwarden", "keepass"], "của app giữ mật khẩu"),
-    ];
+    fn list() -> Vec<(&'static [&'static str], &'static str)> {
+        vec![
+            (
+                &["spotify", "tidal", "deezer", "netflix"],
+                t!("may lose music and movies downloaded for offline use"),
+            ),
+            (
+                &["telegram", "whatsapp", "signal", "viber", "zalo"],
+                t!("may lose photos and videos downloaded in chats"),
+            ),
+            (&["raycast", "maccy", "pasteapp", "wiheads", "alfred"], t!("may lose the clipboard history")),
+            (&["jetbrains", "androidstudio"], t!("loses Local History (older edits) and has to index again")),
+            (
+                &["dropbox", "onedrive", "googledrive", "drivefs"],
+                t!("may hold files that are not synced yet"),
+            ),
+            (&["1password", "bitwarden", "keepass"], t!("belongs to a password manager")),
+        ]
+    }
     let text: String =
         path.to_string_lossy().to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
-    LIST.iter().find(|(names, _)| names.iter().any(|n| text.contains(n))).map(|(_, why)| *why)
+    list().iter().find(|(names, _)| names.iter().any(|n| text.contains(n))).map(|(_, why)| *why)
 }
 
 /// Kho tạm và nhật ký dùng chung cả máy. Xoá phải có mật khẩu quản trị.
@@ -295,11 +325,12 @@ fn system(tree: &Tree) -> Vec<Junk> {
     if !cfg!(target_os = "macos") {
         return Vec::new();
     }
-    let places = [("/Library/Caches", "Kho tạm chung của các app"), ("/Library/Logs", "Nhật ký chung")];
+    let places = [("/Library/Caches", t!("Shared app caches")), ("/Library/Logs", t!("Shared logs"))];
     let mut out: Vec<Junk> = Vec::new();
     for (dir, name) in places {
         let Some((id, node)) = tree.find(Path::new(dir)) else { continue };
-        let mut all = make(System, name.into(), dir.into(), node, "máy sẽ hỏi mật khẩu");
+        let mut all =
+            make(System, name.into(), dir.into(), node, t!("the system will ask for your password"));
         let mine = || tree.kids(id).filter(|(_, n)| !n.name.starts_with("com.apple."));
         all.paths = mine().map(|(_, n)| Path::new(dir).join(&*n.name)).collect();
         all.bytes = mine().map(|(_, n)| n.bytes).sum();
@@ -312,12 +343,12 @@ fn system(tree: &Tree) -> Vec<Junk> {
         old.filter_map(|e| Some((e.path(), os::weigh_file(&e.metadata().ok()?)))).collect();
     out.push(Junk {
         group: System,
-        name: "Nhật ký cũ của macOS".into(),
+        name: t!("Old macOS logs").into(),
         path: "/private/var/log".into(),
         bytes: old.iter().map(|(_, b)| b).sum(),
         paths: old.into_iter().map(|(p, _)| p).collect(),
         touched: 0,
-        note: Some("máy sẽ hỏi mật khẩu".into()),
+        note: Some(t!("the system will ask for your password").into()),
         kept: None,
         open: None,
     });
@@ -329,10 +360,10 @@ fn system(tree: &Tree) -> Vec<Junk> {
 fn system(tree: &Tree) -> Vec<Junk> {
     let root = os::slashed(Path::new(&std::env::var_os("SystemRoot").unwrap_or_else(|| "C:/Windows".into())));
     let names = [
-        ("tam", "File tạm của Windows"),
-        ("cap-nhat", "Bản cập nhật Windows đã cài xong"),
-        ("bao-loi", "Bản ghi khi máy bị sập"),
-        ("nhat-ky", "Nhật ký cài đặt của Windows"),
+        ("tam", t!("Windows temporary files")),
+        ("cap-nhat", t!("Installed Windows updates")),
+        ("bao-loi", t!("System crash dumps")),
+        ("nhat-ky", t!("Windows setup logs")),
     ];
     let of = |(key, name): (&str, &str)| {
         let (_, places) = os::SYSTEM.iter().find(|(k, _)| *k == key)?;
@@ -348,7 +379,7 @@ fn system(tree: &Tree) -> Vec<Junk> {
             paths: vec![act],
             bytes: bytes.sum(),
             touched: 0,
-            note: Some("Windows sẽ hỏi quyền quản trị".into()),
+            note: Some(t!("Windows will ask for administrator rights").into()),
             kept: None,
             open: None,
         })
@@ -359,13 +390,13 @@ fn system(tree: &Tree) -> Vec<Junk> {
         let (bytes, touched) = tree.find(&old).map_or_else(|| measure(&old), |(_, n)| (n.bytes, n.touched));
         out.push(Junk {
             group: System,
-            name: "Bản Windows trước".into(),
+            name: t!("Previous Windows version").into(),
             path: old,
             paths: vec![PathBuf::from(format!("/x-agents:win-{}", os::OLD_WINDOWS))],
             // Phần lớn thư mục này không cho đọc nên số thật có thể lớn hơn.
             bytes: bytes.max(MB),
             touched,
-            note: Some("dọn rồi thì không quay lại bản Windows cũ được nữa; có thể mất vài phút".into()),
+            note: Some(t!("you cannot go back to the old Windows afterwards; may take a few minutes").into()),
             kept: None,
             open: None,
         });
@@ -426,7 +457,7 @@ fn chromium(tree: &Tree, home: &Path) -> Vec<Junk> {
                         bytes: 0,
                         touched: 0,
                         note: None,
-                        kept: is_open(&own).then(|| OPEN.into()),
+                        kept: is_open(&own).then(|| still_open().into()),
                         open: None,
                     });
                     entry.bytes += node.bytes;
@@ -441,7 +472,9 @@ fn chromium(tree: &Tree, home: &Path) -> Vec<Junk> {
     out.into_values().collect()
 }
 
-pub const OPEN: &str = "app đang mở, đóng lại rồi quét lại";
+pub fn still_open() -> &'static str {
+    t!("the app is open; close it and scan again")
+}
 
 /// App viết bằng Chromium để lại dấu này trong lúc chạy.
 pub fn is_open(app: &Path) -> bool {
@@ -460,7 +493,7 @@ pub fn is_open(app: &Path) -> bool {
 /// File tạm cũ hơn hai ngày: cái mới hơn có thể đang được dùng.
 fn old_temp(dir: &Path, tree: &Tree, now: u64) -> Option<Junk> {
     let (id, node) = tree.find(dir)?;
-    let mut all = make(Apps, "File tạm của Windows".into(), dir.to_owned(), node, "");
+    let mut all = make(Apps, t!("Windows temporary files").into(), dir.to_owned(), node, "");
     (all.bytes, all.paths) = (0, Vec::new());
     let sizes: BTreeMap<&str, u64> = tree.kids(id).map(|(_, n)| (&*n.name, n.bytes)).collect();
     for entry in std::fs::read_dir(dir).ok()?.flatten() {
@@ -481,12 +514,12 @@ fn old_temp(dir: &Path, tree: &Tree, now: u64) -> Option<Junk> {
 
 fn backups(tree: &Tree, dir: &Path) -> Vec<Junk> {
     let Some((id, _)) = tree.find(dir) else { return Vec::new() };
-    let about = "bản sao lưu iPhone, iPad; sẽ vào Thùng rác";
+    let about = t!("iPhone and iPad backups; goes to the Trash");
     tree.kids(id)
         .map(|(_, n)| {
             make(
                 Backups,
-                format!("Bản sao lưu {}", n.name.chars().take(8).collect::<String>()),
+                t!("Backup of {}", n.name.chars().take(8).collect::<String>()),
                 dir.join(&*n.name),
                 n,
                 about,
@@ -519,7 +552,7 @@ fn installers(dir: &Path, now: u64) -> Vec<Junk> {
                 paths: vec![dir.join(e.file_name())],
                 bytes: os::weigh_file(&meta),
                 touched,
-                note: Some("sẽ vào Thùng rác".into()),
+                note: Some(t!("goes to the Trash").into()),
                 kept: None,
                 open: None,
             })
@@ -532,12 +565,12 @@ pub fn trash(home: &Path) -> Option<Junk> {
     let (path, paths, bytes) = os::trash(home)?;
     Some(Junk {
         group: Trash,
-        name: "Thùng rác".into(),
+        name: t!("Trash").into(),
         path,
         paths,
         bytes,
         touched: 0,
-        note: Some("dọn rồi thì không lấy lại được".into()),
+        note: Some(t!("cannot be recovered afterwards").into()),
         kept: None,
         open: None,
     })

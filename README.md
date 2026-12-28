@@ -21,9 +21,6 @@ Git worktrees, terminals that outlive the window, and your other machine, in one
 
 </div>
 
-> [!NOTE]
-> The interface is in Vietnamese for now. An English interface is open for contributions; start with an issue so we can agree on how strings are stored.
-
 ## Install
 
 **Windows 10, 11** (x64), in PowerShell:
@@ -74,7 +71,7 @@ A background process owns the terminals. Close the window, update the app or los
 
 ### Your other machine, in the same sidebar
 
-Pair with a Windows machine using a short code. No VPN, no open ports. Its projects, terminals, diffs and local web ports appear next to your own, and you can take over its whole screen when you need to. Macs and Linux machines connect over SSH, without screen sharing.
+Pair Mac, Windows and Linux machines with a short code. No VPN, no open ports. The other machine's projects, terminals, diffs and local web ports appear next to your own. If it runs Windows, you can also take over its whole screen.
 
 </td>
 </tr>
@@ -174,7 +171,7 @@ The window is only a client. Everything that must survive lives in the backgroun
 
 ## Contributing
 
-Bug reports, fixes and translations are welcome, in English or Vietnamese. Read [CONTRIBUTING.md](CONTRIBUTING.md) first, and report security problems [privately](SECURITY.md).
+The interface follows your system language, in English or Vietnamese so far; [one JSON file](CONTRIBUTING.md#translations) adds another. Bug reports, fixes and translations are welcome, in English or Vietnamese. Read [CONTRIBUTING.md](CONTRIBUTING.md) first, and report security problems [privately](SECURITY.md).
 
 ## License
 

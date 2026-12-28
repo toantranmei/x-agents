@@ -11,6 +11,7 @@ use crate::ui::tokens;
 use crate::ui::tokens::px;
 use gpui::{prelude::*, *};
 use x_agents_core::scope::{machine_of_path, plain};
+use x_agents_lang::t;
 
 impl Root {
     pub(crate) fn render_status(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -36,7 +37,7 @@ impl Root {
                     .max_w(px(260.))
                     .cursor_pointer()
                     .hover(|s| s.text_color(tokens::text()))
-                    .tooltip(|_, cx| cx.new(|_| Hint("Đổi nhánh".into())).into())
+                    .tooltip(|_, cx| cx.new(|_| Hint(t!("Switch branch").into())).into())
                     .on_click(cx.listener(|this, _, w, cx| this.open_branches(w, cx)))
             }))
             .children(
@@ -53,7 +54,7 @@ impl Root {
                     spans.sort_by(|a, b| b.used.total_cmp(&a.used));
                     spans.truncate(1);
                 }
-                quota(kind, &spans, self.quota_panel.is_some(), "Hạn mức đã dùng, bấm để xem chi tiết")
+                quota(kind, &spans, self.quota_panel.is_some(), t!("Usage so far, click for details"))
                     .on_click(cx.listener(move |this, _, w, cx| this.toggle_quota(machine, w, cx)))
             }))
             .child(
@@ -65,14 +66,14 @@ impl Root {
                     .children(self.port_button(host.id, cx)),
             )
             .children(self.low_volume(host.id).map(|v| {
-                chip("o-day", format!("Ổ chỉ còn {}", bytes(v.free)), true)
+                chip("o-day", t!("Only {} left on disk", bytes(v.free)), true)
                     .flex_none()
                     .text_color(tokens::calling())
                     .on_click(cx.listener(|this, _, w, cx| this.open_clean(Tab::Junk, w, cx)))
             }))
             .children(fresh_chip(cx.global::<Updates>()))
             .child(
-                icon_button("cai-dat", icon::GEAR, "Cài đặt")
+                icon_button("cai-dat", icon::GEAR, t!("Settings"))
                     .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
             )
     }
@@ -81,9 +82,9 @@ impl Root {
 /// Chỉ hiện khi có việc cho người dùng: đã cài xong và chờ mở lại.
 fn fresh_chip(updates: &Updates) -> Option<impl IntoElement> {
     let State::Ready(version) = &updates.state else { return None };
-    let hint = "Terminal đang chạy vẫn giữ nguyên";
+    let hint = t!("Running terminals are kept");
     Some(
-        chip("ban-moi", format!("Mở lại để dùng bản {version}"), true)
+        chip("ban-moi", t!("Reopen to use version {version}"), true)
             .flex_none()
             .tooltip(move |_, cx| cx.new(|_| Hint(hint.into())).into())
             .on_click(|_, _, cx| fresh::restart(cx)),
@@ -106,10 +107,8 @@ fn host_state(host: &Host) -> Stateful<Div> {
                 .child(signal_mark(Some(&host.signal)));
             (body, Some(host.signal.about(&host.name)))
         }
-        Link::Connecting => (line(tokens::dim(), format!("{} · đang nối", host.name)), None),
-        Link::Lost(why) => {
-            (line(tokens::danger(), format!("{} · mất kết nối", host.name)), Some(why.clone()))
-        }
+        Link::Connecting => (line(tokens::dim(), t!("{} · connecting", host.name)), None),
+        Link::Lost(why) => (line(tokens::danger(), t!("{} · connection lost", host.name)), Some(why.clone())),
     };
     div()
         .id("may")

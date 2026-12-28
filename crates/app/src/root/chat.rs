@@ -6,6 +6,7 @@ use crate::ui::organisms::chat::{ChatEvent, ChatPane};
 use x_agents_core::agents::Kind as Agent;
 use x_agents_core::chat::{Act, ItemId, Mode};
 use x_agents_core::sessions::Session;
+use x_agents_lang::t;
 
 pub(crate) type Chats = HashMap<TermId, (Entity<ChatPane>, [Subscription; 2])>;
 
@@ -137,7 +138,7 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         let Some(cwd) = self.layout.selected.clone() else {
-            return self.say("Thêm một dự án trước đã.", cx);
+            return self.say(t!("Add a project first."), cx);
         };
         self.settings = None;
         windows::set_opening(windows::opening() + 1);
@@ -193,14 +194,16 @@ impl Root {
         use x_agents_core::status::State;
         let Some(agent) = self.terms.get(&id).and_then(|t| t.agent.clone()) else { return };
         if matches!(agent.state, State::Running | State::Waiting) {
-            return self.say("Agent đang làm dở. Đợi nó xong, hoặc dừng nó, rồi hãy chuyển sang chat.", cx);
+            return self
+                .say(t!("The agent is still working. Wait for it or stop it, then switch to chat."), cx);
         }
         let Some(session) = agent.session else {
-            return self.say("Chưa biết phiên của agent này. Gửi cho nó một câu rồi thử lại.", cx);
+            return self
+                .say(t!("This agent's session is not known yet. Send it a message and try again."), cx);
         };
         self.ask_sessions(window, cx, move |this, all, window, cx| {
             let Some(found) = all.into_iter().find(|s| s.id == session) else {
-                return this.say("Phiên này chưa có câu nào để mở bằng chat.", cx);
+                return this.say(t!("This session has no messages to open in chat yet."), cx);
             };
             this.send(Request::TermClose { term: id });
             this.open_chat(Slot::Tab, Opening::resume(&found), window, cx);
@@ -216,7 +219,7 @@ impl Root {
             Agent::Claude => format!("{command} /login"),
         };
         self.open(Slot::Tab, Some(line), window, cx);
-        self.say("Đăng nhập xong thì quay lại tab chat và bấm Thử lại.", cx);
+        self.say(t!("Once you are signed in, come back to the chat tab and choose Try again."), cx);
     }
 
     fn chat_menu(
@@ -237,22 +240,18 @@ impl Root {
             None => menu,
         };
         let menu = menu
-            .item(icon::COPY, "Chép phần đang bôi", {
+            .item(icon::COPY, t!("Copy selection"), {
                 let text = picked.unwrap_or_default();
                 move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
             })
             .enabled(some)
-            .item(icon::COPY, "Chép cả tin này", move |_, _, cx| {
+            .item(icon::COPY, t!("Copy whole message"), move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(whole.clone()));
             })
             .line()
             .item(
                 icon::UNDO,
-                if some {
-                    "Trích phần đang bôi vào câu trả lời"
-                } else {
-                    "Trích tin này vào câu trả lời"
-                },
+                if some { t!("Quote selection in reply") } else { t!("Quote message in reply") },
                 move |this, window, cx| {
                     if let Some((pane, _)) = this.chats.get(&id) {
                         pane.clone().update(cx, |p, cx| p.quote(&quoted, window, cx));
@@ -260,13 +259,13 @@ impl Root {
                 },
             )
             .line()
-            .item(icon::COPY, "Chép cả cuộc chat", move |this, _, cx| {
+            .item(icon::COPY, t!("Copy whole chat"), move |this, _, cx| {
                 if let Some((pane, _)) = this.chats.get(&id) {
                     pane.clone().update(cx, |p, cx| p.copy_everything(cx));
                 }
             })
             .when(swap, |m| {
-                m.item(icon::TERMINAL, "Mở tiếp trong terminal", move |this, w, cx| {
+                m.item(icon::TERMINAL, t!("Continue in terminal"), move |this, w, cx| {
                     this.move_to_terminal(id, w, cx)
                 })
             });
@@ -283,8 +282,8 @@ fn back_items(menu: ContextMenu, id: TermId, (item, files): (ItemId, bool)) -> C
             }
         }
     };
-    menu.item(icon::UNDO, "Quay lại đây để hỏi khác đi", go(false))
-        .when(files, |m| m.item(icon::UNDO, "Quay lại, trả cả file về lúc đó", go(true)).danger())
+    menu.item(icon::UNDO, t!("Go back here and ask differently"), go(false))
+        .when(files, |m| m.item(icon::UNDO, t!("Go back and restore files to that point"), go(true)).danger())
 }
 
 #[cfg(test)]

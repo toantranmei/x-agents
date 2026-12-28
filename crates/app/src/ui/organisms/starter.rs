@@ -12,6 +12,7 @@ use crate::ui::tokens::px;
 use gpui::{prelude::*, *};
 use std::sync::{Arc, LazyLock};
 use x_agents_core::scope::{machine_of_path, plain};
+use x_agents_lang::t;
 
 /// Biểu tượng của app, đủ màu.
 pub fn logo(side: f32) -> Img {
@@ -25,9 +26,17 @@ pub fn logo(side: f32) -> Img {
 /// Tên, lời giải thích và hình của từng cách thêm dự án.
 fn add_words(start: &Start) -> (&'static str, &'static str, &'static str) {
     match start {
-        Start::Clone(_) => (icon::CLOUD, "Tải về từ Git", "Dán địa chỉ kho ở GitHub, GitLab hoặc nơi khác"),
-        Start::Create(_) => (icon::FOLDER_NEW, "Tạo dự án mới", "Thư mục trống, có sẵn git"),
-        _ => (icon::FOLDER, "Mở thư mục có sẵn", "Chọn một thư mục trên máy, có git hay không đều được"),
+        Start::Clone(_) => (
+            icon::CLOUD,
+            t!("Clone from Git"),
+            t!("Paste a repository address from GitHub, GitLab or elsewhere"),
+        ),
+        Start::Create(_) => {
+            (icon::FOLDER_NEW, t!("Create a new project"), t!("An empty folder with git ready"))
+        }
+        _ => {
+            (icon::FOLDER, t!("Open a folder"), t!("Choose any folder on this machine, with or without git"))
+        }
     }
 }
 
@@ -66,11 +75,10 @@ impl Root {
     /// Chưa có dự án nào, hoặc chưa chọn cái nào.
     fn first_starter(&self, cx: &mut Context<Self>) -> Div {
         let empty = self.projects.is_empty();
-        let title =
-            if empty { "Bắt đầu với một dự án" } else { "Chọn một dự án ở cột trái" };
+        let title = if empty { t!("Start with a project") } else { t!("Choose a project on the left") };
         let far = self.hosts.iter().filter(|h| h.id != 0 && h.client().is_some()).map(|h| {
             let id = h.id;
-            chip(("them-may", usize::from(id)), format!("Thêm từ {}", h.name), false).on_click(
+            chip(("them-may", usize::from(id)), t!("Add from {}", h.name), false).on_click(
                 cx.listener(move |this, e: &ClickEvent, w, cx| this.add_menu(id, e.position(), w, cx)),
             )
         });
@@ -90,7 +98,7 @@ impl Root {
                     .items_center()
                     .gap_1()
                     .child(strong(title).text_size(px(16.)))
-                    .child(note("Kéo thư mục thả vào đây cũng được.").text_xs()),
+                    .child(note(t!("You can also drop a folder here.")).text_xs()),
             )
             .child(self.add_rows(cx))
             .when(!far.is_empty(), |d| {
@@ -143,10 +151,13 @@ impl Root {
                     .child(note(plain(&place).display().to_string()).text_xs().truncate()),
             )
             .child(list)
-            .when(sessions, |d| d.child(div().w_full().child(section("Làm tiếp việc cũ").pt_0()).child(old)))
-            .children(hint("nhay").map(|keys| {
-                note(format!("{keys} để nhảy tới file, tab hoặc worktree bất kỳ")).px_2().text_xs()
-            }))
+            .when(sessions, |d| {
+                d.child(div().w_full().child(section(t!("Pick up where you left off")).pt_0()).child(old))
+            })
+            .children(
+                hint("nhay")
+                    .map(|keys| note(t!("{keys} jumps to any file, tab or worktree")).px_2().text_xs()),
+            )
     }
 
     fn start_row(
@@ -162,15 +173,21 @@ impl Root {
         let (sign, text, keys): (AnyElement, String, Option<String>) = match start {
             Start::Agent(k) => (
                 agent_mark(*k, 14.).into_any_element(),
-                if lacks { format!("Cài {}", k.label()) } else { k.label().to_owned() },
-                if lacks { Some("chưa có".into()) } else { hint("agent-moi").filter(|_| main == Some(*k)) },
+                if lacks { t!("Install {}", k.label()) } else { k.label().to_owned() },
+                if lacks {
+                    Some(t!("not installed").into())
+                } else {
+                    hint("agent-moi").filter(|_| main == Some(*k))
+                },
             ),
             Start::Account(a) => (agent_mark(a.kind, 14.).into_any_element(), a.name.clone(), None),
             Start::Terminal => (plain_sign(icon::TERMINAL), "Terminal".into(), hint("tab-moi")),
-            Start::Web => (plain_sign(icon::GLOBE), "Trình duyệt".into(), hint("web")),
-            Start::Changes => (plain_sign(icon::DIFF), "Thay đổi và commit".into(), hint("thay-doi")),
-            Start::Worktree(_) => (plain_sign(icon::WORKTREE), "Worktree mới…".into(), hint("worktree-moi")),
-            Start::Git(_) => (plain_sign(icon::BRANCH), "Dùng git cho thư mục này".into(), None),
+            Start::Web => (plain_sign(icon::GLOBE), t!("Browser").into(), hint("web")),
+            Start::Changes => (plain_sign(icon::DIFF), t!("Changes and commit").into(), hint("thay-doi")),
+            Start::Worktree(_) => {
+                (plain_sign(icon::WORKTREE), t!("New worktree…").into(), hint("worktree-moi"))
+            }
+            Start::Git(_) => (plain_sign(icon::BRANCH), t!("Use git in this folder").into(), None),
             Start::Session(s) => {
                 (agent_mark(s.kind, 14.).into_any_element(), s.title.clone(), Some(session_hint(s)))
             }
@@ -192,9 +209,9 @@ impl Root {
             .when(lacks, |d| d.text_color(tokens::dim()))
             .when_some(other, |d, kind| {
                 let (sign, words) = if self.layout.chat {
-                    (icon::TERMINAL, "Mở trong terminal")
+                    (icon::TERMINAL, t!("Open in terminal"))
                 } else {
-                    (icon::CHAT, "Mở bằng chat")
+                    (icon::CHAT, t!("Open in chat"))
                 };
                 d.child(icon_button(format!("cach-khac-{i}"), sign, words).on_click(cx.listener(
                     move |this, _, window, cx| {
@@ -204,7 +221,7 @@ impl Root {
                 )))
             })
             .when(swap, |d| {
-                d.child(icon_button(format!("cach-khac-{i}"), icon::CHAT, "Mở bằng chat").on_click(
+                d.child(icon_button(format!("cach-khac-{i}"), icon::CHAT, t!("Open in chat")).on_click(
                     cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         if let Start::Session(session) = &by_chat {

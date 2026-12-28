@@ -5,6 +5,7 @@ use crate::os;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+use x_agents_lang::t;
 
 /// Việc dọn được viết như một đường dẫn, để đi chung đường với file thường.
 const MARK: &str = "/x-agents:";
@@ -56,7 +57,7 @@ fn run(program: &Path, args: &[&str], limit: u64) -> Result<String, String> {
             _ if start.elapsed().as_secs() >= limit => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("lâu quá không trả lời".into());
+                return Err(t!("took too long to answer").into());
             }
             _ => std::thread::sleep(Duration::from_millis(30)),
         }
@@ -65,7 +66,7 @@ fn run(program: &Path, args: &[&str], limit: u64) -> Result<String, String> {
     if code.success() {
         Ok(out)
     } else {
-        Err(err.lines().next().unwrap_or("lệnh không chạy được").to_owned())
+        Err(err.lines().next().unwrap_or(t!("the command failed")).to_owned())
     }
 }
 
@@ -102,21 +103,24 @@ fn docker_rows(said: &str) -> Vec<Junk> {
     rows.filter_map(|v| {
         let bytes = size(v["Reclaimable"].as_str()?);
         let (group, name, what, note) = match v["Type"].as_str()? {
-            "Build Cache" => (Group::Tools, "Docker, bản build tạm", "docker-build", ""),
-            "Images" => {
-                (Group::Models, "Docker, image không dùng tới", "docker-image", "cần lại thì phải kéo về")
-            }
+            "Build Cache" => (Group::Tools, t!("Docker, build cache"), "docker-build", ""),
+            "Images" => (
+                Group::Models,
+                t!("Docker, unused images"),
+                "docker-image",
+                t!("must be pulled again if needed"),
+            ),
             "Containers" => (
                 Group::Models,
-                "Docker, container đã dừng",
+                t!("Docker, stopped containers"),
                 "docker-container",
-                "mất dữ liệu ghi bên trong container",
+                t!("loses the data written inside the containers"),
             ),
             "Local Volumes" => (
                 Group::Models,
-                "Docker, volume không gắn vào đâu",
+                t!("Docker, unattached volumes"),
                 "docker-volume",
-                "có thể là dữ liệu database, không lấy lại được",
+                t!("may hold database data, cannot be recovered"),
             ),
             _ => return None,
         };
@@ -161,14 +165,26 @@ pub fn homebrew() -> Vec<Junk> {
     let Some(program) = brew() else { return Vec::new() };
     let mut out = Vec::new();
     if let Ok(said) = run(&program, &["cleanup", "-n"], 30) {
-        out.push(junk(Group::Tools, "Homebrew, bản cũ của các gói".into(), "brew-old", old_kegs(&said), ""));
+        out.push(junk(
+            Group::Tools,
+            t!("Homebrew, old package versions").into(),
+            "brew-old",
+            old_kegs(&said),
+            "",
+        ));
     }
     if let Ok(said) = run(&program, &["autoremove", "-n"], 30) {
         let names = orphans(&said);
         let cellar = program.parent().and_then(Path::parent).unwrap_or(Path::new("/")).join("Cellar");
         let bytes = names.iter().map(|n| super::junk::measure(&cellar.join(n)).0).sum();
-        let note = format!("cài kèm một gói đã gỡ: {}", names.join(", "));
-        out.push(junk(Group::Tools, "Homebrew, gói không còn ai cần".into(), "brew-orphan", bytes, &note));
+        let note = t!("came with a removed package: {}", names.join(", "));
+        out.push(junk(
+            Group::Tools,
+            t!("Homebrew, packages nothing needs anymore").into(),
+            "brew-orphan",
+            bytes,
+            &note,
+        ));
     }
     out
 }
@@ -197,13 +213,19 @@ fn device_rows(said: &str) -> Vec<Junk> {
             } else if d["state"] == "Shutdown"
                 && let (Some(name), Some(id)) = (d["name"].as_str(), d["udid"].as_str())
             {
-                let note = "mất app và dữ liệu đã cài trong máy ảo";
+                let note = t!("loses the apps and data in the simulators");
                 out.push(junk(Group::Models, format!("{name}, {system}"), &format!("sim-{id}"), bytes, note));
             }
         }
     }
     if lost > 0 {
-        out.push(junk(Group::Tools, "Máy ảo iPhone của bản iOS đã gỡ".into(), "sim-lost", lost, ""));
+        out.push(junk(
+            Group::Tools,
+            t!("iPhone simulators of removed iOS versions").into(),
+            "sim-lost",
+            lost,
+            "",
+        ));
     }
     out
 }
@@ -222,8 +244,8 @@ fn runtime_rows(said: &str) -> Vec<Junk> {
             "xrsimulator" => "visionOS",
             _ => "",
         };
-        let name = format!("Bộ máy ảo {system} {}", r["version"].as_str()?);
-        let note = "không chạy được máy ảo bản này nữa, muốn dùng lại thì tải về";
+        let name = t!("{system} {} simulator runtime", r["version"].as_str()?);
+        let note = t!("simulators of this version stop working until you download it again");
         Some(junk(Group::Models, name, &format!("runtime-{id}"), r["sizeBytes"].as_u64()?, note))
     });
     rows.collect()
@@ -241,15 +263,15 @@ pub fn simulators() -> Vec<Junk> {
 /// Làm việc dọn ghi trong đường dẫn.
 pub fn act(path: &Path, home: &Path) -> Result<(), String> {
     let text = path.to_string_lossy();
-    let what = text.strip_prefix(MARK).ok_or("việc lạ")?;
+    let what = text.strip_prefix(MARK).ok_or(t!("unknown task"))?;
     if let Some(what) = what.strip_prefix("docker-") {
-        let program = docker_program(home).ok_or("không thấy Docker")?;
+        let program = docker_program(home).ok_or(t!("Docker was not found"))?;
         let args: &[&str] = match what {
             "build" => &["builder", "prune", "-a", "-f"],
             "image" => &["image", "prune", "-a", "-f"],
             "container" => &["container", "prune", "-f"],
             "volume" => &["volume", "prune", "-a", "-f"],
-            _ => return Err("việc lạ".into()),
+            _ => return Err(t!("unknown task").into()),
         };
         return run(&program, args, 600).map(drop);
     }
@@ -257,16 +279,16 @@ pub fn act(path: &Path, home: &Path) -> Result<(), String> {
         let word = match what {
             "old" => "cleanup",
             "orphan" => "autoremove",
-            _ => return Err("việc lạ".into()),
+            _ => return Err(t!("unknown task").into()),
         };
-        return run(&brew().ok_or("không thấy Homebrew")?, &[word], 600).map(drop);
+        return run(&brew().ok_or(t!("Homebrew was not found"))?, &[word], 600).map(drop);
     }
     let is_id = |id: &str| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
     match (what, what.strip_prefix("sim-"), what.strip_prefix("runtime-")) {
         ("sim-lost", ..) => simctl(&["delete", "unavailable"], 300).map(drop),
         (_, Some(id), _) if is_id(id) => simctl(&["delete", id], 300).map(drop),
         (_, _, Some(id)) if is_id(id) => simctl(&["runtime", "delete", id], 600).map(drop),
-        _ => Err("việc lạ".into()),
+        _ => Err(t!("unknown task").into()),
     }
 }
 
@@ -306,9 +328,9 @@ mod tests {
           "com.apple.CoreSimulator.SimRuntime.iOS-15-0":[{"name":"iPhone 8","udid":"AB-3","state":"Shutdown","isAvailable":false,"dataPathSize":300}]}}"#;
         let rows = device_rows(said);
         let names: Vec<_> = rows.iter().map(|r| (r.name.as_str(), r.bytes)).collect();
-        assert_eq!(names, [("iPhone 15, iOS 17.5", 900), ("Máy ảo iPhone của bản iOS đã gỡ", 300)]);
+        assert_eq!(names, [("iPhone 15, iOS 17.5", 900), ("iPhone simulators of removed iOS versions", 300)]);
         let said = r#"{"E2":{"version":"17.5","platformIdentifier":"com.apple.platform.iphonesimulator","sizeBytes":7000,"deletable":true}}"#;
-        assert_eq!(runtime_rows(said)[0].name, "Bộ máy ảo iOS 17.5");
+        assert_eq!(runtime_rows(said)[0].name, "iOS 17.5 simulator runtime");
     }
 
     #[test]

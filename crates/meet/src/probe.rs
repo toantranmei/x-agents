@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+use x_agents_lang::t;
 
 /// Chuột bình thường báo 125 lần một giây.
 const MOUSE: Duration = Duration::from_millis(8);
@@ -125,7 +126,7 @@ pub(crate) async fn run(
     mut on_step: impl FnMut(String),
 ) -> Res<Report> {
     let connected = start.elapsed();
-    on_step("Đã nối, đang tìm đường thẳng…".into());
+    on_step(t!("Connected, looking for a direct path…").into());
     // Lần nối nào cũng bắt đầu qua trạm, rồi mới tìm đường thẳng.
     let direct = loop {
         if is_direct(connection) {
@@ -158,7 +159,7 @@ pub(crate) async fn run(
     ];
     let mut rows = Vec::new();
     for (i, mbit) in RATES.into_iter().enumerate() {
-        on_step(format!("Đang đo {}/{}…", i + 1, RATES.len()));
+        on_step(t!("Measuring {}/{}…", i + 1, RATES.len()));
         // Gói này rớt thì cả lượt đo sai, nên gửi hai lần.
         for _ in 0..2 {
             let _ = connection.send_datagram(Bytes::from(vec![b'r', mbit]));
@@ -182,9 +183,9 @@ pub(crate) async fn run(
 
 fn refused(why: &str) -> String {
     if why.contains("stranger") {
-        "Máy kia đã bỏ máy này khỏi danh sách. Hãy ghép lại.".into()
+        t!("The other machine removed this one from its list. Please pair again.").into()
     } else {
-        format!("Mất kết nối giữa chừng: {why}")
+        t!("The connection was lost halfway: {why}")
     }
 }
 

@@ -4,12 +4,20 @@ use crate::Res;
 use iroh::{EndpointId, SecretKey};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use x_agents_lang::t;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Peer {
     /// Khoá công khai, viết dạng chữ.
     pub id: String,
     pub name: String,
+    /// Máy đó cho xem màn hình, không chỉ dự án và terminal.
+    #[serde(default = "yes")]
+    pub desk: bool,
+}
+
+pub(crate) fn yes() -> bool {
+    true
 }
 
 #[derive(Clone, Debug)]
@@ -60,12 +68,12 @@ impl Book {
         match std::fs::read(&file) {
             Ok(bytes) => {
                 let bytes: [u8; 32] =
-                    bytes.try_into().map_err(|_| format!("File khoá {} bị hỏng", file.display()))?;
+                    bytes.try_into().map_err(|_| t!("The key file {} is damaged", file.display()))?;
                 return Ok(SecretKey::from_bytes(&bytes));
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             // Có khoá mà chưa đọc được thì đừng tạo cái mới đè lên: mọi máy đã ghép sẽ mất.
-            Err(e) => return Err(format!("Không đọc được {}: {e}", file.display())),
+            Err(e) => return Err(t!("Could not read {}: {e}", file.display())),
         }
         let key = SecretKey::generate();
         self.write(&file, &key.to_bytes())?;
@@ -74,7 +82,7 @@ impl Book {
 
     /// Ghi ra file tạm rồi đổi tên, để mất điện giữa chừng không làm mất sổ.
     fn write(&self, file: &Path, bytes: &[u8]) -> Res<()> {
-        let fail = |e: std::io::Error| format!("Không ghi được {}: {e}", file.display());
+        let fail = |e: std::io::Error| t!("Could not write {}: {e}", file.display());
         std::fs::create_dir_all(&self.dir).map_err(fail)?;
         let draft = file.with_extension("tam");
         let mut options = std::fs::File::options();

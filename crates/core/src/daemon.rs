@@ -35,6 +35,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
+use x_agents_lang::t;
 use x_agents_pty::{DataCallback, EventCallback, HostEvent, PtySession, SpawnRequest};
 
 /// App đọc chậm hơn mức này thì bỏ chữ cũ và gửi thẳng màn hình mới nhất.
@@ -45,7 +46,9 @@ const KEEP_EXITED: Duration = Duration::from_secs(10 * 60);
 /// Chừng này mà agent chưa chạy thì là không chạy được.
 const SHELL_START: Duration = Duration::from_secs(15);
 /// Đứng đầu dòng báo terminal vừa được mở lại.
-const WOKEN: &str = "── Mở lại ";
+fn woken() -> &'static str {
+    t!("── Reopened ")
+}
 /// Chữ chạy không ngừng thì chừng này mới ghi trí nhớ một lần.
 const REMEMBER_BUSY: u64 = 60;
 /// Shell tự tắt rồi mới quên sau chừng này: lúc máy tắt, shell cũng chết trước phần chạy nền một chút.
@@ -120,7 +123,7 @@ fn claim(_: &Paths, saved: &Saved) -> io::Result<(std::fs::File, Listener)> {
         // SAFETY: cùng một tiến trình, ruột cũ để lại hai số này mở cho ta và không ai khác dùng chúng.
         unsafe {
             if fd < 3 || libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) < 0 {
-                return Err(io::Error::other("Thiếu tay nắm trong bản bàn giao"));
+                return Err(io::Error::other(t!("A handle is missing in the handover")));
             }
             Ok(OwnedFd::from_raw_fd(fd))
         }
@@ -163,7 +166,7 @@ fn live(
         .and_then(|()| status::write_claude_plugin(&paths))
         .and_then(|_| usage::write_claude_settings(&paths))
     {
-        eprintln!("Không cài được phần báo trạng thái: {e}");
+        eprintln!("Could not install status reporting: {e}");
     }
     let memory = Memory::new(&paths.home);
     // Nhận từ bản cũ thì mọi terminal đều đang sống. Tự khởi động thì chúng đã chết theo lần trước.
@@ -204,7 +207,7 @@ fn live(
     for term in saved.into_iter().flat_map(|s| s.terms) {
         let id = term.id;
         if let Err(e) = daemon.adopt(term) {
-            eprintln!("Không nhận được terminal {id}: {e}");
+            eprintln!("Could not take over terminal {id}: {e}");
         }
     }
     for (note, text) in remembered {
@@ -219,12 +222,12 @@ fn live(
     });
     let (accepting, listener) = (daemon.clone(), Arc::new(listener));
     let open = listener.clone();
-    std::thread::Builder::new().name("nhận kết nối".into()).spawn(move || {
+    std::thread::Builder::new().name("accept connections".into()).spawn(move || {
         for stream in open.incoming() {
             match stream {
                 Ok(stream) => accepting.serve(stream),
                 Err(e) => {
-                    eprintln!("Không nhận được kết nối: {e}");
+                    eprintln!("Could not accept a connection: {e}");
                     std::thread::sleep(Duration::from_millis(100));
                 }
             }
@@ -233,7 +236,7 @@ fn live(
     while let End::Upgrade(exe) = daemon.wait_until_stopped(options.idle_exit) {
         // Thành công thì không quay lại đây nữa.
         let Err(e) = daemon.hand_over(&exe, &only_one, &listener);
-        eprintln!("Không thay được bản mới, chạy tiếp bản cũ: {e}");
+        eprintln!("Could not switch to the new version, continuing with the old one: {e}");
         daemon.resume();
     }
     let _ = std::fs::remove_file(daemon.paths.socket());
@@ -244,7 +247,8 @@ fn live(
 
 fn exclusive_lock(path: &Path) -> io::Result<std::fs::File> {
     let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path)?;
-    file.try_lock().map_err(|_| io::Error::new(io::ErrorKind::AddrInUse, "Daemon đã chạy rồi"))?;
+    file.try_lock()
+        .map_err(|_| io::Error::new(io::ErrorKind::AddrInUse, t!("The daemon is already running")))?;
     Ok(file)
 }
 
@@ -443,7 +447,7 @@ impl Terminal {
         };
         drop(early);
         if let Err(e) = session.write_raw(bytes) {
-            eprintln!("Terminal {} không nhận phím: {e}", self.id);
+            eprintln!("Terminal {} does not take keys: {e}", self.id);
         }
     }
 
@@ -560,7 +564,7 @@ impl Client {
                 let term = if let Message::Event { event } = message { event.term() } else { None };
                 self.push_about(term, Frame::Json(body));
             }
-            Err(e) => eprintln!("Không mã hoá được tin: {e}"),
+            Err(e) => eprintln!("Could not encode the message: {e}"),
         }
     }
 
@@ -591,7 +595,7 @@ impl Client {
         );
         let body = match serde_json::to_vec(message) {
             Ok(body) => body,
-            Err(e) => return eprintln!("Không mã hoá được tin: {e}"),
+            Err(e) => return eprintln!("Could not encode the message: {e}"),
         };
         let mut out = lock(&self.out);
         if calm && body.len() > proto::PART && out.pace.is_some() && !out.closed {
@@ -697,22 +701,22 @@ impl Daemon {
     fn serve(self: &Arc<Self>, stream: Stream) {
         let id = self.next_client.fetch_add(1, Ordering::Relaxed);
         let (Ok(reading), Ok(writing)) = (stream.try_clone(), stream.try_clone()) else {
-            eprintln!("Không nhân được kết nối");
+            eprintln!("Could not duplicate the connection");
             return;
         };
         let client = Arc::new(Client { id, out: Mutex::default(), ready: Condvar::new(), stream });
         lock(&self.clients).push(client.clone());
         let (daemon, writer) = (self.clone(), client.clone());
-        let sending = std::thread::Builder::new().name(format!("gửi-{id}")).spawn(move || {
+        let sending = std::thread::Builder::new().name(t!("send-{id}")).spawn(move || {
             if let Err(e) = daemon.write_loop(&writer, writing)
                 && e.kind() != io::ErrorKind::BrokenPipe
             {
-                eprintln!("Mất kết nối {}: {e}", writer.id);
+                eprintln!("Lost connection {}: {e}", writer.id);
             }
             writer.close();
         });
         let (daemon, reader) = (self.clone(), client.clone());
-        let receiving = std::thread::Builder::new().name(format!("nhận-{id}")).spawn(move || {
+        let receiving = std::thread::Builder::new().name(t!("receive-{id}")).spawn(move || {
             daemon.read_loop(&reader, reading);
             daemon.drop_client(&reader);
         });
@@ -830,7 +834,7 @@ impl Daemon {
                 Ok(Some(_) | None) => return,
                 Err(e) => {
                     if !lock(&client.out).closed {
-                        eprintln!("Đọc từ kết nối {} lỗi: {e}", client.id);
+                        eprintln!("Reading from connection {} failed: {e}", client.id);
                     }
                     return;
                 }
@@ -843,12 +847,12 @@ impl Daemon {
                         .ok()
                         .and_then(|v| v["id"].as_u64())
                         .unwrap_or(0);
-                    client.send(&Message::Err { id, error: format!("Lệnh không hiểu được: {e}") });
+                    client.send(&Message::Err { id, error: t!("Command not understood: {e}") });
                     continue;
                 }
             };
             if !greeted && !matches!(request, Request::Hello { .. }) {
-                client.send(&Message::Err { id, error: "Phải chào trước (hello)".into() });
+                client.send(&Message::Err { id, error: t!("Say hello first").into() });
                 return;
             }
             let far = !greeted && matches!(request, Request::Hello { far: true, .. });
@@ -883,11 +887,13 @@ impl Daemon {
     }
 
     fn handle(self: &Arc<Self>, client: &Arc<Client>, request: Request) -> Result<Reply, String> {
+        x_agents_lang::follow(&self.paths.home);
         match request {
             Request::Hello { version, far } => {
                 if version != proto::VERSION {
-                    return Err(format!(
-                        "Daemon đang chạy dùng giao thức {}, còn app dùng {version}. Hãy chạy `x-agents stop` rồi mở lại app.",
+                    return Err(t!(
+                        "The running daemon speaks protocol {}, the app speaks \
+                         {version}. Run `x-agents stop`, then reopen the app.",
                         proto::VERSION
                     ));
                 }
@@ -919,14 +925,14 @@ impl Daemon {
                 let file = self.paths.settings();
                 let mut settings = Settings::load(&file);
                 settings.shell = shell;
-                settings.save(&file).map_err(|e| format!("Không lưu được cài đặt: {e}"))?;
+                settings.save(&file).map_err(|e| t!("Could not save the settings: {e}"))?;
                 Ok(Reply::Done)
             }
             Request::AwakeSet { on } => {
                 let file = self.paths.settings();
                 Settings { awake: on, ..Settings::load(&file) }
                     .save(&file)
-                    .map_err(|e| format!("Không lưu được cài đặt: {e}"))?;
+                    .map_err(|e| t!("Could not save the settings: {e}"))?;
                 self.keep_awake();
                 Ok(Reply::Done)
             }
@@ -939,7 +945,7 @@ impl Daemon {
                     settings.tidy.since = status::now();
                 }
                 settings.tidy.days = days.min(365);
-                settings.save(&file).map_err(|e| format!("Không lưu được cài đặt: {e}"))?;
+                settings.save(&file).map_err(|e| t!("Could not save the settings: {e}"))?;
                 Ok(Reply::Tidy { tidy: settings.tidy })
             }
             Request::ColorsSet { colors } => {
@@ -947,17 +953,17 @@ impl Daemon {
                 Ok(Reply::Done)
             }
             Request::Usage => {
-                let user = os::home().ok_or("Không thấy thư mục người dùng")?;
+                let user = os::home().ok_or(t!("The user folder was not found"))?;
                 Ok(Reply::Usage { accounts: usage::all(&self.paths, &user) })
             }
             Request::UsageAsk { home, own } => {
-                let user = os::home().ok_or("Không thấy thư mục người dùng")?;
+                let user = os::home().ok_or(t!("The user folder was not found"))?;
                 let line = accounts::command_for(&self.accounts(), &user, Kind::Codex, home.as_deref(), &own);
                 usage::ask_codex(&self.paths, &line, home)?;
                 Ok(Reply::Usage { accounts: usage::all(&self.paths, &user) })
             }
             Request::UsageRefill { home, own, key } => {
-                let user = os::home().ok_or("Không thấy thư mục người dùng")?;
+                let user = os::home().ok_or(t!("The user folder was not found"))?;
                 let line = accounts::command_for(&self.accounts(), &user, Kind::Codex, home.as_deref(), &own);
                 usage::refill_codex(&line, &key)?;
                 // Nạp xong rồi mà không hỏi lại được con số thì cũng không phải là nạp hỏng.
@@ -1079,9 +1085,7 @@ impl Daemon {
             Request::TermBusy { term } => {
                 let term = self.term(term)?;
                 let busy = term.session.get().and_then(|s| os::foreground(s)).filter(|f| !f.at_shell);
-                Ok(Reply::Busy {
-                    program: busy.map(|f| f.name.unwrap_or_else(|| "một chương trình".into()))
-                })
+                Ok(Reply::Busy { program: busy.map(|f| f.name.unwrap_or_else(|| t!("a program").into())) })
             }
             Request::TermText { term, lines } => {
                 Ok(Reply::Text { text: lock(&self.term(term)?.inner).screen.text(lines) })
@@ -1095,7 +1099,7 @@ impl Daemon {
                 Ok(Reply::Done)
             }
             Request::AgentSessions { cwd, claude, codex, all } => {
-                let user = os::home().ok_or("Không thấy thư mục người dùng")?;
+                let user = os::home().ok_or(t!("The user folder was not found"))?;
                 let mut found = sessions::list(&user, &cwd, &self.accounts(), &claude, &codex);
                 found.truncate(if all { 500 } else { 60 });
                 Ok(Reply::Sessions { sessions: found })
@@ -1231,9 +1235,7 @@ impl Daemon {
             }
             Request::ProgramsStop { all } => match load::stop(&all) {
                 0 => Ok(Reply::Done),
-                left => Err(format!(
-                    "Còn {left} chương trình không dừng được. Có thể nó chạy bằng quyền cao hơn."
-                )),
+                left => Err(t!("{left} programs could not be stopped. They may run with higher rights.")),
             },
             Request::Folders { at } => {
                 let (here, up, all) = files::folders(at.map(from_home).as_deref())?;
@@ -1242,7 +1244,7 @@ impl Daemon {
             Request::FilePut { key, name, from, data } => {
                 use base64::Engine;
                 let bytes = base64::engine::general_purpose::STANDARD.decode(data);
-                let bytes = bytes.map_err(|_| "Khúc file gửi sang bị hỏng")?;
+                let bytes = bytes.map_err(|_| t!("A piece of the incoming file is damaged"))?;
                 let path = files::receive(&self.paths.home, &key, &name, from, &bytes)?;
                 Ok(Reply::Text { text: path.display().to_string() })
             }
@@ -1275,7 +1277,9 @@ impl Daemon {
             Request::WorktreeRemove { project, path, force } => {
                 let check = self.check_removal(&project, &path)?;
                 if !force && !check.is_safe() {
-                    return Err("Worktree còn việc chưa lưu hoặc terminal đang mở, nên không xoá".into());
+                    return Err(
+                        t!("The worktree has unsaved work or open terminals, so it was not deleted").into()
+                    );
                 }
                 self.drop_spares(|s| s.term.cwd.starts_with(&path));
                 let closing: Vec<_> = check.terminals.iter().filter_map(|&id| self.term(id).ok()).collect();
@@ -1302,9 +1306,8 @@ impl Daemon {
                     // Thay bản mới là tắt agent của chat. Đang trả lời dở thì để nó nói xong đã.
                     if let Some(name) = self.chats.busy() {
                         *lock(&self.later) = Some(exe);
-                        return Err(format!(
-                            "{name} còn đang dở trong một cuộc chat. Xong là tự đổi sang bản mới."
-                        ));
+                        return Err(t!("{name} is still busy in a chat. It switches to the new \
+                             version when done."));
                     }
                     self.end(End::Upgrade(exe));
                 }
@@ -1315,7 +1318,7 @@ impl Daemon {
                 let alive =
                     terms.iter().filter(|t| !t.is_resting() && lock(&t.inner).exited.is_none()).count();
                 if alive > 0 && !force {
-                    return Err(format!("Còn {alive} terminal đang chạy. Thêm --force để dừng tất cả."));
+                    return Err(t!("{alive} terminals are still running. Add --force to stop them all."));
                 }
                 self.end(End::Stop);
                 Ok(Reply::Done)
@@ -1337,7 +1340,7 @@ impl Daemon {
     }
 
     fn term(&self, id: TermId) -> Result<Arc<Terminal>, String> {
-        lock(&self.terms).get(&id).cloned().ok_or_else(|| format!("Không có terminal {id}"))
+        lock(&self.terms).get(&id).cloned().ok_or_else(|| t!("There is no terminal {id}"))
     }
 
     fn add_project(&self, path: &Path) -> Result<Reply, String> {
@@ -1358,9 +1361,9 @@ impl Daemon {
         command: Option<String>,
         size: Size,
     ) -> Result<TermInfo, String> {
-        let cwd = os::real(cwd).map_err(|e| format!("Không mở được {}: {e}", cwd.display()))?;
+        let cwd = os::real(cwd).map_err(|e| t!("Could not open {}: {e}", cwd.display()))?;
         if !cwd.is_dir() {
-            return Err(format!("{} không phải thư mục", cwd.display()));
+            return Err(t!("{} is not a folder", cwd.display()));
         }
         self.forget_old_terminals();
         let shell = self.shell()?;
@@ -1386,7 +1389,8 @@ impl Daemon {
             return Ok(os::login_shell());
         }
         // Shell đã chọn vừa bị gỡ: báo rõ, đừng lặng lẽ mở cái khác.
-        let found = find_shell(&wanted, &user_path()).map_err(|e| format!("{e}. Chọn lại trong Cài đặt."))?;
+        let found =
+            find_shell(&wanted, &user_path()).map_err(|e| t!("{e}. Choose another one in Settings."))?;
         Ok(found.to_string_lossy().into_owned())
     }
 
@@ -1486,7 +1490,7 @@ impl Daemon {
             pty_id: term.id as u32,
             file: shell.to_owned(),
             args,
-            cwd: Some(cwd.to_str().ok_or("Đường dẫn không phải UTF-8")?.to_owned()),
+            cwd: Some(cwd.to_str().ok_or(t!("The path is not UTF-8"))?.to_owned()),
             env: Some(child_env(term.id, &self.paths)),
             name: Some("xterm-256color".into()),
             cols: size.cols,
@@ -1500,7 +1504,7 @@ impl Daemon {
         };
         let (on_data, on_event) = self.callbacks(term);
         let (session, _, io) = PtySession::spawn(request, on_data, on_event, Arc::new(|_, _| {}))
-            .map_err(|e| format!("Không mở được terminal: {e}"))?;
+            .map_err(|e| t!("Could not open the terminal: {e}"))?;
         term.born.store(status::now(), Ordering::Relaxed);
         term.give(session.clone());
         session.start_io(io);
@@ -1544,7 +1548,7 @@ impl Daemon {
                 continue;
             }
             if let Err(e) = self.remember_one(&term, session, now) {
-                eprintln!("Không ghi nhớ được terminal {}: {e}", term.id);
+                eprintln!("Could not remember terminal {}: {e}", term.id);
             }
         }
     }
@@ -1605,7 +1609,7 @@ impl Daemon {
     fn lay_down(&self, note: Note, text: &[u8]) {
         let mut screen = Screen::new(note.size, HISTORY);
         // Agent in lại cả cuộc trò chuyện khi mở tiếp. Bỏ lần in trước, không thì mỗi lần tắt máy lại dài gấp đôi.
-        let again = note.agent.is_some().then(|| memchr::memmem::find(text, WOKEN.as_bytes())).flatten();
+        let again = note.agent.is_some().then(|| memchr::memmem::find(text, woken().as_bytes())).flatten();
         let kept = match again {
             // Bỏ cả dòng trống ngăn phía trên dòng báo đó.
             Some(at) => {
@@ -1639,7 +1643,7 @@ impl Daemon {
             let size = lock(&term.inner).screen.size();
             // Cửa sổ lệnh của Windows mở ra là xoá màn hình: đẩy chữ cũ lên phần đã cuộn qua trước.
             let room = if cfg!(windows) { "\r\n".repeat(usize::from(size.rows)) } else { String::new() };
-            daemon.on_output(&term, format!("\r\n\x1b[0;2m{WOKEN}{said} ──\x1b[0m\r\n{room}").as_bytes());
+            daemon.on_output(&term, format!("\r\n\x1b[0;2m{}{said} ──\x1b[0m\r\n{room}", woken()).as_bytes());
             let shell = daemon.shell();
             let done = shell.and_then(|shell| daemon.start(&term, &shell, line.as_deref(), &cwd, size));
             if let Err(e) = done {
@@ -1655,9 +1659,9 @@ impl Daemon {
     /// Mở lại ở thư mục nào, bằng lệnh nào, và nói gì với người xem.
     fn way_back(&self, note: &Note) -> (PathBuf, Option<String>, String) {
         let here = note.at.clone().filter(|at| at.is_dir()).unwrap_or_else(|| note.cwd.clone());
-        let plain = "sau khi tắt".to_owned();
+        let plain = t!("after a shutdown").to_owned();
         let Some((who, kind)) = note.agent.as_ref().and_then(|w| Some((w, w.known()?))) else {
-            let was = note.command.as_ref().map(|c| format!("{plain}. Lần trước chạy: {c}"));
+            let was = note.command.as_ref().map(|c| t!("{plain}. Last command: {c}"));
             return (here, None, was.unwrap_or(plain));
         };
         let user = os::home().unwrap_or_default();
@@ -1681,11 +1685,13 @@ impl Daemon {
             _ => None,
         };
         match found {
-            Some((cwd, line)) => (cwd, Some(line), format!("sau khi tắt, tiếp cuộc trò chuyện của {name}")),
+            Some((cwd, line)) => {
+                (cwd, Some(line), t!("after a shutdown, continuing the {name} conversation"))
+            }
             // Chưa nói câu nào thì chưa có gì để tiếp: mở mới, vẫn đúng tài khoản.
             None => {
                 let line = accounts::command_for(&known, &user, kind, who.home.as_deref(), &own);
-                (here, Some(line), format!("{plain}, {name} bắt đầu cuộc mới"))
+                (here, Some(line), t!("{plain}, {name} starts a new one"))
             }
         }
     }
@@ -1838,10 +1844,10 @@ impl Daemon {
                     settings.tidy.last = Some((now, bytes, count));
                     let _ = std::fs::write(me.paths.home.join("tu-don.txt"), log.join("\n") + "\n");
                 }
-                Err(e) => eprintln!("Tự dọn ổ đĩa: {e}"),
+                Err(e) => eprintln!("Automatic disk cleaning: {e}"),
             }
             if let Err(e) = settings.save(&file) {
-                eprintln!("Không lưu được cài đặt: {e}");
+                eprintln!("Could not save the settings: {e}");
             }
             me.tidying.store(false, Ordering::SeqCst);
         });
@@ -1954,7 +1960,7 @@ impl Daemon {
         let start = Instant::now();
         while self.busy.load(Ordering::SeqCst) > 0 {
             if start.elapsed() > Duration::from_secs(20) {
-                return Err("đang bận một việc khác".into());
+                return Err(t!("busy with something else").into());
             }
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -1973,7 +1979,7 @@ impl Daemon {
                 Some(session) if session.freeze(Duration::from_secs(2)) => Some(keep(session)?),
                 // Vừa thoát đúng lúc này thì thôi, còn sống mà không dừng được thì không liều.
                 Some(_) if lock(&term.inner).exited.is_none() => {
-                    return Err(format!("terminal {} không dừng được", term.id));
+                    return Err(t!("terminal {} could not be stopped", term.id));
                 }
                 _ => None,
             };
@@ -2068,11 +2074,11 @@ impl Daemon {
             let saved = self.pack(|s| s.keep(child.as_handle()))?;
             saved.write(&self.paths)?;
             // Có dòng này nó mới bắt đầu đọc.
-            child.stdin.take().ok_or("mất đường nối")?.write_all(b"\n").map_err(|e| e.to_string())?;
+            child.stdin.take().ok_or(t!("connection lost"))?.write_all(b"\n").map_err(|e| e.to_string())?;
             let mut said = String::new();
-            let out = child.stdout.take().ok_or("mất đường nối")?;
+            let out = child.stdout.take().ok_or(t!("connection lost"))?;
             BufReader::new(out).read_line(&mut said).map_err(|e| e.to_string())?;
-            if said.trim() == READY { Ok(()) } else { Err("bản mới không nhận".to_owned()) }
+            if said.trim() == READY { Ok(()) } else { Err(t!("the new version did not accept").to_owned()) }
         })();
         if done.is_ok() {
             // Không dọn gì cả: dọn là đóng terminal, mà chúng đã thuộc về bản mới.

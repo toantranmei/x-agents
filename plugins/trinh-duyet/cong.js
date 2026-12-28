@@ -17,7 +17,7 @@ module.exports = ({ ses, trang, hinh, hoi, nho, chan, home }) => {
   // Phần app cần thêm mà CDP không có.
   const more = () => event('XAgents.state', {
     active: trang.active?.id ?? null,
-    tabs: tabs.map((t) => ({ id: t.id, icon: t.icon, back: !!t.back, forward: !!t.forward, zoom: t.zoom || 1, audible: !!t.audible, asleep: !!t.asleep && !t.asleep.blank, stuck: !!t.stuck, agent: !!t.agent, place: t.place || '', opener: t.opener || '', quiet: !!t.quiet, muted: !!t.muted, fixed: !!t.fixed, ads: chan.state(t.url), blocked: t.blocked || 0, tool: t.tool || '', shape: t.shape || 'but', marks: t.marks || [], mine: !!t.mine, bot: !!t.bot, led: !!t.driven && Date.now() - t.driven < 36e5, error: t.error ? t.error.name : t.passkey ? 'trang đang chờ khoá truy cập (passkey), phải có người làm' : '' })),
+    tabs: tabs.map((t) => ({ id: t.id, icon: t.icon, back: !!t.back, forward: !!t.forward, zoom: t.zoom || 1, audible: !!t.audible, asleep: !!t.asleep && !t.asleep.blank, stuck: !!t.stuck, agent: !!t.agent, place: t.place || '', opener: t.opener || '', quiet: !!t.quiet, muted: !!t.muted, fixed: !!t.fixed, ads: chan.state(t.url), blocked: t.blocked || 0, tool: t.tool || '', shape: t.shape || 'but', marks: t.marks || [], mine: !!t.mine, bot: !!t.bot, led: !!t.driven && Date.now() - t.driven < 36e5, error: t.error ? t.error.name : t.passkey ? 'the page is waiting for a passkey, a person has to do this' : '' })),
     asks: [...hoi.asks.values()].map(({ id, tab, kind, from, text, value }) => ({ id, tab: tab?.id ?? '', kind, from, text, value: value || '' })),
     files: [...hoi.files.values()].map(({ id, name, path, got, total, state }) => ({ id, name, path, got, total, state })),
   })
@@ -120,7 +120,7 @@ module.exports = ({ ses, trang, hinh, hoi, nho, chan, home }) => {
     'Emulation.clearDeviceMetricsOverride': (t) => { t.size = null; t.wc.disableDeviceEmulation(); trang.fit(t) },
     'Input.dispatchMouseEvent': (t, p) => {
       t.used = Date.now()
-      if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) throw new Error('Thiếu toạ độ')
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) throw new Error('Missing coordinates')
       // Người dùng bấm theo phần của trang đang thấy; agent bấm theo toạ độ của trang, chưa tính phóng to.
       const zoom = p.part ? 1 : t.wc.getZoomFactor(), size = p.part ? t.shown || t.size || t.look || { width: 1280, height: 800 } : { width: 1, height: 1 }
       const at = { x: Math.round(p.x * size.width * zoom), y: Math.round(p.y * size.height * zoom), modifiers: bits(p.modifiers || 0) }
@@ -221,7 +221,7 @@ module.exports = ({ ses, trang, hinh, hoi, nho, chan, home }) => {
       default: throw new Error(`${method} wasn't found`)
     }
     const t = trang.find(sessionId)
-    if (!t) throw new Error('Tab này đã đóng')
+    if (!t) throw new Error('This tab is closed')
     // Trang trống chưa có gì để hỏi hay để bấm: chỉ dựng lên khi sắp có nội dung.
     if (t.asleep?.blank) {
       if (method === 'XAgents.view') return trang.look(t, params.width, params.height, params.scale)

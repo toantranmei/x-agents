@@ -98,7 +98,7 @@ module.exports = ({ ses, nho, home, hinh, hoi, chan }) => {
       }
       // Người dùng bấm thì cửa sổ đăng nhập hiện ra thật, như trình duyệt. Agent bấm thì vẫn là tab, để nó lái được.
       const real = seen(tab) && !tab.agent && (isWindow(features) || isSignIn(url) || (frameName && frameName !== '_blank' && disposition === 'new-window'))
-      if (real) return { action: 'allow', overrideBrowserWindowOptions: { show: true, frame: true, center: true, minWidth: 320, minHeight: 240, minimizable: true, fullscreenable: false, autoHideMenuBar: true, title: 'Đăng nhập', webPreferences: prefs(false) }, outlivesOpener: true }
+      if (real) return { action: 'allow', overrideBrowserWindowOptions: { show: true, frame: true, center: true, minWidth: 320, minHeight: 240, minimizable: true, fullscreenable: false, autoHideMenuBar: true, title: 'Sign in', webPreferences: prefs(false) }, outlivesOpener: true }
       return { action: 'allow', overrideBrowserWindowOptions: { show: false, frame: false, webPreferences: prefs() }, outlivesOpener: true }
     })
     wc.on('did-create-window', (child, d) => {
@@ -134,7 +134,7 @@ module.exports = ({ ses, nho, home, hinh, hoi, chan }) => {
   const pop = (tab, win) => {
     const wc = win.webContents
     wc.tab = tab; pops.add(win)
-    const name = () => { try { const u = new URL(wc.getURL()); win.setTitle(`${u.protocol === 'https:' ? '' : 'Không bảo mật: '}${u.host || 'Cửa sổ mới'}`) } catch { win.setTitle('Cửa sổ mới') } }
+    const name = () => { try { const u = new URL(wc.getURL()); win.setTitle(`${u.protocol === 'https:' ? '' : 'Not secure: '}${u.host || 'New window'}`) } catch { win.setTitle('New window') } }
     wc.on('page-title-updated', (e) => { e.preventDefault(); name() }); wc.on('did-navigate', name); name()
     guard(tab, wc)
     // Bình thường chương trình này không có mặt ở Dock; có cửa sổ thật thì mới cần được chọn để gõ phím.
@@ -197,11 +197,11 @@ module.exports = ({ ses, nho, home, hinh, hoi, chan }) => {
     wc.on('zoom-changed', (_, way) => { zoom(tab, way === 'in' ? 1 : -1) })
     wc.on('render-process-gone', (_, d) => {
       if (d.reason === 'clean-exit' || closing) return
-      emit('log', tab, { level: 'error', message: `trang sập (${d.reason})` })
+      emit('log', tab, { level: 'error', message: `page crashed (${d.reason})` })
       // Dựng lại một lần; sập tiếp ngay thì để người dùng quyết.
       const again = Date.now() - (tab.fell || 0) < 30e3
       tab.fell = Date.now()
-      if (again) { tab.error = { code: 0, name: 'Trang này sập liên tục', url: tab.url }; emit('failed', tab) } else setImmediate(() => { if (!win.isDestroyed()) wc.reload() })
+      if (again) { tab.error = { code: 0, name: 'This page keeps crashing', url: tab.url }; emit('failed', tab) } else setImmediate(() => { if (!win.isDestroyed()) wc.reload() })
     })
     wc.on('unresponsive', () => { tab.stuck = true; emit('info', tab) })
     wc.on('responsive', () => { tab.stuck = false; emit('info', tab) })

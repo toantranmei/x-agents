@@ -10,6 +10,7 @@ use crate::ui::tokens::{px, text_px};
 use gpui::{prelude::*, *};
 use x_agents_core::chat::{Does, Progress, Ran, Step, Tone, Tool};
 use x_agents_core::status::State;
+use x_agents_lang::t;
 
 /// Cột chữ ở giữa ô, không rộng quá để mắt khỏi phải quét xa.
 pub fn talk_column() -> Div {
@@ -47,9 +48,9 @@ pub fn tool_line(id: impl Into<ElementId>, tool: &Tool, open: Option<bool>) -> S
     let plain = matches!(tool.kind, Does::Agent | Does::Web | Does::Other);
     let end = match tool.state {
         Ran::Running => state_mark(State::Running, false).into_any_element(),
-        Ran::Failed => word_of("hỏng", tokens::danger()).into_any_element(),
-        Ran::Denied => word_of("bị từ chối", tokens::calling()).into_any_element(),
-        Ran::Stopped => word_of("bị dừng", tokens::dim()).into_any_element(),
+        Ran::Failed => word_of(t!("failed"), tokens::danger()).into_any_element(),
+        Ran::Denied => word_of(t!("denied"), tokens::calling()).into_any_element(),
+        Ran::Stopped => word_of(t!("stopped"), tokens::dim()).into_any_element(),
         Ran::Done if tool.secs >= 1. => {
             word_of(crate::talk::length(tool.secs as u64), tokens::dim()).into_any_element()
         }
@@ -65,7 +66,7 @@ pub fn tool_line(id: impl Into<ElementId>, tool: &Tool, open: Option<bool>) -> S
                 .when(!plain, |d| d.font_family(tokens::mono()).text_size(text_px(12.)))
                 .child(title),
         )
-        .when(more > 0, |d| d.child(note(format!("+{more} dòng")).flex_none().text_xs()))
+        .when(more > 0, |d| d.child(note(t!("+{more} lines")).flex_none().text_xs()))
         .when(!tool.about.is_empty() && tool.kind != Does::Other, |d| {
             d.child(note(tool.about.clone()).min_w_0().flex_shrink(4.).truncate().text_xs())
         })

@@ -9,6 +9,7 @@ use x_agents_core::client::Client;
 use x_agents_core::paths::Paths;
 use x_agents_core::proto::{Reply, Request};
 use x_agents_core::web::{Action, Aim, words};
+use x_agents_lang::t;
 
 const HEAD: &str = "\
 x-agents web <command>: drive the x-agents browser
@@ -142,7 +143,7 @@ fn go(client: &Client, action: Action, aim: &Aim, file: Option<String>) -> Res<S
         Reply::Bytes { data } => {
             let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?;
             let file = file.ok_or_else(odd)?;
-            std::fs::write(&file, bytes).map_err(|e| format!("Không ghi được {file}: {e}"))?;
+            std::fs::write(&file, bytes).map_err(|e| t!("Could not write {file}: {e}"))?;
             Ok(file)
         }
         _ => Err(odd()),

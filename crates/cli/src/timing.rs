@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use x_agents_core::client::Incoming;
 use x_agents_core::paths::Paths;
 use x_agents_core::proto::{Reply, Request};
+use x_agents_lang::t;
 use x_agents_pty::{PtySession, SpawnRequest};
 
 /// Shell bật chế độ dán có khung đúng lúc bắt đầu chờ gõ lệnh.
@@ -30,10 +31,10 @@ pub fn run(paths: &Paths) -> Res<()> {
     drop(client);
     let shell = if shell.is_empty() { system_shell } else { shell };
     let name = Path::new(&shell).file_name().and_then(|n| n.to_str()).unwrap_or_default().to_owned();
-    println!("Shell: {shell}. Số giữa của {ROUNDS} lần, tính tới lúc gõ được lệnh.\n");
+    println!("{}", t!("Shell: {shell}. Median of {ROUNDS} runs, until you can type a command.\n"));
     let line = |label: &str, took: Option<Duration>| match took {
         Some(t) => println!("{:>7} ms  {label}", t.as_millis()),
-        None => println!("      ?     {label} (không thấy dấu nhắc)"),
+        None => println!("{}", t!("      ?     {label} (no prompt seen)")),
     };
     let bare: &[&str] = match name.as_str() {
         "zsh" => &["-f", "-i"],
@@ -41,19 +42,20 @@ pub fn run(paths: &Paths) -> Res<()> {
         "fish" => &["--no-config", "-i"],
         _ => &["-i"],
     };
-    line("shell trơn, không nạp cấu hình", middle(|| direct(&shell, bare)));
-    line("shell với cấu hình của bạn", middle(|| direct(&shell, &["-l"])));
-    line("mở trong x-agents, chưa kịp chuẩn bị", middle(|| through(paths, false)));
-    line("mở trong x-agents, đã có shell chờ sẵn", middle(|| through(paths, true)));
+    line(t!("bare shell, no config loaded"), middle(|| direct(&shell, bare)));
+    line(t!("shell with your config"), middle(|| direct(&shell, &["-l"])));
+    line(t!("opened in x-agents, nothing prepared yet"), middle(|| through(paths, false)));
+    line(t!("opened in x-agents, with a shell ready"), middle(|| through(paths, true)));
     if name == "zsh" {
         println!(
-            "\nFile cấu hình tốn thời gian nhất (đo khi bật theo dõi nên lớn hơn thật, chỉ nên so với nhau):"
+            "{}",
+            t!("\nSlowest config files (measured with tracing on, so higher than real; \
+             compare them only with each other):")
         );
         for (file, total, at, heaviest) in zsh_files(&shell).into_iter().take(6) {
             println!(
-                "{:>7} ms  {file}, nặng nhất ở dòng {at} ({} ms)",
-                total.as_millis(),
-                heaviest.as_millis()
+                "{}",
+                t!("{:>7} ms  {file}, slowest at line {at} ({} ms)", total.as_millis(), heaviest.as_millis())
             );
         }
     }

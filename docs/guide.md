@@ -1,6 +1,6 @@
 # User guide
 
-The parts of x-agents you will use most. The app's labels are in Vietnamese for now, so they are quoted here as they appear on screen. The [Vietnamese guide](vi/huong-dan.md) covers every detail.
+The parts of x-agents you will use most. The [Vietnamese guide](vi/huong-dan.md) covers every detail.
 
 ## Shortcuts
 
@@ -31,7 +31,7 @@ The parts of x-agents you will use most. The app's labels are in Vietnamese for 
 
 On Windows and Linux, Ctrl+C with nothing selected still interrupts the running program. Ctrl+B, Ctrl+J and Ctrl+O go to the program in the terminal, because agents use them.
 
-Most of them can be changed in *Cài đặt › Phím tắt* (Settings › Shortcuts).
+Most of them can be changed in *Settings › Shortcuts*.
 
 ## Agents and terminals
 
@@ -65,14 +65,20 @@ Files that Git ignores but a new worktree needs can be listed in `.worktreeinclu
 
 ## Another machine
 
-**Windows at home, without a VPN**
+Everything is on one page: *Remote machines* at the top of the sidebar, or *Settings › Remote machines*.
 
-1. On the Windows machine open *Cài đặt › Máy này* (Settings › This machine), choose *Bật* (Turn on) and approve the administrator prompt. A short code appears.
-2. On your laptop open *Cài đặt › Điều khiển từ xa* (Settings › Remote control), enter the code and choose *Ghép* (Pair).
+**With a code, without a VPN.** Works between any two of Mac, Windows and Linux.
 
-The code works once and expires after 10 minutes. A paired machine can see and control everything, so pair only your own.
+1. On the machine you want to reach, turn on *Let other machines connect to this one*. Windows asks for administrator rights once. A short code appears.
+2. On the other machine open the same page, enter the code and choose *Pair*.
 
-**Over SSH:** add the address in *Cài đặt › Máy qua SSH*. Sign-in must work with a key and no password.
+The code works once and expires after 10 minutes. Pairing goes one way; to connect in the other direction, repeat it with the machines swapped. A paired machine can run commands as you, so pair only your own.
+
+Connections are accepted after you close the app, and again after you sign in to the machine. On Windows they also work on the lock screen and right after a restart. A Mac on battery still goes to sleep and cannot be reached then; plugged in, it stays awake.
+
+Watching and controlling the whole screen works when the other machine runs Windows.
+
+**Over SSH:** add the address under *Connect over SSH* on the same page. Sign-in must work with a key and no password.
 
 Projects from each machine have their own section in the sidebar. You can paste images, drop files and open `localhost` links as if the terminal were local.
 
@@ -86,7 +92,7 @@ x-agents web notes       # read the notes you left on a page
 x-agents mcp             # MCP server, for agents without a shell
 ```
 
-To leave a note, choose the pointer button next to the address bar, click part of the page, write what you want and choose *Đưa cho agent* (Give to agent). The hand button takes control of a page an agent is using.
+To leave a note, choose the pointer button next to the address bar, click part of the page, write what you want and choose *Give to the agent*. The hand button takes control of a page an agent is using.
 
 ## Command line
 

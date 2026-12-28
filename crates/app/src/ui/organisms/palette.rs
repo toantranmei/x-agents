@@ -9,6 +9,7 @@ use crate::ui::tokens;
 use crate::ui::tokens::px;
 use gpui::{prelude::*, *};
 use x_agents_core::status::State;
+use x_agents_lang::t;
 
 impl Root {
     pub(crate) fn render_jump(&self, jump: &Palette, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -74,9 +75,9 @@ impl Root {
                         if empty {
                             d.child(
                                 note(if jump.is_waiting() {
-                                    "Đang đọc danh sách nhánh…"
+                                    t!("Reading the branch list…")
                                 } else {
-                                    "Không thấy gì khớp."
+                                    t!("No matches.")
                                 })
                                 .p_4(),
                             )

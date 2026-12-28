@@ -2,6 +2,7 @@
 
 use super::*;
 use begin::typed_path;
+use x_agents_lang::t;
 
 impl Root {
     pub(crate) fn show_dialog(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
@@ -63,7 +64,7 @@ impl Root {
             Kind::NewWorktree { project, branch, base, .. } => {
                 let (branch, base) = (trimmed(branch, cx), trimmed(base, cx));
                 if branch.is_empty() {
-                    dialog.error = Some("Nhập tên nhánh đã.".into());
+                    dialog.error = Some(t!("Enter a branch name first.").into());
                     return cx.notify();
                 }
                 let base = Some(base).filter(|b| !b.is_empty());
@@ -102,7 +103,7 @@ impl Root {
             Kind::AddRemote { machine, path, .. } => {
                 let typed = path.read(cx).text().trim().to_owned();
                 if typed.is_empty() {
-                    dialog.error = Some("Nhập đường dẫn thư mục đã.".into());
+                    dialog.error = Some(t!("Enter a folder path first.").into());
                     return cx.notify();
                 }
                 Request::ProjectAdd { path: typed_path(*machine, &typed) }
@@ -110,7 +111,7 @@ impl Root {
             Kind::CloneProject { machine, url, into, .. } => {
                 let (url, into) = (trimmed(url, cx), trimmed(into, cx));
                 if url.is_empty() || into.is_empty() {
-                    dialog.error = Some("Nhập địa chỉ kho và chỗ đặt đã.".into());
+                    dialog.error = Some(t!("Enter the repository address and a location first.").into());
                     return cx.notify();
                 }
                 keep = (*machine == 0).then(|| into.clone());
@@ -119,7 +120,7 @@ impl Root {
             Kind::CreateProject { machine, title, into, git, .. } => {
                 let (title, into) = (trimmed(title, cx), trimmed(into, cx));
                 if title.is_empty() || into.is_empty() {
-                    dialog.error = Some("Đặt tên cho dự án và chọn chỗ đặt đã.".into());
+                    dialog.error = Some(t!("Name the project and choose a location first.").into());
                     return cx.notify();
                 }
                 keep = (*machine == 0).then(|| into.clone());

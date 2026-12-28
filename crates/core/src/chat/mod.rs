@@ -19,6 +19,7 @@ use crate::status::{self, AgentInfo, Child, State};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use x_agents_lang::t;
 
 pub type ItemId = u64;
 
@@ -512,7 +513,7 @@ fn clip_to(text: &str, most: usize) -> String {
     let head = text.floor_char_boundary(most / 4);
     let tail = text.ceil_char_boundary(text.len() - most * 3 / 4);
     let hidden = text[head..tail].lines().count();
-    format!("{}\n… lược {hidden} dòng ở giữa …\n{}", &text[..head], &text[tail..])
+    t!("{}\n… {hidden} lines left out …\n{}", &text[..head], &text[tail..])
 }
 
 /// Mở đầu phần kể lại lệnh `!`, luôn đứng sau lời của bạn.
@@ -761,7 +762,7 @@ impl Talk {
             self.edit(id, |part| match part {
                 Part::Say { done, .. } | Part::Think { done, .. } => *done = true,
                 Part::Tool(t) => t.state = Ran::Stopped,
-                Part::Ask(a) => a.outcome = Some("Không cần trả lời nữa".into()),
+                Part::Ask(a) => a.outcome = Some(t!("No answer needed anymore").into()),
                 _ => {}
             });
         }
@@ -816,7 +817,7 @@ fn asked(part: &Part) -> String {
         Part::Ask(ask) => match &ask.what {
             What::Allow { verb, title, .. } => format!("{verb}: {}", first_line(title)),
             What::Questions(all) => all.first().map_or(String::new(), |q| q.text.clone()),
-            What::Plan(_) => "Duyệt kế hoạch".into(),
+            What::Plan(_) => t!("Approve the plan").into(),
         },
         _ => String::new(),
     }
@@ -920,7 +921,11 @@ mod tests {
         let long: String = (0..20_000).map(|n| format!("dòng {n}\n")).collect();
         let short = clip(&long);
         assert!(short.len() < LONGEST + 100);
-        assert!(short.starts_with("dòng 0\n") && short.ends_with("dòng 19999\n") && short.contains("… lược"));
+        assert!(
+            short.starts_with("dòng 0\n")
+                && short.ends_with("dòng 19999\n")
+                && short.contains("lines left out")
+        );
         assert_eq!(clip("ngắn"), "ngắn");
     }
 

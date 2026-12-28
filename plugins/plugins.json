@@ -2,9 +2,9 @@
  "plugins": [
   {
    "id": "browser",
-   "name": "Trình duyệt",
-   "summary": "Mở web ngay trong x-agents. Bạn và agent dùng chung, đăng nhập được, có công cụ nhà phát triển.",
-   "version": "0.4.0",
+   "name": "Browser",
+   "summary": "Open web pages inside x-agents. You and your agents share it, sign-ins work, and developer tools are included.",
+   "version": "0.4.1",
    "needs": "0.1.0",
    "systems": {
     "mac-arm64": {

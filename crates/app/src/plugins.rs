@@ -5,6 +5,7 @@ use gpui::*;
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
 use x_agents_core::paths::Paths;
+use x_agents_lang::t;
 pub use x_agents_update::plugin::{BROWSER, Installed, Offer};
 use x_agents_update::plugin::{install, installed, offers, remove};
 
@@ -215,11 +216,27 @@ pub fn drop_it(id: &str, data: bool, cx: &mut App) {
                 let own = cx.global::<Plugins>();
                 if installed(&own.paths, &id).is_none() { Ok(()) } else { Err(e) }
             }) {
-                cx.global_mut::<Plugins>().doing.insert(id, Doing::Failed(format!("Chưa gỡ được: {why}")));
+                cx.global_mut::<Plugins>().doing.insert(id, Doing::Failed(t!("Could not remove it: {why}")));
             }
             cx.refresh_windows();
         });
     })
     .detach();
     cx.refresh_windows();
+}
+
+/// Danh sách plugin viết tiếng Anh; plugin nào app đã biết thì có bản dịch sẵn.
+pub fn name(offer: &Offer) -> String {
+    if offer.id == BROWSER { t!("Browser").into() } else { offer.name.clone() }
+}
+
+pub fn summary(offer: &Offer) -> String {
+    if offer.id == BROWSER {
+        t!(
+            "Open web pages inside x-agents. You and your agents share it, sign-ins work, and developer tools are included."
+        )
+        .into()
+    } else {
+        offer.summary.clone()
+    }
 }

@@ -176,7 +176,7 @@ fn build(grammar: Grammar) -> Option<HighlightConfiguration> {
         }
     };
     let built = HighlightConfiguration::new(language, format!("{grammar:?}"), &rules, inside, locals);
-    let mut built = built.map_err(|e| eprintln!("Luật tô {grammar:?} hỏng: {e}")).ok()?;
+    let mut built = built.map_err(|e| eprintln!("Broken highlighting rule {grammar:?}: {e}")).ok()?;
     // Ở các ngôn ngữ dữ liệu, `property` là tên khoá và đáng có màu riêng.
     let data = matches!(grammar, Grammar::Css | Grammar::Toml | Grammar::Yaml);
     let mut names: Vec<&str> = NAMES.iter().map(|(name, _)| *name).collect();

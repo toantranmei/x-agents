@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::fmt::Write;
 use x_agents_core::chat::{Does, Item, ItemId, Mirror, OWN_SHELL, Part, Ran, Sent, Tool, What};
+use x_agents_lang::t;
 
 /// Một dòng trong danh sách. So hai danh sách dòng là biết phải vẽ lại chỗ nào.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -46,7 +47,7 @@ fn is_shown(item: &Item) -> bool {
         // Còn chờ thì nằm ở trên ô gõ. Cho phép rồi thì dòng của chính công cụ đã nói đủ.
         Part::Ask(ask) => match (&ask.what, &ask.outcome) {
             (_, None) => false,
-            (What::Allow { .. }, Some(outcome)) => outcome.starts_with("Đã từ chối:"),
+            (What::Allow { .. }, Some(outcome)) => outcome.starts_with(t!("Denied:")),
             _ => true,
         },
         Part::Note { .. } | Part::End { .. } => true,
@@ -93,17 +94,25 @@ pub fn rows(items: &[Item], open: &HashSet<ItemId>, busy: bool) -> Vec<Row> {
 pub fn summary(items: &[Item]) -> String {
     let tools = || items.iter().filter_map(|i| if let Part::Tool(t) = &i.part { Some(t) } else { None });
     let count = |kind: Does| tools().filter(|t| t.kind == kind).count();
-    let all = [
-        (Does::Read, "đọc", "file"),
-        (Does::Find, "tìm", "lần"),
-        (Does::Run, "chạy", "lệnh"),
-        (Does::Web, "xem", "trang web"),
-        (Does::Other, "dùng", "công cụ"),
-    ];
+    let all = [Does::Read, Does::Find, Does::Run, Does::Web, Does::Other];
+    // Tiếng Anh cần dạng số ít.
+    let line = |kind: Does, n: usize| match (kind, n) {
+        (Does::Read, 1) => t!("read 1 file").into(),
+        (Does::Read, n) => t!("read {n} files"),
+        (Does::Find, 1) => t!("searched once").into(),
+        (Does::Find, n) => t!("searched {n} times"),
+        (Does::Run, 1) => t!("ran 1 command").into(),
+        (Does::Run, n) => t!("ran {n} commands"),
+        (Does::Web, 1) => t!("viewed 1 web page").into(),
+        (Does::Web, n) => t!("viewed {n} web pages"),
+        (_, 1) => t!("used 1 tool").into(),
+        (_, n) => t!("used {n} tools"),
+    };
     let parts = all
         .into_iter()
-        .filter(|(k, ..)| count(*k) > 0)
-        .map(|(k, verb, what)| format!("{verb} {} {what}", count(k)));
+        .map(|kind| (kind, count(kind)))
+        .filter(|(_, n)| *n > 0)
+        .map(|(kind, n)| -> String { line(kind, n) });
     let text = parts.collect::<Vec<_>>().join(" · ");
     let mut letters = text.chars();
     letters.next().map_or(text.clone(), |c| c.to_uppercase().chain(letters).collect())
@@ -127,7 +136,7 @@ pub fn markdown(copy: &Mirror) -> String {
         match &item.part {
             Part::User { text, .. } => {
                 let quoted: String = text.lines().map(|l| format!("> {l}\n")).collect();
-                let _ = write!(out, "\n**Bạn**\n\n{quoted}");
+                let _ = write!(out, "{}", t!("\n**You**\n\n{quoted}"));
             }
             Part::Say { text, .. } => drop(write!(out, "\n{}\n", text.trim())),
             Part::Tool(t) => drop(write!(out, "\n- {}: `{}`\n", word(t), t.title.replace('\n', " "))),
@@ -145,33 +154,33 @@ pub fn markdown(copy: &Mirror) -> String {
 
 pub fn word(tool: &Tool) -> &'static str {
     match tool.kind {
-        Does::Run if tool.name == OWN_SHELL => "Bạn chạy",
-        Does::Run => "Chạy",
-        Does::Read => "Đọc",
-        Does::Edit => "Sửa",
-        Does::Find => "Tìm",
+        Does::Run if tool.name == OWN_SHELL => t!("You ran"),
+        Does::Run => t!("Run"),
+        Does::Read => t!("Read"),
+        Does::Edit => t!("Edit"),
+        Does::Find => t!("Search"),
         Does::Web => "Web",
-        Does::Agent => "Giao việc",
-        Does::Other => "Dùng",
+        Does::Agent => t!("Delegate"),
+        Does::Other => t!("Use"),
     }
 }
 
 /// "45 giây", "3 phút 5 giây", "1 giờ 2 phút".
 pub fn length(secs: u64) -> String {
     match (secs / 3600, secs / 60 % 60, secs % 60) {
-        (0, 0, s) => format!("{s} giây"),
-        (0, m, 0) => format!("{m} phút"),
-        (0, m, s) => format!("{m} phút {s} giây"),
-        (h, m, _) => format!("{h} giờ {m} phút"),
+        (0, 0, s) => t!("{s} s"),
+        (0, m, 0) => t!("{m} min"),
+        (0, m, s) => t!("{m} min {s} s"),
+        (h, m, _) => t!("{h} h {m} min"),
     }
 }
 
-/// "32k", "1,2tr".
+/// "32k", "1.2M".
 pub fn short(n: u64) -> String {
     match n {
         0..1000 => n.to_string(),
         1000..1_000_000 => format!("{}k", (n + 500) / 1000),
-        _ => format!("{:.1}tr", n as f64 / 1e6).replace('.', ","),
+        _ => t!("{:.1}M", n as f64 / 1e6).replace('.', t!(".")),
     }
 }
 
@@ -219,7 +228,7 @@ mod tests {
     fn sums_up_what_was_done() {
         let all =
             [tool(0, Does::Run, Ran::Done), tool(1, Does::Read, Ran::Done), tool(2, Does::Read, Ran::Done)];
-        assert_eq!(summary(&all), "Đọc 2 file · chạy 1 lệnh");
+        assert_eq!(summary(&all), "Read 2 files · ran 1 command");
     }
 
     #[test]
@@ -234,7 +243,7 @@ mod tests {
 
     #[test]
     fn numbers_for_people() {
-        assert_eq!([length(45), length(185), length(3720)], ["45 giây", "3 phút 5 giây", "1 giờ 2 phút"]);
-        assert_eq!([short(900), short(32_100), short(1_200_000)], ["900", "32k", "1,2tr"]);
+        assert_eq!([length(45), length(185), length(3720)], ["45 s", "3 min 5 s", "1 h 2 min"]);
+        assert_eq!([short(900), short(32_100), short(1_200_000)], ["900", "32k", "1.2M"]);
     }
 }

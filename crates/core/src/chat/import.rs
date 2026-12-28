@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use x_agents_lang::t;
 
 /// Phiên dài thì chỉ đọc phần cuối: đủ để nhớ đang làm gì, và mở vẫn nhanh.
 const TAIL: u64 = 12 * 1024 * 1024;
@@ -57,7 +58,7 @@ pub fn claude(file: &Path, cwd: &str, talk: &mut Talk) -> std::io::Result<u64> {
 
 /// Chỗ ngay trước câu `key` trong bản ghi. `None`: đó là câu đầu tiên.
 pub fn before(file: &Path, key: &str) -> Result<Option<String>, String> {
-    let bytes = std::fs::read(file).map_err(|e| format!("Không đọc được phiên: {e}"))?;
+    let bytes = std::fs::read(file).map_err(|e| t!("Could not read the session: {e}"))?;
     let mut spoke = false;
     for line in bytes.split(|b| *b == b'\n') {
         let has = |k: &str| memchr::memmem::find(line, k.as_bytes()).is_some();
@@ -67,17 +68,22 @@ pub fn before(file: &Path, key: &str) -> Result<Option<String>, String> {
         }
         let Ok(line) = serde_json::from_slice::<Value>(line) else { continue };
         if line["attachment"]["source_uuid"] == key {
-            return Err("Câu này chen vào giữa một lượt. Hãy quay về câu mở đầu lượt đó.".into());
+            return Err(t!("This message came in the middle of a turn. Go back to the message that \
+             started the turn.")
+            .into());
         }
         if line["type"] == "user" && line["uuid"] == key {
             return match line["parentUuid"].as_str() {
                 Some(point) if spoke => Ok(Some(point.into())),
-                None if spoke => Err("Phần trước câu này đã được tóm tắt nên không quay về được.".into()),
+                None if spoke => {
+                    Err(t!("The part before this message was summarized, so you cannot go back to it.")
+                        .into())
+                }
                 _ => Ok(None),
             };
         }
     }
-    Err("Không thấy câu này trong phiên của Claude".into())
+    Err(t!("This message was not found in the Claude session").into())
 }
 
 #[cfg(test)]

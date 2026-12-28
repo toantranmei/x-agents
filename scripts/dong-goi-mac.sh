@@ -6,14 +6,16 @@
 #   X_AGENTS_KY   file pem chứa chứng chỉ và khoá riêng để ký; không có thì ký tạm cho riêng máy này
 set -eu
 cd "$(dirname "$0")/.."
-cargo build --release -p x-agents-app -p x-agents-cli
+# X_AGENTS_DICH: dựng cho chip khác với máy đang chạy, ví dụ aarch64-apple-darwin trên máy Intel.
+out=target/${X_AGENTS_DICH:+$X_AGENTS_DICH/}release
+cargo build --release -p x-agents-app -p x-agents-cli ${X_AGENTS_DICH:+--target "$X_AGENTS_DICH"}
 app=target/x-agents.app
 id=local.x-agents
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 # Xoá trước rồi mới chép: ghi đè lên file đang chạy thì macOS giết luôn daemon và mọi terminal.
 rm -f "$app/Contents/MacOS/x-agents-app" "$app/Contents/MacOS/x-agents"
-cp target/release/x-agents-app target/release/x-agents "$app/Contents/MacOS/"
+cp "$out/x-agents-app" "$out/x-agents" "$app/Contents/MacOS/"
 # Lệnh `x-agents` cho máy hệ khác (nếu có), để app tự chép sang khi nối tới máy đó.
 rm -f "$app"/Contents/Resources/*
 for f in may-khac/x-agents-linux-*; do if [ -f "$f" ]; then cp "$f" "$app/Contents/Resources/"; fi; done

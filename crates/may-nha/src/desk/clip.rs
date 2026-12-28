@@ -13,6 +13,7 @@ use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::DataExchange::*;
 use windows_sys::Win32::System::Memory::*;
 use windows_sys::Win32::UI::Shell::DragQueryFileW;
+use x_agents_lang::t;
 use x_agents_meet::{Item, Link, Offer, goods};
 
 const DIB: u32 = 8;
@@ -176,7 +177,7 @@ fn landing(home: &Path) -> Res<PathBuf> {
     }
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
     let place = home.join(now.as_millis().to_string());
-    std::fs::create_dir_all(&place).map_err(|e| format!("Không tạo được {}: {e}", place.display()))?;
+    std::fs::create_dir_all(&place).map_err(|e| t!("Could not create {}: {e}", place.display()))?;
     Ok(place)
 }
 
@@ -185,13 +186,13 @@ impl Clip {
         let _busy = lock(&self.busy);
         let done = put(null_mut(), all);
         self.seen.store(count(), Relaxed);
-        if done { Ok(()) } else { Err("Một chương trình bên máy kia đang giữ clipboard.".into()) }
+        if done { Ok(()) } else { Err(t!("A program on the other machine is holding the clipboard.").into()) }
     }
 
     pub fn paste(&self, text: &str) {
         text.clone_into(&mut lock(&self.given));
         if let Err(e) = self.put(&[(TEXT, &letters(text))]) {
-            crate::log(&format!("chép dán: {e}"));
+            crate::log(&format!("clipboard: {e}"));
         }
     }
 
@@ -212,7 +213,7 @@ impl Clip {
     pub fn give(&self, id: u32, to: &mut dyn Write) -> Res<()> {
         let kept = lock(&self.kept);
         match kept.as_ref().filter(|k| k.0 == id) {
-            None => Err("Thứ này đã được chép đè bằng thứ khác.".into()),
+            None => Err(t!("This was already replaced on the clipboard.").into()),
             Some((_, Kept::Image(png))) => {
                 let png = png.clone();
                 drop(kept);
@@ -230,7 +231,7 @@ impl Clip {
         let id = self.count.fetch_add(1, Relaxed) + 1;
         let offer = match &kept {
             Kept::Image(png) => {
-                Offer { id, image: true, name: "hình".into(), count: 1, bytes: png.len() as u64 }
+                Offer { id, image: true, name: t!("picture").into(), count: 1, bytes: png.len() as u64 }
             }
             Kept::Files(all) => {
                 let first = all.first().and_then(|a| a.1.path.split('/').next()).unwrap_or_default();

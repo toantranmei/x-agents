@@ -1,17 +1,18 @@
 [workspace]
 resolver = "3"
 exclude = ["vendor"]
-members = ["crates/pty", "crates/core", "crates/link", "crates/meet", "crates/cli", "crates/app", "crates/may-nha", "crates/update", "crates/setup"]
+members = ["crates/pty", "crates/core", "crates/link", "crates/meet", "crates/cli", "crates/app", "crates/may-nha", "crates/update", "crates/setup", "crates/lang", "crates/lang-macros"]
 default-members = ["crates/pty", "crates/core", "crates/link", "crates/meet", "crates/cli", "crates/app"]
 
 [workspace.package]
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
 publish = false
 
 [workspace.dependencies]
+x-agents-lang = { path = "crates/lang" }
 x-agents-pty = { path = "crates/pty" }
 x-agents-core = { path = "crates/core" }
 x-agents-link = { path = "crates/link" }

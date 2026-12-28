@@ -10,6 +10,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, mpsc};
 use std::time::{Duration, Instant};
+use x_agents_lang::t;
 
 #[allow(clippy::large_enum_variant)] // sự kiện hiếm và không nằm lại lâu, khỏi cần cấp phát riêng
 pub enum Incoming {
@@ -152,7 +153,7 @@ impl Client {
         });
         let pending = client.pending.clone();
         let me = Arc::downgrade(&client);
-        std::thread::Builder::new().name("đọc daemon".into()).spawn(move || {
+        std::thread::Builder::new().name("read daemon".into()).spawn(move || {
             let mut input = Input::Plain(Box::new(reader));
             let (mut told, mut parts) = (0, HashMap::<u32, Vec<u8>>::new());
             while let Ok(Some(frame)) = proto::read_frame(&mut input) {
@@ -196,10 +197,11 @@ impl Client {
                         }
                         Ok(Message::Err { id, error }) => {
                             let old = error.contains("unknown variant");
-                            let why = "Phần chạy nền còn là bản cũ nên chưa làm được việc này. Hãy khởi động lại nó.";
+                            let why = t!("The background process is still an old version and cannot \
+                             do this yet. Please restart it.");
                             settle(&pending, id, Err(if old { why.into() } else { error }));
                         }
-                        Err(e) => eprintln!("Daemon gửi tin lạ: {e}"),
+                        Err(e) => eprintln!("Unexpected message from the daemon: {e}"),
                     },
                     Frame::Seen(_) | Frame::Part { .. } | Frame::Packed => {}
                 }
@@ -210,7 +212,7 @@ impl Client {
                 std::mem::take(&mut p.waiting)
             };
             for answer in waiting.into_values() {
-                answer(Err("Mất kết nối với daemon".into()));
+                answer(Err(t!("Lost the connection to the daemon").into()));
             }
             on_message(Incoming::Closed);
         })?;
@@ -238,7 +240,9 @@ impl Client {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        Err("Phần chạy nền chưa đổi sang bản mới được. Nó vẫn chạy bản cũ, xem daemon.log.".into())
+        Err(t!("The background process could not switch to the new version. It keeps running \
+         the old one, see daemon.log.")
+        .into())
     }
 
     /// Nối, tự mở daemon nếu chưa có. `daemon_exe` được gọi với tham số `daemon`.
@@ -255,7 +259,7 @@ impl Client {
     pub fn call(&self, request: Request) -> Result<Reply, String> {
         let (tx, rx) = mpsc::channel();
         self.call_then(request, move |result| drop(tx.send(result)));
-        rx.recv().unwrap_or_else(|_| Err("Mất kết nối với daemon".into()))
+        rx.recv().unwrap_or_else(|_| Err(t!("Lost the connection to the daemon").into()))
     }
 
     /// Gửi, nhận trả lời trên luồng đọc.
@@ -270,12 +274,12 @@ impl Client {
             let mut p = lock(&self.pending);
             if p.closed {
                 drop(p);
-                return then(Err("Mất kết nối với daemon".into()));
+                return then(Err(t!("Lost the connection to the daemon").into()));
             }
             p.waiting.insert(id, Box::new(then));
         }
         if let Err(e) = self.write(&Frame::Json(body)) {
-            settle(&self.pending, id, Err(format!("Không gửi được: {e}")));
+            settle(&self.pending, id, Err(t!("Could not send: {e}")));
         }
     }
 
@@ -337,10 +341,7 @@ fn start_daemon(paths: &Paths, exe: &Path) -> io::Result<()> {
             born = Instant::now();
         }
         if start.elapsed() > Duration::from_secs(10) {
-            return Err(io::Error::other(format!(
-                "Daemon không khởi động được, xem {}",
-                paths.log().display()
-            )));
+            return Err(io::Error::other(t!("The daemon could not start, see {}", paths.log().display())));
         }
         std::thread::sleep(Duration::from_millis(10));
     }

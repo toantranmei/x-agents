@@ -4,6 +4,7 @@ use crate::root::Root;
 use crate::ui::atoms::{icon, icon_button};
 use crate::ui::tokens::px;
 use gpui::{prelude::*, *};
+use x_agents_lang::t;
 
 /// Chừa chỗ cho ba nút đỏ vàng xanh của macOS; toàn màn hình thì chúng tự ẩn.
 pub fn lights(window: &Window) -> Pixels {
@@ -42,15 +43,19 @@ pub fn window_buttons() -> impl IntoElement {
         .items_center()
         .gap_1()
         .pl_2()
-        .child(control(icon_button("thu-nho", icon::MINIMIZE, "Thu nhỏ"), WindowControlArea::Min, |w| {
+        .child(control(icon_button("thu-nho", icon::MINIMIZE, t!("Minimize")), WindowControlArea::Min, |w| {
             w.minimize_window();
         }))
-        .child(control(icon_button("phong-to", icon::MAXIMIZE, "Phóng to"), WindowControlArea::Max, |w| {
-            // Đang toàn màn hình thì nút này đưa cửa sổ về cỡ thường.
-            if w.is_fullscreen() { w.toggle_fullscreen() } else { w.zoom_window() }
-        }))
         .child(control(
-            icon_button("dong-app", icon::CLOSE, "Đóng cửa sổ"),
+            icon_button("phong-to", icon::MAXIMIZE, t!("Maximize")),
+            WindowControlArea::Max,
+            |w| {
+                // Đang toàn màn hình thì nút này đưa cửa sổ về cỡ thường.
+                if w.is_fullscreen() { w.toggle_fullscreen() } else { w.zoom_window() }
+            },
+        ))
+        .child(control(
+            icon_button("dong-app", icon::CLOSE, t!("Close window")),
             WindowControlArea::Close,
             |w| {
                 w.remove_window();

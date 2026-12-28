@@ -4,6 +4,7 @@ use crate::git::{EMPTY_TREE, command, git, git_line, is_head};
 use crate::proto::{Change, ChangeKind};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use x_agents_lang::t;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -75,7 +76,7 @@ fn entry(line: &str) -> Option<Entry> {
 
 fn known(hash: &str) -> Result<&str> {
     let good = (7..=64).contains(&hash.len()) && hash.bytes().all(|b| b.is_ascii_hexdigit());
-    good.then_some(hash).ok_or_else(|| format!("Mã commit lạ: {hash}"))
+    good.then_some(hash).ok_or_else(|| t!("Unexpected commit hash: {hash}"))
 }
 
 /// Cha đầu tiên, hoặc cây trống với commit đầu của kho.
@@ -137,7 +138,7 @@ pub fn diff(place: &Path, hash: &str, path: &str, old: Option<&str>) -> Result<(
     let out = git(place, args.into_iter().chain(old))?;
     let mut text = String::from_utf8_lossy(&out[..out.len().min(MOST_DIFF)]).into_owned();
     if out.len() > MOST_DIFF {
-        text += "\n(còn dài, đã cắt)";
+        text += t!("\n(truncated)");
     }
     // Đứng ở thư mục con thì đường dẫn trong commit vẫn tính từ gốc kho.
     let after = git(place, ["cat-file", "blob", &format!("{hash}:{path}")]).ok();
@@ -166,20 +167,19 @@ pub fn far_branches(repo: &Path, near: &[String]) -> Result<Vec<String>> {
 pub fn switch(place: &Path, branch: &str, create: bool) -> Result<()> {
     let branch = branch.trim();
     git(place, ["check-ref-format", "--branch", branch])
-        .map_err(|_| format!("Tên nhánh không hợp lệ: \"{branch}\""))?;
+        .map_err(|_| t!("Invalid branch name: \"{branch}\""))?;
     let has = |kind: &str| {
         let full = format!("refs/{kind}/{branch}");
         git(place, ["show-ref", "--verify", "--quiet", &full]).is_ok()
     };
     let how: &[&str] = match (has("heads"), create) {
-        (true, true) => return Err(format!("Đã có nhánh \"{branch}\"")),
+        (true, true) => return Err(t!("The branch \"{branch}\" already exists")),
         (true, false) => &["switch", "--no-guess"],
         (false, true) => &["switch", "--no-track", "--create"],
         (false, false) if has("remotes") => &["switch", "--track"],
-        (false, false) => return Err(format!("Không còn nhánh \"{branch}\"")),
+        (false, false) => return Err(t!("The branch \"{branch}\" is gone")),
     };
-    let out =
-        command(place).args(how).arg(branch).output().map_err(|e| format!("Không chạy được git: {e}"))?;
+    let out = command(place).args(how).arg(branch).output().map_err(|e| t!("Could not run git: {e}"))?;
     if out.status.success() {
         return Ok(());
     }
@@ -190,21 +190,19 @@ pub fn switch(place: &Path, branch: &str, create: bool) -> Result<()> {
 fn why(error: &str, branch: &str) -> String {
     if error.contains("would be overwritten") || error.contains("would be removed") {
         let files: Vec<&str> = error.lines().filter_map(|l| l.strip_prefix('\t')).collect();
-        let more =
-            if files.len() > 5 { format!(" và {} file nữa", files.len() - 5) } else { String::new() };
+        let more = if files.len() > 5 { t!(" and {} more files", files.len() - 5) } else { String::new() };
         let some = files[..files.len().min(5)].join(", ");
-        return format!(
-            "Đổi sang {branch} sẽ đè lên phần bạn chưa commit: {some}{more}. Commit hoặc bỏ thay đổi trước đã."
-        );
+        return t!("Switching to {branch} would overwrite your uncommitted work: \
+             {some}{more}. Commit or discard it first.");
     }
     for mark in ["already used by worktree at '", "already checked out at '"] {
         if let Some((_, at)) = error.split_once(mark) {
             let at = at.split('\'').next().unwrap_or_default();
-            return format!("Nhánh {branch} đang mở ở {at}. Mỗi nhánh chỉ mở được ở một chỗ.");
+            return t!("The branch {branch} is open in {at}. A branch can only be open in one place.");
         }
     }
     if error.contains("while merging") || error.contains("while rebasing") {
-        return "Đang trộn hoặc rebase dở. Làm nốt hoặc bỏ dở việc đó trước đã.".into();
+        return t!("A merge or rebase is in progress. Finish or abort it first.").into();
     }
     error.trim().trim_start_matches("fatal: ").trim_start_matches("error: ").to_owned()
 }
@@ -294,18 +292,18 @@ mod tests {
         switch(&r.0, "sửa/lỗi", true).unwrap();
         r.commit("a", "khác", "b");
         switch(&r.0, "main", false).unwrap();
-        assert!(switch(&r.0, "main", true).unwrap_err().contains("Đã có"));
+        assert!(switch(&r.0, "main", true).unwrap_err().contains("already exists"));
         assert!(switch(&r.0, "không-có", false).is_err());
         assert!(switch(&r.0, "-f", false).is_err());
-        std::fs::write(r.0.join("a"), "đang làm").unwrap();
+        std::fs::write(r.0.join("a"), "working").unwrap();
         let error = switch(&r.0, "sửa/lỗi", false).unwrap_err();
-        assert!(error.contains("chưa commit: a."), "{error}");
-        assert_eq!(std::fs::read_to_string(r.0.join("a")).unwrap(), "đang làm");
+        assert!(error.contains("uncommitted work: a."), "{error}");
+        assert_eq!(std::fs::read_to_string(r.0.join("a")).unwrap(), "working");
         r.run(&["checkout", "-q", "a"]);
 
         let wt = r.0.join("wt");
         r.run(&["worktree", "add", "-q", wt.to_str().unwrap(), "sửa/lỗi"]);
-        assert!(switch(&r.0, "sửa/lỗi", false).unwrap_err().contains("đang mở ở"));
+        assert!(switch(&r.0, "sửa/lỗi", false).unwrap_err().contains("is open in"));
 
         // Nhánh chỉ có trên mạng.
         let far = Repo::new("xa");

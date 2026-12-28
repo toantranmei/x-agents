@@ -2,6 +2,7 @@
 
 use crate::Res;
 use unsafe_libopus::*;
+use x_agents_lang::t;
 
 /// Số mẫu mỗi kênh trong một gói.
 pub const SAMPLES: usize = 480;
@@ -24,7 +25,7 @@ impl Voice {
         let made =
             unsafe { opus_encoder_create(RATE, 2, OPUS_APPLICATION_RESTRICTED_LOWDELAY, &raw mut error) };
         if made.is_null() || error != OPUS_OK {
-            return Err(format!("Không mở được bộ nén tiếng: {error}"));
+            return Err(t!("Could not open the audio encoder: {error}"));
         }
         // SAFETY: vừa tạo xong.
         unsafe { opus_encoder_ctl!(made, OPUS_SET_BITRATE_REQUEST, BITS) };
@@ -60,7 +61,7 @@ impl Listen {
         // SAFETY: như `Voice::new`.
         let made = unsafe { opus_decoder_create(RATE, 2, &raw mut error) };
         if made.is_null() || error != OPUS_OK {
-            return Err(format!("Không mở được bộ giải nén tiếng: {error}"));
+            return Err(t!("Could not open the audio decoder: {error}"));
         }
         Ok(Self(made))
     }

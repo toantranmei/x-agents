@@ -12,6 +12,7 @@ use gpui::{prelude::*, *};
 use std::collections::HashMap;
 use x_agents_core::proto::TermId;
 use x_agents_core::scope::{machine_of_path, machine_of_term};
+use x_agents_lang::t;
 
 impl Root {
     /// Các ô trong một khung chia, và vạch kéo giữa chúng. `group` trống là chia giữa các nhóm.
@@ -104,7 +105,7 @@ impl Root {
         };
         let aimed = match self.aimed(cx) {
             Some(Spot::Edge { group, side }) if group == id => {
-                Some(half(drop_mark(Some("Khung mới")), Some(side)))
+                Some(half(drop_mark(Some(t!("New pane"))), Some(side)))
             }
             Some(Spot::Body { group }) if group == id => Some(half(drop_mark(None), None)),
             _ => None,
@@ -197,7 +198,7 @@ impl Root {
             .when(!self.is_shown(id) && self.client_on(machine_of_term(id)).is_none(), |d| {
                 d.child(self.render_away(machine_of_term(id), cx))
             })
-            .when(dead, |d| d.child(note("Đã kết thúc. Bấm Enter để đóng.").flex_none().px_2().py_1()));
+            .when(dead, |d| d.child(note(t!("Finished. Press Enter to close.")).flex_none().px_2().py_1()));
         let find =
             self.find.as_ref().filter(|f| f.term == id).map(|f| self.render_find(f.input.clone(), id, cx));
         let name = SharedString::from(self.extra_name(id, cx).unwrap_or_else(|| self.term_name(id)));
@@ -248,8 +249,8 @@ impl Root {
     fn render_away(&self, machine: u16, cx: &mut Context<Self>) -> Div {
         let Some(host) = self.host(machine).filter(|h| h.id != 0) else { return div() };
         let (title, retry) = match &host.link {
-            Link::Lost(_) => (format!("Mất kết nối với {}", host.name), true),
-            _ => (format!("Đang nối tới {}…", host.name), false),
+            Link::Lost(_) => (t!("Lost the connection to {}", host.name), true),
+            _ => (t!("Connecting to {}…", host.name), false),
         };
         div()
             .size_full()
@@ -259,10 +260,14 @@ impl Root {
             .justify_center()
             .gap_2()
             .child(strong(title))
-            .child(note("Terminal vẫn chạy bên đó. Nối lại được là hiện ra đúng chỗ cũ.").text_xs())
+            .child(
+                note(t!("The terminal is still running over there. It comes back as it was once \
+             reconnected."))
+                .text_xs(),
+            )
             .when(retry, |d| {
                 d.child(
-                    button("noi-lai-o", "Nối lại ngay", None)
+                    button("noi-lai-o", t!("Reconnect now"), None)
                         .on_click(cx.listener(move |this, _, window, cx| this.retry(machine, window, cx))),
                 )
             })
@@ -271,7 +276,7 @@ impl Root {
     fn render_find(&self, input: Entity<TextInput>, id: TermId, cx: &mut Context<Self>) -> Div {
         let empty = input.read(cx).text().is_empty();
         let failed = self.views.get(&id).is_some_and(|(v, _)| v.read(cx).find_failed());
-        let count = if failed && !empty { "không thấy" } else { "" };
+        let count = if failed && !empty { t!("not found") } else { "" };
         find_bar(input, count)
             .key_context("Find")
             .on_action(cx.listener(|this, _: &Cancel, window, cx| this.close_find(window, cx)))
@@ -295,7 +300,7 @@ impl Root {
         }
         if let Some(notice) = &self.notice {
             let close =
-                icon_button("dong-tin", icon::CLOSE, "Đóng").on_click(cx.listener(|this, _, _, cx| {
+                icon_button("dong-tin", icon::CLOSE, t!("Close")).on_click(cx.listener(|this, _, _, cx| {
                     this.notice = None;
                     cx.notify();
                 }));
@@ -309,19 +314,22 @@ impl Root {
         }
         self.hosts.iter().find(|h| h.stale && !h.later && h.client().is_some()).map(|host| {
             let machine = host.id;
-            let on = if machine == 0 { String::new() } else { format!(" trên {}", host.name) };
-            notice_card(format!("Phần chạy nền{on} vẫn là bản cũ, nên bản cập nhật chưa có tác dụng hết."))
-                .child(button("lam-moi", "Khởi động lại", None).flex_none().on_click(
+            let on = if machine == 0 { String::new() } else { t!(" on {}", host.name) };
+            notice_card(t!("The background process{on} is still the old version, so the update is not \
+             fully in effect."))
+            .child(
+                button("lam-moi", t!("Restart"), None).flex_none().on_click(
                     cx.listener(move |this, _, window, cx| this.restart_daemon(machine, window, cx)),
-                ))
-                .child(icon_button("de-sau", icon::CLOSE, "Để sau").on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        if let Some(host) = this.host_mut(machine) {
-                            host.later = true;
-                        }
-                        cx.notify();
-                    },
-                )))
+                ),
+            )
+            .child(icon_button("de-sau", icon::CLOSE, t!("Later")).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    if let Some(host) = this.host_mut(machine) {
+                        host.later = true;
+                    }
+                    cx.notify();
+                },
+            )))
         })
     }
 }

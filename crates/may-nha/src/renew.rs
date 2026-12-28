@@ -8,6 +8,7 @@ use crate::place::log;
 use crate::{office, service};
 use std::path::Path;
 use std::time::{Duration, Instant};
+use x_agents_lang::t;
 use x_agents_meet::Host;
 use x_agents_update::news::is_newer;
 
@@ -25,7 +26,7 @@ pub fn keep(host: &Host) {
         if asked.is_none_or(|at| at.elapsed() >= ASK) {
             asked = Some(Instant::now());
             if let Err(e) = ask() {
-                log(&format!("cập nhật: {e}"));
+                log(&format!("update: {e}"));
             }
             continue;
         }
@@ -36,10 +37,10 @@ pub fn keep(host: &Host) {
         match take(&key) {
             Ok(None) => {}
             Ok(Some(version)) => {
-                log(&format!("cập nhật: lên bản {version}"));
+                log(&format!("update: moving to version {version}"));
                 std::process::exit(0);
             }
-            Err(e) => log(&format!("cập nhật: {e}")),
+            Err(e) => log(&format!("update: {e}")),
         }
     }
 }
@@ -47,7 +48,7 @@ pub fn keep(host: &Host) {
 /// Nhờ lệnh `x-agents` của người dùng tìm và cài bản mới. Bản tự build thì nó tự từ chối.
 fn ask() -> Res<()> {
     person::beside(|token, home| {
-        let exe = office::tool(home).ok_or("chưa cài app đầy đủ")?;
+        let exe = office::tool(home).ok_or(t!("the full app is not installed"))?;
         office::start(token, &exe, "update", home)
     })
 }

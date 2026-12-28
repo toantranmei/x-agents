@@ -142,7 +142,7 @@ fn shows_the_screen_and_moves_the_mouse() {
         })
         .unwrap()
     };
-    until("hình", || shown.lock().unwrap().len() > 60);
+    until("picture", || shown.lock().unwrap().len() > 60);
     // Đủ từng hình, đúng thứ tự: thiếu một hình là H.264 hỏng.
     assert!(shown.lock().unwrap().windows(2).all(|w| w[1] == w[0] + 1));
     until("hình trọn vẹn thứ hai", || wholes.load(Relaxed) == 2);

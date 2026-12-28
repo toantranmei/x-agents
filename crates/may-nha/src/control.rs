@@ -6,6 +6,7 @@ use crate::{desk, place, service};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+use x_agents_lang::t;
 use x_agents_meet::View;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -83,11 +84,11 @@ pub fn change(deed: Deed) -> Result<(), String> {
     };
     let mut command = std::process::Command::new(helper());
     let out = command.args([service::ASK, word]).creation_flags(CREATE_NO_WINDOW).output();
-    let out = out.map_err(|e| format!("Không chạy được may-nha.exe: {e}"))?;
+    let out = out.map_err(|e| t!("Could not run may-nha.exe: {e}"))?;
     let said = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     match out.status.success() {
         true => Ok(()),
-        false if said.is_empty() => Err("Chưa làm được.".into()),
+        false if said.is_empty() => Err(t!("Could not do it.").into()),
         false => Err(said),
     }
 }

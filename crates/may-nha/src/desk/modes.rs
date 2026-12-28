@@ -73,7 +73,7 @@ pub fn make_main(device: &Device) {
     }
     // SAFETY: gọi trống là áp dụng những gì vừa ghi.
     let done = unsafe { ChangeDisplaySettingsExW(null(), null(), null_mut(), 0, null()) };
-    crate::log(&format!("màn hình ảo: làm màn hình chính: {done}"));
+    crate::log(&format!("virtual display: make primary: {done}"));
 }
 
 #[derive(Default)]
@@ -112,7 +112,7 @@ impl Modes {
         // SAFETY: `mode` do Windows đưa cho đúng màn hình này.
         let done =
             unsafe { ChangeDisplaySettingsExW(device.as_ptr(), &mode, null_mut(), CDS_FULLSCREEN, null()) };
-        crate::log(&format!("màn hình: đổi sang {} × {}: {done}", to.0, to.1));
+        crate::log(&format!("screen: change to {} × {}: {done}", to.0, to.1));
         if done == DISP_CHANGE_SUCCESSFUL {
             self.changed = Some(*device);
         }
@@ -125,7 +125,7 @@ impl Modes {
         let Some(device) = self.changed.take() else { return false };
         // SAFETY: không đưa cỡ nào là lấy lại cỡ Windows đang nhớ.
         let done = unsafe { ChangeDisplaySettingsExW(device.as_ptr(), null(), null_mut(), 0, null()) };
-        crate::log(&format!("màn hình: về cỡ cũ: {done}"));
+        crate::log(&format!("screen: back to the old size: {done}"));
         done == DISP_CHANGE_SUCCESSFUL
     }
 }

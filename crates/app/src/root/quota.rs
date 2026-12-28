@@ -4,6 +4,7 @@ use super::*;
 use crate::ui::molecules::Span;
 use chrono::{DateTime, Datelike, Local, TimeZone};
 use x_agents_core::usage::{Account, Window as Quota};
+use x_agents_lang::t;
 
 pub(crate) struct QuotaPanel {
     pub machine: u16,
@@ -24,10 +25,10 @@ fn new_key() -> String {
 }
 
 fn clock(at: DateTime<Local>, days: bool) -> String {
-    const NAMES: [&str; 7] = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
+    let names = [t!("Mon"), t!("Tue"), t!("Wed"), t!("Thu"), t!("Fri"), t!("Sat"), t!("Sun")];
     let time = at.format("%H:%M").to_string();
     match days {
-        true => format!("{} {time}", NAMES[at.weekday().num_days_from_monday() as usize]),
+        true => format!("{} {time}", names[at.weekday().num_days_from_monday() as usize]),
         false => time,
     }
 }
@@ -37,7 +38,7 @@ fn countdown(left: u64) -> String {
     let (d, h, m, s) = (left / 86400, left / 3600 % 24, left / 60 % 60, left % 60);
     match d {
         0 => format!("{h}:{m:02}:{s:02}"),
-        _ => format!("{d} ngày {h}:{m:02}:{s:02}"),
+        _ => t!("{d}d {h}:{m:02}:{s:02}"),
     }
 }
 
@@ -50,18 +51,18 @@ pub(crate) fn span(quota: &Quota, now: u64) -> Span {
     let long = quota.minutes >= 1440;
     let at = |t: u64| Local.timestamp_opt(t as i64, 0).single().map_or(String::new(), |t| clock(t, long));
     let pace = if used >= 0.995 {
-        Some(("đã hết".to_owned(), true))
+        Some((t!("used up").to_owned(), true))
     } else if passed < 0.05 || used < 0.01 {
         // Mới bắt đầu thì chưa đoán được gì.
         None
     } else if used > passed {
         let more = (gone as f32 * (1. - used) / used) as u64;
-        Some((format!("theo đà này hết lúc {}", at(now + more)), true))
+        Some((t!("at this pace, runs out at {}", at(now + more)), true))
     } else {
-        Some((format!("theo đà này còn dư {:.0}%", (1. - used / passed) * 100.), false))
+        Some((t!("at this pace, {:.0}% will be left", (1. - used / passed) * 100.), false))
     };
     Span {
-        name: if long { "tuần" } else { "5 giờ" },
+        name: if long { t!("week") } else { t!("5 hours") },
         used,
         passed,
         from: at(quota.resets.saturating_sub(whole)),
@@ -195,9 +196,9 @@ mod tests {
         assert!((fast.passed - 0.5).abs() < 0.001 && fast.pace.as_ref().is_some_and(|p| p.1));
         assert_eq!(fast.left, "2:30:00");
         let slow = at(10., 9000).pace.unwrap();
-        assert_eq!(slow, ("theo đà này còn dư 80%".to_owned(), false));
+        assert_eq!(slow, ("at this pace, 80% will be left".to_owned(), false));
         assert!(at(5., 17_900).pace.is_none());
-        assert_eq!(at(100., 60).pace.unwrap().0, "đã hết");
-        assert_eq!(countdown(5 * 86400 + 3 * 3600 + 65), "5 ngày 3:01:05");
+        assert_eq!(at(100., 60).pace.unwrap().0, "used up");
+        assert_eq!(countdown(5 * 86400 + 3 * 3600 + 65), "5d 3:01:05");
     }
 }

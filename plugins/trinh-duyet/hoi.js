@@ -5,9 +5,9 @@ const fs = require('node:fs')
 const path = require('node:path')
 
 const QUYEN = {
-  media: 'dùng micro hoặc camera', geolocation: 'biết vị trí của bạn', notifications: 'gửi thông báo',
-  'clipboard-read': 'đọc những gì bạn vừa chép', openExternal: 'mở một ứng dụng khác', midi: 'dùng thiết bị âm nhạc',
-  'display-capture': 'xem màn hình của bạn', 'storage-access': '', 'top-level-storage-access': '',
+  media: 'use your microphone or camera', geolocation: 'know your location', notifications: 'send notifications',
+  'clipboard-read': 'read your clipboard', openExternal: 'open another app', midi: 'use music devices',
+  'display-capture': 'see your screen', 'storage-access': '', 'top-level-storage-access': '',
 }
 const CHO_LUON = new Set(['clipboard-sanitized-write', 'fullscreen', 'pointerLock', 'keyboardLock', 'window-management', 'storage-access', 'top-level-storage-access', 'persistent-storage', 'background-sync', 'sensors'])
 
@@ -46,7 +46,7 @@ module.exports = (ses, nho) => {
     const from = details.requestingUrl || wc.getURL(), old = know(wc, kind, from)
     if (kind !== 'openExternal' && old !== undefined) return done(old)
     if (!QUYEN[kind] || !self.watched()) return done(false)
-    const text = kind === 'openExternal' ? `mở: ${String(details.externalURL).slice(0, 200)}` : QUYEN[kind]
+    const text = kind === 'openExternal' ? `open ${String(details.externalURL).slice(0, 200)}` : QUYEN[kind]
     self.ask(wc.tab, { kind: 'quyen', from: origin(from), text }, (yes) => {
       if (kind !== 'openExternal') { allowed[`${origin(from)} ${kind}`] = !!yes; nho.soon('quyen.json', () => allowed) }
       done(!!yes)

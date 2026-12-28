@@ -12,6 +12,8 @@ pub use server::{serve, start};
 
 use std::time::Duration;
 
+x_agents_lang::watch!();
+
 /// Dòng máy kia in ra qua SSH: cổng, dấu chứng chỉ, mã vào cửa.
 const HEAD: &str = "LINK";
 const TOKEN: usize = 32;
@@ -39,7 +41,7 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 fn transport() -> quinn::TransportConfig {
     let mut config = quinn::TransportConfig::default();
     config.keep_alive_interval(Some(Duration::from_secs(3)));
-    config.max_idle_timeout(Some(quinn::IdleTimeout::try_from(Duration::from_secs(15)).expect("hợp lệ")));
+    config.max_idle_timeout(Some(quinn::IdleTimeout::try_from(Duration::from_secs(15)).expect("valid")));
     // Mất gói do sóng yếu không có nghĩa là đường tắc: BBR không giảm tốc vì chuyện đó.
     config.congestion_controller_factory(std::sync::Arc::new(quinn::congestion::BbrConfig::default()));
     config

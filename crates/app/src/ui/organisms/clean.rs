@@ -8,6 +8,7 @@ use crate::ui::tokens;
 use crate::ui::tokens::px;
 use gpui::{prelude::*, *};
 use x_agents_core::status::now;
+use x_agents_lang::t;
 
 impl Root {
     pub(super) fn trees_body(&self, page: &CleanPage, cx: &mut Context<Self>) -> Div {
@@ -19,21 +20,25 @@ impl Root {
             .flex()
             .flex_col()
             .gap_3()
-            .child(note(
-                "Nhánh luôn được giữ, chỉ thư mục bị xoá. Cái nào còn việc chưa lưu thì không chọn được ở đây; \
-                 bấm Xem để biết trong đó có gì.",
-            ))
-            .map(|d| if page.all.is_empty() { d.child("Không có worktree nào ngoài thư mục chính.") } else { d.child(list) })
+            .child(note(t!("Branches are always kept, only the folder is deleted. Worktrees with \
+                 unsaved work cannot be selected here; choose View to see what is inside.")))
+            .map(|d| {
+                if page.all.is_empty() {
+                    d.child(t!("There are no worktrees besides the main folder."))
+                } else {
+                    d.child(list)
+                }
+            })
     }
 
     pub(super) fn trees_foot(&self, page: &CleanPage, cx: &mut Context<Self>) -> Div {
         let picked: Vec<&Candidate> = page.all.iter().filter(|c| c.picked).collect();
         let size: u64 = picked.iter().filter_map(|c| c.weight.as_ref()).map(|w| w.frees).sum();
         let action = match (page.deleting, page.sure) {
-            (0, false) if picked.is_empty() => "Xoá worktree".into(),
-            (0, false) => format!("Xoá {} worktree", picked.len()),
-            (0, true) => format!("Bấm lần nữa để xoá hẳn {}", picked.len()),
-            (left, _) => format!("Đang xoá, còn {left}…"),
+            (0, false) if picked.is_empty() => t!("Delete worktree").into(),
+            (0, false) => t!("Delete {} worktrees", picked.len()),
+            (0, true) => t!("Press again to delete {} for good", picked.len()),
+            (left, _) => t!("Deleting, {left} left…"),
         };
         let old = |c: &Candidate| c.weight.as_ref().is_some_and(|w| w.touched + OLD < now());
         let any_safe = page.all.iter().any(Candidate::safe);
@@ -41,15 +46,15 @@ impl Root {
         let ready = !picked.is_empty() && page.deleting == 0;
         foot()
             .child(
-                button_if(any_old, "chon-cu", "Chọn cái bỏ hơn 14 ngày", None)
+                button_if(any_old, "chon-cu", t!("Select idle for more than 14 days"), None)
                     .on_click(cx.listener(move |this, _, _, cx| this.pick_clean(old, cx))),
             )
             .child(
-                button_if(any_safe, "chon-het", "Chọn hết cái an toàn", None)
+                button_if(any_safe, "chon-het", t!("Select everything safe"), None)
                     .on_click(cx.listener(|this, _, _, cx| this.pick_clean(|_| true, cx))),
             )
             .child(div().flex_1())
-            .when(size > 0, |d| d.child(note(format!("Lấy lại tối đa {}", bytes(size)))))
+            .when(size > 0, |d| d.child(note(t!("Frees up to {}", bytes(size)))))
             .child(
                 button_if(ready, "xoa-chon", action, Some(tokens::danger()))
                     .on_click(cx.listener(|this, _, window, cx| this.delete_picked(window, cx))),
@@ -73,32 +78,32 @@ impl Root {
             div().flex_none().size(px(15.)).into_any_element()
         };
         let state = match &c.check {
-            None => note("đang xem…"),
+            None => note(t!("checking…")),
             Some(Err(why)) => error(why.clone()),
             Some(Ok(check)) if check.is_safe() => {
                 let merged = c.weight.as_ref().is_some_and(|w| w.merged);
                 note(match (merged, check.unpushed) {
-                    (true, _) => "nhánh chính đã có đủ các commit".into(),
-                    (false, 0) => "đã đẩy lên hết".into(),
-                    (false, n) => format!("nhánh còn {n} commit chưa đẩy, vẫn được giữ"),
+                    (true, _) => t!("the main branch already has these commits").into(),
+                    (false, 0) => t!("everything is pushed").into(),
+                    (false, n) => t!("{n} commits not pushed, the branch is kept"),
                 })
             }
             Some(Ok(check)) => {
                 let mut why = Vec::new();
                 if !check.terminals.is_empty() {
-                    why.push(format!("{} terminal đang mở", check.terminals.len()));
+                    why.push(t!("{} open terminals", check.terminals.len()));
                 }
                 if !check.changed.is_empty() {
-                    why.push(format!("{} file chưa commit", check.changed.len()));
+                    why.push(t!("{} uncommitted files", check.changed.len()));
                 }
                 if !check.local_files.is_empty() {
-                    why.push(format!("{} file chỉ có ở đây", check.local_files.len()));
+                    why.push(t!("{} files only here", check.local_files.len()));
                 }
                 if check.orphaned > 0 {
-                    why.push(format!("{} commit không thuộc nhánh nào", check.orphaned));
+                    why.push(t!("{} commits on no branch", check.orphaned));
                 }
                 if check.locked {
-                    why.push("đang khoá".into());
+                    why.push(t!("locked").into());
                 }
                 div().text_color(tokens::calling()).child(why.join(", "))
             }
@@ -126,7 +131,7 @@ impl Root {
                     .child(state.text_xs()),
             )
             .when(!safe && matches!(c.check, Some(Ok(_))), |d| {
-                d.child(chip(("xem-don", i), "Xem", true).text_xs().on_click(cx.listener(
+                d.child(chip(("xem-don", i), t!("View"), true).text_xs().on_click(cx.listener(
                     move |this, _, window, cx| {
                         let found = this.projects.iter().find_map(|p| {
                             Some((p.id.clone(), p.worktrees.iter().find(|w| w.path == path)?.clone()))

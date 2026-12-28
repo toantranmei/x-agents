@@ -296,7 +296,7 @@ impl Pen<'_> {
                     }
                 }
             }
-            debug_assert!(self.at > from, "không tiến ở {:?}", self.rest());
+            debug_assert!(self.at > from, "no progress at {:?}", self.rest());
         }
     }
 

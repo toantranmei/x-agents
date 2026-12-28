@@ -5,7 +5,7 @@ const { app, session, Menu } = require('electron')
 const path = require('node:path')
 
 const home = process.env.X_AGENTS_WEB
-if (!home) { console.error('Chương trình này do x-agents mở.'); process.exit(2) }
+if (!home) { console.error('This program is started by x-agents.'); process.exit(2) }
 app.setPath('userData', path.join(home, 'du-lieu'))
 app.setPath('sessionData', path.join(home, 'du-lieu'))
 // Khai đúng là Electron, chỉ bỏ tên app: Google từ chối trình duyệt tự nhận là Chrome.
@@ -16,8 +16,8 @@ app.commandLine.appendSwitch('disable-features', 'FedCm,FedCmWithoutWellKnownEnf
 if (!app.requestSingleInstanceLock()) process.exit(3)
 
 app.on('window-all-closed', () => {})
-process.on('uncaughtException', (e) => console.error('lỗi:', e))
-process.on('unhandledRejection', (e) => console.error('lỗi:', e))
+process.on('uncaughtException', (e) => console.error('error:', e))
+process.on('unhandledRejection', (e) => console.error('error:', e))
 
 app.whenReady().then(async () => {
   const ses = session.fromPartition('persist:x-agents')

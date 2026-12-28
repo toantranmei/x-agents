@@ -9,6 +9,7 @@ use crate::ui::tokens::{self, px};
 use gpui::{prelude::*, *};
 use std::path::PathBuf;
 use std::time::Duration;
+use x_agents_lang::t;
 use x_agents_meet::{Offer, Quality};
 
 /// Việc làm được ngay từ câu báo.
@@ -27,36 +28,38 @@ pub(super) struct Toast {
 /// Một chữ cho người không muốn đọc số.
 pub(super) fn grade(line: &Line) -> (&'static str, Hsla) {
     if !line.direct {
-        return ("Đi vòng qua trạm", tokens::calling());
+        return (t!("Through a relay"), tokens::calling());
     }
     let work = if line.frames == 0 { Duration::ZERO } else { line.packing + line.unpacking };
     match (line.trip + work).as_millis() {
-        0..=70 => ("Tốt", tokens::good()),
-        71..=150 => ("Chậm", tokens::calling()),
-        _ => ("Yếu", tokens::danger()),
+        0..=70 => (t!("Good"), tokens::good()),
+        71..=150 => (t!("Slow"), tokens::calling()),
+        _ => (t!("Weak"), tokens::danger()),
     }
 }
 
 /// Đủ số, để tìm xem chậm ở chặng nào.
 fn details(line: &Line) -> String {
     let ms = |d: Duration| d.as_secs_f64() * 1000.;
-    let way = if line.direct { "nối thẳng" } else { "qua trạm trung gian" };
+    let way = if line.direct { t!("direct") } else { t!("through a relay") };
     // Màn hình đứng yên thì không có hình nào để đo.
     let stages = if line.frames == 0 {
         String::new()
     } else {
-        format!(" · nén {:.0} · giải nén {:.0}", ms(line.packing), ms(line.unpacking))
+        t!(" · encode {:.0} · decode {:.0}", ms(line.packing), ms(line.unpacking))
     };
     let (trip, rate) = (ms(line.trip), line.bits as f64 / 1e6);
-    format!("{way} · mạng {trip:.0}{stages} ms · {} hình/giây · {rate:.1} Mbit/s", line.frames)
+    t!("{way} · network {trip:.0}{stages} ms · {} frames/s · {rate:.1} Mbit/s", line.frames)
 }
 
 fn about(quality: Quality) -> &'static str {
     match quality {
-        Quality::Auto => "Nét hết mức mạng cho phép.",
-        Quality::Smooth => "Hình nhẹ hơn để tới sớm hơn. Chữ nhỏ có thể hơi nhoè.",
-        Quality::Sharp => "Rõ từng chữ, tốn mạng nhất. Hợp khi cả hai máy có mạng cáp.",
-        Quality::Saver => "30 hình một giây, nhiều nhất khoảng 1,5 GB mỗi giờ.",
+        Quality::Auto => t!("As sharp as the network allows."),
+        Quality::Smooth => t!("Lighter pictures that arrive sooner. Small text may blur a little."),
+        Quality::Sharp => {
+            t!("Every letter sharp, uses the most bandwidth. Best when both machines are wired.")
+        }
+        Quality::Saver => t!("30 frames per second, at most about 1.5 GB per hour."),
     }
 }
 
@@ -94,14 +97,12 @@ impl DeskWindow {
 
     pub(super) fn render_toast(&self, moving: Option<(u64, u64)>, cx: &mut Context<Self>) -> Option<Div> {
         let (text, act) = match (moving, &self.toast) {
-            (Some((done, all)), _) => {
-                (format!("Đang chuyển {} / {}", weight(done), weight(all)).into(), None)
-            }
+            (Some((done, all)), _) => (t!("Transferring {} / {}", weight(done), weight(all)).into(), None),
             (None, Some(toast)) => (toast.text.clone(), toast.act.clone()),
             (None, None) => return None,
         };
         let act = act.map(|act| {
-            let label = if let Act::Fetch(_) = act { "Tải về" } else { "Hiện file" };
+            let label = if let Act::Fetch(_) = act { t!("Download") } else { t!("Show file") };
             button("lam-ngay", label, None)
                 .flex_none()
                 .on_click(cx.listener(move |this, _, _, cx| this.act(act.clone(), cx)))
@@ -126,19 +127,22 @@ impl DeskWindow {
             .flex()
             .flex_col()
             .gap_3()
-            .child(titled("Độ phân giải của máy kia", self.sizes(&view, cx)))
-            .child(titled("Ưu tiên", self.qualities(&view, cx)))
-            .child(titled("Tiếng", {
+            .child(titled(t!("Resolution of the other machine"), self.sizes(&view, cx)))
+            .child(titled(t!("Prefer"), self.qualities(&view, cx)))
+            .child(titled(t!("Sound"), {
                 let one = |id: &'static str, name: &'static str, muted: bool, cx: &mut Context<Self>| {
                     chip(id, name, view.muted == muted)
                         .px_2p5()
                         .on_click(cx.listener(move |this, _, _, cx| this.choose(cx, |v| v.muted = muted)))
                 };
-                div()
-                    .flex()
-                    .child(segmented().child(one("nghe", "Bật", false, cx)).child(one("im", "Tắt", true, cx)))
+                div().flex().child(segmented().child(one("nghe", t!("On"), false, cx)).child(one(
+                    "im",
+                    t!("Off"),
+                    true,
+                    cx,
+                )))
             }))
-            .child(titled("Gửi phím", self.chords(cx)))
+            .child(titled(t!("Send keys"), self.chords(cx)))
             .children(self.line.as_ref().map(|line| {
                 div().pt_3().border_t_1().border_color(tokens::line()).child(note(details(line)).text_xs())
             }));
@@ -158,7 +162,8 @@ impl DeskWindow {
                 .px_2p5()
                 .on_click(cx.listener(move |this, _, _, cx| this.choose(cx, |v| v.scale = scale)))
         };
-        let mine = if cfg!(target_os = "macos") { "Theo màn hình Mac" } else { "Theo máy này" };
+        let mine =
+            if cfg!(target_os = "macos") { t!("Match the Mac's screen") } else { t!("Match this machine") };
         let here = self.displays.0.get(self.displays.1);
         let mut sizes: Vec<_> = here.map(|d| d.sizes.clone()).unwrap_or_default();
         // Vài cỡ là đủ chọn; cỡ đang dùng thì luôn có mặt.
@@ -174,18 +179,20 @@ impl DeskWindow {
         let sizes: Vec<_> = sizes.collect();
         let choices = segmented()
             .child(one("co-may-nay".into(), mine.into(), Scale::Mine, cx))
-            .child(one("co-may-kia".into(), "Giữ nguyên".into(), Scale::Theirs, cx))
+            .child(one("co-may-kia".into(), t!("Leave as is").into(), Scale::Theirs, cx))
             .children(sizes);
-        let now = here.map(|d| format!("Đang là {} × {}. Thôi xem thì tự về cỡ cũ.", d.width, d.height));
+        let now = here.map(|d| {
+            t!("Now {} × {}. It goes back to the old size when you stop watching.", d.width, d.height)
+        });
         div().flex().flex_col().gap_1().child(choices).children(now.map(|text| note(text).text_xs()))
     }
 
     fn qualities(&self, view: &View, cx: &mut Context<Self>) -> Div {
         let all = [
-            ("Tự động", Quality::Auto),
-            ("Mượt", Quality::Smooth),
-            ("Nét", Quality::Sharp),
-            ("Tiết kiệm 4G", Quality::Saver),
+            (t!("Automatic"), Quality::Auto),
+            (t!("Smooth"), Quality::Smooth),
+            (t!("Sharp"), Quality::Sharp),
+            (t!("Save 4G data"), Quality::Saver),
         ];
         let chips = all.map(|(name, quality)| {
             chip(name, name, view.quality == quality)

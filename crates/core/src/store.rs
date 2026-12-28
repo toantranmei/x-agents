@@ -6,6 +6,7 @@ use crate::proto::Project;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use x_agents_lang::t;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Entry {
@@ -33,12 +34,12 @@ impl Store {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
                 // Giữ lại bản hỏng để cứu bằng tay, không ghi đè.
                 let aside = file.with_extension("json.hong");
-                eprintln!("projects.json hỏng ({e}), chuyển sang {}", aside.display());
+                eprintln!("projects.json is damaged ({e}), moved to {}", aside.display());
                 let _ = std::fs::rename(&file, aside);
                 Saved::default()
             }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Saved::default(),
-            Err(e) => return Err(format!("Không đọc được {}: {e}", file.display())),
+            Err(e) => return Err(t!("Could not read {}: {e}", file.display())),
         };
         Ok(Self { paths, saved: Mutex::new(saved) })
     }
@@ -51,7 +52,7 @@ impl Store {
             let bytes = serde_json::to_vec_pretty(&*saved).map_err(|e| e.to_string())?;
             if let Err(e) = write_atomic(&self.paths.projects(), &bytes) {
                 saved.projects = before;
-                return Err(format!("Không lưu được danh sách dự án: {e}"));
+                return Err(t!("Could not save the project list: {e}"));
             }
         }
         Ok(out)
@@ -67,7 +68,7 @@ impl Store {
             .find(|p| p.id == id)
             .or_else(|| named.next().filter(|_| named.next().is_none()))
             .cloned()
-            .ok_or_else(|| format!("Không có dự án \"{id}\""))
+            .ok_or_else(|| t!("There is no project \"{id}\""))
     }
 
     pub fn list(&self) -> Vec<Project> {
@@ -76,9 +77,9 @@ impl Store {
     }
 
     pub fn add(&self, path: &Path) -> Result<Project, String> {
-        let real = crate::os::real(path).map_err(|e| format!("Không mở được {}: {e}", path.display()))?;
+        let real = crate::os::real(path).map_err(|e| t!("Could not open {}: {e}", path.display()))?;
         if !real.is_dir() {
-            return Err(format!("{} không phải thư mục", path.display()));
+            return Err(t!("{} is not a folder", path.display()));
         }
         // Chọn nhầm worktree phụ hay thư mục con thì vẫn thêm đúng dự án.
         let root = git::main_checkout(&real)?.unwrap_or(real);
@@ -91,7 +92,7 @@ impl Store {
             let id = (1..)
                 .map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") })
                 .find(|id| saved.projects.iter().all(|p| p.id != *id))
-                .expect("luôn còn id trống");
+                .expect("there is always a free id");
             let entry = Entry { id, name, path: root, setup: String::new() };
             saved.projects.push(entry.clone());
             Ok(entry)
@@ -129,7 +130,7 @@ impl Store {
 
 fn describe(entry: Entry) -> Project {
     let (git, worktrees, problem) = if !entry.path.is_dir() {
-        (false, Vec::new(), Some("Không thấy thư mục".to_owned()))
+        (false, Vec::new(), Some(t!("Folder not found").to_owned()))
     } else {
         match git::worktrees(&entry.path) {
             Ok(list) => (true, list, None),

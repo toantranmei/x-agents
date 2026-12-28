@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use x_agents_core::load::Load;
 use x_agents_core::proto::TermId;
 use x_agents_core::scope::plain;
+use x_agents_lang::t;
 
 fn heading(text: String) -> Div {
     note(text).flex_none().px_3().pt_2p5().pb_1().text_size(px(11.)).truncate()
@@ -42,7 +43,7 @@ impl Root {
             places.entry(self.place_for(&self.terms[&id])).or_default().push(id);
         }
         if places.is_empty() {
-            return vec![note("Chưa mở terminal nào.").text_xs().p_3().into_any_element()];
+            return vec![note(t!("No terminals opened yet.")).text_xs().p_3().into_any_element()];
         }
         let mut rows = Vec::new();
         for (path, terms) in places {
@@ -63,18 +64,18 @@ impl Root {
             Some(kind) => agent_mark(kind, 13.).into_any_element(),
             None => glyph(icon::TERMINAL, tokens::dim()).size(px(13.)).into_any_element(),
         };
-        let open = icon_button(format!("bt-mo-{id}"), icon::EXTERNAL, "Mở").on_click(cx.listener(
+        let open = icon_button(format!("bt-mo-{id}"), icon::EXTERNAL, t!("Open")).on_click(cx.listener(
             move |this, _, w, cx| {
                 cx.stop_propagation();
                 this.visit(id, w, cx);
             },
         ));
-        let close = chip(SharedString::from(format!("bt-dong-{id}")), "Đóng", true).on_click(cx.listener(
-            move |this, _, w, cx| {
+        let close = chip(SharedString::from(format!("bt-dong-{id}")), t!("Close"), true).on_click(
+            cx.listener(move |this, _, w, cx| {
                 cx.stop_propagation();
                 this.close(id, w, cx);
-            },
-        ));
+            }),
+        );
         load_row(row.clone(), 0)
             .group(row.clone())
             .cursor_pointer()
@@ -94,16 +95,16 @@ impl Root {
 
     fn term_details(&self, id: TermId, path: &Path, machine: u16) -> Div {
         let mut facts = vec![
-            ("Chỗ", self.place_label(path)),
+            (t!("Place"), self.place_label(path)),
             (
-                "Thư mục",
+                t!("Folder"),
                 self.terms.get(&id).map_or_else(String::new, |t| plain(&t.cwd).display().to_string()),
             ),
         ];
         let programs = self.loads.get(&machine).into_iter().flat_map(|l| &l.places).flat_map(|p| &p.programs);
         let own: Vec<_> = programs.filter(|p| p.term == Some(id)).collect();
         if let Some(lead) = own.iter().find(|p| p.root) {
-            facts.push(("Chương trình", format!("{} (số {})", lead.name, lead.pid)));
+            facts.push((t!("Program"), t!("{} (number {})", lead.name, lead.pid)));
         }
         for p in own.iter().filter(|p| !p.root).take(6) {
             facts.push(("", format!("{} · CPU {} · RAM {}", p.name, percent(p.cpu), bytes(p.memory))));
@@ -148,7 +149,7 @@ impl Root {
                 let sure = panel.arming == Some(Arm::Program(pid));
                 let stop = chip(
                     SharedString::from(format!("bc-dung-{pid}-{port}")),
-                    if sure { "Chắc?" } else { "Dừng" },
+                    if sure { t!("Sure?") } else { t!("Stop") },
                     true,
                 )
                 .when(sure, |d| d.text_color(tokens::danger()))
@@ -158,14 +159,14 @@ impl Root {
                 }));
                 let from = match p.term {
                     Some(id) => self.jump_name(id, cx),
-                    None if p.lone => "không ai trông".into(),
-                    None => "mở từ ứng dụng khác".into(),
+                    None if p.lone => t!("no one is watching it").into(),
+                    None => t!("opened by another app").into(),
                 };
                 rows.push(
                     load_row(row.clone(), 0)
                         .group(row.clone())
                         .cursor_pointer()
-                        .tooltip(hint(format!("Mở localhost:{port}\n{}", p.line)))
+                        .tooltip(hint(t!("Open localhost:{port}\n{}", p.line)))
                         .child(glyph(icon::GLOBE, tokens::dim()).size(px(13.)))
                         .child(
                             div()
@@ -186,7 +187,7 @@ impl Root {
             }
         }
         if rows.is_empty() {
-            rows.push(note("Chưa có dự án nào mở cổng.").text_xs().p_3().into_any_element());
+            rows.push(note(t!("No project has an open port.")).text_xs().p_3().into_any_element());
         }
         rows
     }
@@ -194,7 +195,7 @@ impl Root {
     pub(super) fn stop_lone(&self, load: &Load, panel: &LoadPanel, cx: &mut Context<Self>) -> Stateful<Div> {
         let all: Vec<_> = lone(load).iter().map(|p| (p.pid, p.started)).collect();
         let sure = panel.arming == Some(Arm::Lone);
-        chip("dung-het", if sure { "Chắc chưa?" } else { "Dừng hết" }, true)
+        chip("dung-het", if sure { t!("Are you sure?") } else { t!("Stop all") }, true)
             .flex_none()
             .text_xs()
             .text_color(tokens::danger())
@@ -204,16 +205,16 @@ impl Root {
     pub(super) fn clean_page(&self, load: &Load, panel: &LoadPanel, cx: &mut Context<Self>) -> Div {
         let left = lone(load);
         let first = if left.is_empty() {
-            clean_card("Chương trình không ai trông".into(), "Không có cái nào".into(), false)
+            clean_card(t!("Orphaned programs").into(), t!("Nothing here").into(), false)
         } else {
             let mut names: Vec<&str> = left.iter().map(|p| p.name.as_str()).collect();
             names.dedup();
-            let title = format!("{} chương trình không ai trông", left.len());
-            let about = format!("Thứ mở ra chúng đã đóng: {}", names.join(", "));
+            let title = t!("{} orphaned programs", left.len());
+            let about = t!("What opened them has closed: {}", names.join(", "));
             clean_card(title, about, true).child(self.stop_lone(load, panel, cx))
         };
         let go = |id, tab: Tab| {
-            chip(id, "Mở ›", true).flex_none().text_xs().on_click(cx.listener(move |this, _, w, cx| {
+            chip(id, t!("Open ›"), true).flex_none().text_xs().on_click(cx.listener(move |this, _, w, cx| {
                 this.close_loads(w, cx);
                 this.open_clean(tab, w, cx);
             }))
@@ -225,11 +226,15 @@ impl Root {
             .gap_2()
             .child(first)
             .child(
-                clean_card("Worktree".into(), "Bỏ những cái đã gộp hoặc lâu không đụng tới".into(), false)
-                    .child(go("don-tree", Tab::Trees)),
+                clean_card(
+                    t!("Worktrees").into(),
+                    t!("Remove the ones already merged or long untouched").into(),
+                    false,
+                )
+                .child(go("don-tree", Tab::Trees)),
             )
             .child(
-                clean_card("Ổ đĩa".into(), "Xem thứ gì đang chiếm chỗ và dọn".into(), false)
+                clean_card(t!("Disk").into(), t!("See what takes up space and clean it").into(), false)
                     .child(go("don-dia", Tab::Overview)),
             )
     }

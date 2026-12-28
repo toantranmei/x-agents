@@ -351,7 +351,7 @@ impl Place {
     }
 
     pub fn group_mut(&mut self) -> &mut Group {
-        self.groups.get_mut(&self.focus).expect("nhóm đang chọn luôn có")
+        self.groups.get_mut(&self.focus).expect("there is always a selected group")
     }
 
     pub fn group_at(&self, id: u64) -> Option<&Group> {
@@ -444,7 +444,8 @@ impl Place {
         if !self.groups.contains_key(&self.focus) {
             let at = before.iter().position(|id| *id == self.focus).unwrap_or(0);
             let near = before[..at].iter().rev().chain(&before[at..]);
-            self.focus = near.copied().find(|id| self.groups.contains_key(id)).expect("còn ít nhất một nhóm");
+            self.focus =
+                near.copied().find(|id| self.groups.contains_key(id)).expect("at least one group is left");
         }
         for group in self.groups.values_mut() {
             group.active = group.active.min(group.tabs.len() - 1);
@@ -486,8 +487,8 @@ impl Place {
                 if self.lift(what).is_none() {
                     return false;
                 }
-                let (group, index) = self.find(near).expect("vừa thấy");
-                let group_of = self.groups.get_mut(&group).expect("vừa thấy");
+                let (group, index) = self.find(near).expect("just seen");
+                let group_of = self.groups.get_mut(&group).expect("just seen");
                 let tab = &mut group_of.tabs[index];
                 tab.pane.insert(near, side, term);
                 (tab.focus, tab.zoomed) = (term, false);
@@ -521,7 +522,7 @@ impl Place {
                     return false;
                 }
                 let Some(tab) = self.lift(what) else { return false };
-                let to = self.groups.get_mut(&group).expect("vừa thấy");
+                let to = self.groups.get_mut(&group).expect("just seen");
                 // Tab ghim và tab thường không lẫn vào nhau.
                 let first = to.tabs.iter().filter(|t| t.pinned).count();
                 let at = if tab.pinned { at.min(first) } else { at.clamp(first, to.tabs.len()) };

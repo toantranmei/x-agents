@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use x_agents_lang::t;
 
 const DAY: u64 = 86400;
 /// Phiên vừa được ghi trong chừng này thì coi như đang mở.
@@ -75,10 +76,10 @@ pub fn measure(
     };
     out.extend(elsewhere.into_iter().map(|(at, traces)| {
         let name = at.file_name().map_or_else(|| at.display().to_string(), |n| n.to_string_lossy().into());
-        other(if at == *user { "Thư mục nhà".into() } else { name }, Some(at), traces)
+        other(if at == *user { t!("Home folder").into() } else { name }, Some(at), traces)
     }));
-    out.push(other("Những thư mục đã bị xoá".into(), None, gone));
-    out.push(other("Không rõ của dự án nào".into(), None, lost));
+    out.push(other(t!("Folders that were deleted").into(), None, gone));
+    out.push(other(t!("Unknown project").into(), None, lost));
     for one in &mut out {
         one.places.sort_by_key(|p| std::cmp::Reverse(p.bytes));
         one.bytes = one.places.iter().map(|p| p.bytes).sum();
@@ -160,11 +161,11 @@ fn of_folder(root: &Path, tree: Option<&str>, within: &[&Path]) -> Vec<Place> {
     }
     if let Some((path, bytes, at)) = history {
         rest -= bytes.min(rest);
-        out.push(place(Where::Git, "Lịch sử git".into(), path, Vec::new(), bytes, at));
+        out.push(place(Where::Git, t!("Git history").into(), path, Vec::new(), bytes, at));
     }
     let (kind, name) = match tree {
-        Some(tree) => (Where::Tree, format!("Worktree {tree}")),
-        None => (Where::Code, "Mã nguồn và file khác".into()),
+        Some(tree) => (Where::Tree, t!("Worktree {tree}")),
+        None => (Where::Code, t!("Source code and other files").into()),
     };
     out.push(place(kind, name, real, Vec::new(), rest, touched));
     out.retain(|p| p.bytes > 0);
@@ -180,7 +181,7 @@ fn places(traces: Vec<Trace>, now: u64) -> Vec<Place> {
     }
     let make = |((agent, old), traces): ((&str, bool), Vec<Trace>)| {
         let open = traces.iter().filter(|t| t.touched + LIVE > now).count();
-        let when = if old { "cũ hơn 30 ngày" } else { "30 ngày gần đây" };
+        let when = if old { t!("older than 30 days") } else { t!("last 30 days") };
         let path = common(traces.iter().filter_map(|t| t.paths.first()));
         Place {
             kind: Where::Agent,
@@ -193,7 +194,7 @@ fn places(traces: Vec<Trace>, now: u64) -> Vec<Place> {
             paths: (traces.iter().filter(|t| t.touched + LIVE <= now))
                 .flat_map(|t| t.paths.clone())
                 .collect(),
-            note: (open > 0).then(|| format!("{open} phiên đang mở được giữ lại")),
+            note: (open > 0).then(|| t!("{open} open sessions are kept")),
         }
     };
     all.into_iter().map(make).collect()
@@ -465,15 +466,15 @@ mod tests {
             assert_eq!(found.len(), 1, "{name}: {one:#?}");
             (found[0].bytes as f64 / M as f64).round() as u32
         };
-        assert_eq!(size("Mã nguồn"), 1, "không tính worktree và thư viện");
+        assert_eq!(size("Source code"), 1, "without worktrees and dependencies");
         assert_eq!(size("node_modules"), 1);
         assert_eq!(size("Worktree thu"), 1);
-        assert_eq!(size("Claude"), 4, "hai phiên, có phiên của worktree đã xoá, không có memory");
+        assert_eq!(size("Claude"), 4, "two sessions, one from a deleted worktree, no memory");
         assert_eq!((size("Codex"), size("Gemini"), size("Cursor")), (1, 1, 1));
         assert!(one.places.iter().flat_map(|p| &p.paths).all(|p| !p.to_string_lossy().contains("memory")));
         let names: Vec<_> = all.iter().filter(|p| p.project.is_none()).map(|p| p.name.as_str()).collect();
         assert!(
-            names.contains(&"web-2") && names.contains(&"Những thư mục đã bị xoá") && names.len() == 2,
+            names.contains(&"web-2") && names.contains(&"Folders that were deleted") && names.len() == 2,
             "{names:?}"
         );
         // Đang mở thì không kể ra để xoá.

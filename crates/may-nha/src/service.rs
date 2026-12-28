@@ -28,13 +28,16 @@ use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use x_agents_lang::t;
 use x_agents_meet::{Book, Host};
 
 type Res<T> = Result<T, String>;
 
 const NAME: &str = "XAgentsMayNha";
-const SHOWN: &str = "x-agents · Máy nhà";
-const ABOUT: &str = "Cho máy đã ghép xem và điều khiển máy này, kể cả khi đang khoá màn hình.";
+const SHOWN: &str = "x-agents · Host";
+fn about() -> &'static str {
+    t!("Lets paired machines view and control this machine, even while the screen is locked.")
+}
 
 pub const RUN: &str = "--dich-vu";
 pub const HAND: &str = "--tay-may";
@@ -109,11 +112,11 @@ fn entry_of(name: &str, manager: u32, service: u32) -> Res<Entry> {
     unsafe {
         let all = OpenSCManagerW(null(), null(), manager);
         if all.is_null() {
-            return Err(why("Không mở được danh sách dịch vụ"));
+            return Err(why(t!("Could not open the service list")));
         }
         let all = Entry(all);
         let one = OpenServiceW(all.0, wide(name).as_ptr(), service);
-        if one.is_null() { Err(why("Không mở được dịch vụ")) } else { Ok(Entry(one)) }
+        if one.is_null() { Err(why(t!("Could not open the service"))) } else { Ok(Entry(one)) }
     }
 }
 
@@ -127,19 +130,19 @@ pub fn me() -> Res<String> {
     unsafe {
         let mut token = null_mut();
         if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
-            return Err(why("Không biết ai đang dùng máy"));
+            return Err(why(t!("Could not tell who is using this machine")));
         }
         let token = Handle(token);
         let mut room = [0u64; 64];
         let mut length = 0;
         let (place, size) = (room.as_mut_ptr().cast(), size_of_val(&room) as u32);
         if GetTokenInformation(token.0, TokenUser, place, size, &mut length) == 0 {
-            return Err(why("Không biết ai đang dùng máy"));
+            return Err(why(t!("Could not tell who is using this machine")));
         }
         let user = &*room.as_ptr().cast::<TOKEN_USER>();
         let mut text = null_mut();
         if ConvertSidToStringSidW(user.User.Sid, &mut text) == 0 {
-            return Err(why("Không biết ai đang dùng máy"));
+            return Err(why(t!("Could not tell who is using this machine")));
         }
         let said = read_wide(text);
         LocalFree(text.cast());
@@ -165,8 +168,8 @@ pub fn as_admin(what: &str) -> Res<()> {
         job.nShow = SW_SHOWNORMAL;
         if ShellExecuteExW(&mut job) == 0 {
             return match GetLastError() {
-                ERROR_CANCELLED => Err("Bạn vừa từ chối quyền quản trị.".into()),
-                _ => Err(why("Không xin được quyền quản trị")),
+                ERROR_CANCELLED => Err(t!("You refused administrator rights.").into()),
+                _ => Err(why(t!("Could not get administrator rights"))),
             };
         }
         let process = Handle(job.hProcess);
@@ -174,7 +177,7 @@ pub fn as_admin(what: &str) -> Res<()> {
         let mut code = 1;
         GetExitCodeProcess(process.0, &mut code);
         // Lý do đã hiện thành hộp thoại ở tiến trình kia.
-        if code == 0 { Ok(()) } else { Err("Chưa làm được.".into()) }
+        if code == 0 { Ok(()) } else { Err(t!("Could not do it.").into()) }
     }
 }
 
@@ -188,7 +191,7 @@ fn copy_file(from: &Path, to: &Path) -> Res<()> {
         }
         std::thread::sleep(Duration::from_millis(200));
     }
-    Err(format!("Không chép được vào {}: {last}", to.display()))
+    Err(t!("Could not copy to {}: {last}", to.display()))
 }
 
 /// Thư mục chỉ hệ thống và quản trị viên đọc được, vì có khoá riêng của máy.
@@ -202,7 +205,7 @@ fn make_vault(dir: &Path) -> Res<()> {
         let rule = wide("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
         if ConvertStringSecurityDescriptorToSecurityDescriptorW(rule.as_ptr(), 1, &mut lock, null_mut()) == 0
         {
-            return Err(why("Không khoá được thư mục dữ liệu"));
+            return Err(why(t!("Could not secure the data folder")));
         }
         let safe = SECURITY_ATTRIBUTES {
             nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
@@ -210,8 +213,7 @@ fn make_vault(dir: &Path) -> Res<()> {
             bInheritHandle: 0,
         };
         let made = CreateDirectoryW(wide(&dir.to_string_lossy()).as_ptr(), &safe);
-        let result =
-            if made == 0 { Err(why("Không tạo được thư mục dữ liệu")) } else { Ok(()) };
+        let result = if made == 0 { Err(why(t!("Could not create the data folder"))) } else { Ok(()) };
         LocalFree(lock);
         result
     }
@@ -227,10 +229,12 @@ fn is_user(owner: &str) -> bool {
 fn open_wall(open: bool) {
     let name = format!("name={SHOWN}");
     wall(&["delete", "rule", &name]);
+    // Tên cũ của luật này, tới bản 0.1.3.
+    wall(&["delete", "rule", "name=x-agents · Máy nhà"]);
     if open {
         let program = format!("program={}", program().display());
         if !wall(&["add", "rule", &name, "dir=in", "action=allow", "protocol=udp", &program]) {
-            place::log("không mở được tường lửa Windows cho x-agents");
+            place::log("could not open the Windows firewall for x-agents");
         }
     }
 }
@@ -251,10 +255,10 @@ fn system_folder() -> PathBuf {
 
 fn turn_on(owner: &str, from: &Path) -> Res<()> {
     if !is_user(owner) {
-        return Err("Không biết ai đang bật dịch vụ.".into());
+        return Err(t!("Could not tell who is turning on the service.").into());
     }
     stop()?;
-    std::fs::create_dir_all(home()).map_err(|e| format!("Không tạo được {}: {e}", home().display()))?;
+    std::fs::create_dir_all(home()).map_err(|e| t!("Could not create {}: {e}", home().display()))?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     copy_file(&exe, &program())?;
     make_vault(&data())?;
@@ -273,7 +277,7 @@ fn turn_on(owner: &str, from: &Path) -> Res<()> {
     unsafe {
         let all = OpenSCManagerW(null(), null(), SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE);
         if all.is_null() {
-            return Err(why("Không mở được danh sách dịch vụ"));
+            return Err(why(t!("Could not open the service list")));
         }
         let all = Entry(all);
         let command = wide(&format!("\"{}\" {RUN}", program().display()));
@@ -296,10 +300,10 @@ fn turn_on(owner: &str, from: &Path) -> Res<()> {
             made = OpenServiceW(all.0, wide(NAME).as_ptr(), SERVICE_ALL_ACCESS);
         }
         if made.is_null() {
-            return Err(why("Không tạo được dịch vụ"));
+            return Err(why(t!("Could not create the service")));
         }
         let made = Entry(made);
-        let mut about = wide(ABOUT);
+        let mut about = wide(about());
         let about = SERVICE_DESCRIPTIONW { lpDescription: about.as_mut_ptr() };
         ChangeServiceConfig2W(made.0, SERVICE_CONFIG_DESCRIPTION, (&raw const about).cast());
         // Hỏng thì tự chạy lại: người dùng có thể đang ở xa.
@@ -313,7 +317,7 @@ fn turn_on(owner: &str, from: &Path) -> Res<()> {
         };
         ChangeServiceConfig2W(made.0, SERVICE_CONFIG_FAILURE_ACTIONS, (&raw const retry).cast());
         if StartServiceW(made.0, 0, null()) == 0 && GetLastError() != ERROR_SERVICE_ALREADY_RUNNING {
-            return Err(why("Không chạy được dịch vụ"));
+            return Err(why(t!("Could not start the service")));
         }
     }
     Ok(())
@@ -335,10 +339,10 @@ pub fn is_refused(version: &str) -> bool {
 /// Thay chương trình của dịch vụ. File đang chạy không ghi đè được nhưng đổi tên được.
 pub fn replace(bytes: &[u8], version: &str) -> Res<()> {
     let (now, old, new) = (program(), before(), program().with_extension("moi.exe"));
-    std::fs::write(&new, bytes).map_err(|e| format!("Không ghi được {}: {e}", new.display()))?;
+    std::fs::write(&new, bytes).map_err(|e| t!("Could not write {}: {e}", new.display()))?;
     if !crate::renew::runs(&new) {
         let _ = std::fs::write(refused(), version);
-        return Err(format!("bản {version} không chạy được trên máy này"));
+        return Err(t!("version {version} does not run on this machine"));
     }
     // Bản cũ hơn nữa có thể còn đang chạy ở tiến trình giữ cửa của dịch vụ: đẩy nó sang tên khác.
     if std::fs::remove_file(&old).is_err() && old.exists() {
@@ -346,10 +350,10 @@ pub fn replace(bytes: &[u8], version: &str) -> Res<()> {
         let aside = aside.into_iter().find(|p| std::fs::remove_file(p).is_ok() || !p.exists());
         let _ = aside.map(|to| std::fs::rename(&old, to));
     }
-    std::fs::rename(&now, &old).map_err(|e| format!("Không dời được bản cũ: {e}"))?;
+    std::fs::rename(&now, &old).map_err(|e| t!("Could not move the old version: {e}"))?;
     if let Err(e) = std::fs::rename(&new, &now) {
         let _ = std::fs::rename(&old, &now);
-        return Err(format!("Không đưa được bản mới vào chỗ: {e}"));
+        return Err(t!("Could not put the new version in place: {e}"));
     }
     let _ = std::fs::write(home().join("ban-dang-thu.txt"), version);
     Ok(())
@@ -363,7 +367,7 @@ fn put_back() {
     let _ = std::fs::remove_file(&trial);
     let _ = std::fs::rename(program(), program().with_extension("hong"));
     let _ = std::fs::rename(before(), program());
-    place::log(&format!("cập nhật: bản {version} không trụ được, đã quay về bản cũ"));
+    place::log(&format!("update: version {version} did not hold up, went back to the old one"));
 }
 
 /// Dừng hẳn rồi mới trả về. Chưa có dịch vụ thì thôi.
@@ -386,7 +390,7 @@ fn stop_of(name: &str) -> Res<()> {
             std::thread::sleep(Duration::from_millis(100));
         }
     }
-    Err("Dịch vụ không chịu dừng.".into())
+    Err(t!("The service would not stop.").into())
 }
 
 /// App từng có tên khác. Gỡ dịch vụ tên cũ và mang khoá cùng danh sách máy đã ghép sang, để không phải ghép lại.
@@ -403,7 +407,7 @@ fn inherit() -> Res<()> {
     }
     // SAFETY: tay nắm còn mở.
     if unsafe { DeleteService(service.0) } == 0 {
-        return Err(why("Không xoá được dịch vụ tên cũ"));
+        return Err(why(t!("Could not remove the service with the old name")));
     }
     wall(&["delete", "rule", "name=Xuong · Máy nhà"]);
     // Màn hình ảo đang đọc cài đặt ở thư mục cũ thì để yên.
@@ -421,7 +425,7 @@ fn turn_off() -> Res<()> {
     let service = entry(SC_MANAGER_CONNECT, 0x10000)?;
     // SAFETY: tay nắm còn mở.
     if unsafe { DeleteService(service.0) } == 0 {
-        return Err(why("Không xoá được dịch vụ"));
+        return Err(why(t!("Could not remove the service")));
     }
     drop(service);
     for _ in 0..20 {
@@ -487,7 +491,7 @@ pub fn run() {
     ];
     // SAFETY: bảng sống tới khi hàm trả về, tức là khi dịch vụ dừng.
     if unsafe { StartServiceCtrlDispatcherW(table.as_ptr()) } == 0 {
-        place::log(&why("dịch vụ: không nối được với Windows"));
+        place::log(&why(t!("service: could not reach Windows")));
     }
 }
 
@@ -560,13 +564,12 @@ fn watch_over() {
         let born = std::time::Instant::now();
         // SAFETY: hàm chỉ trả về một số.
         let session = unsafe { WTSGetActiveConsoleSessionId() };
-        let started =
-            if session == u32::MAX { Err("chưa có phiên nào".into()) } else { start_in(session) };
+        let started = if session == u32::MAX { Err(t!("no session yet").into()) } else { start_in(session) };
         match started {
             Ok((process, _job)) => loop {
                 match wait(&[stop, process.0, moved, secure], INFINITE) {
                     Some(1) => {
-                        place::log("dịch vụ: tiến trình vừa thoát, chạy lại");
+                        place::log("service: the process just exited, starting it again");
                         quick = if born.elapsed() < Duration::from_secs(20) { quick + 1 } else { 0 };
                         if quick == 3 {
                             put_back();
@@ -582,7 +585,7 @@ fn watch_over() {
                     _ => return,
                 }
             },
-            Err(e) => place::log(&format!("dịch vụ: {e}")),
+            Err(e) => place::log(&format!("service: {e}")),
         }
         if wait(&[stop], 1500) == Some(0) {
             return;
@@ -611,19 +614,22 @@ fn policy() -> Option<u32> {
 /// Nhờ dịch vụ bấm Ctrl+Alt+Del, vì Windows chỉ nhận từ dịch vụ.
 pub fn secure() -> Res<()> {
     if !is_hand() {
-        return Err(
-            "Muốn gửi Ctrl+Alt+Del, hãy bật \"Dùng cả khi máy khoá\" trong x-agents ở máy kia.".into()
-        );
+        return Err(t!("To send Ctrl+Alt+Del, turn on \"Use while locked\" in x-agents on the \
+             other machine.")
+        .into());
     }
     // Bit đầu là cho phép dịch vụ. Người quản trị đã cấm thì thôi.
     if policy().is_some_and(|p| p & 1 == 0) {
-        return Err("Quản trị viên của máy kia không cho gửi Ctrl+Alt+Del từ xa.".into());
+        return Err(t!(
+            "The administrator of the other machine does not allow Ctrl+Alt+Del from a distance."
+        )
+        .into());
     }
     // SAFETY: tay nắm có chủ ngay.
     unsafe {
         let bell = OpenEventW(EVENT_MODIFY_STATE, 0, wide(SECURE_BELL).as_ptr());
         if bell.is_null() {
-            return Err(why("Không gọi được dịch vụ"));
+            return Err(why(t!("Could not call the service")));
         }
         SetEvent(Handle(bell).0);
     }
@@ -647,7 +653,7 @@ fn press_secure() {
         let Some(send) =
             (!library.is_null()).then(|| GetProcAddress(library, c"SendSAS".as_ptr().cast())).flatten()
         else {
-            return place::log(&why("dịch vụ: máy này không có SendSAS"));
+            return place::log(&why(t!("service: this machine has no SendSAS")));
         };
         let send: unsafe extern "system" fn(i32) = std::mem::transmute(send);
         let (key, name) = (wide(POLICY), wide(POLICY_NAME));
@@ -669,22 +675,22 @@ fn start_in(session: u32) -> Res<(Handle, Handle)> {
     unsafe {
         let mut mine = null_mut();
         if OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY, &mut mine) == 0 {
-            return Err(why("không mở được quyền của dịch vụ"));
+            return Err(why(t!("could not open the rights of the service")));
         }
         let mine = Handle(mine);
         let mut token = null_mut();
         if DuplicateTokenEx(mine.0, TOKEN_ALL_ACCESS, null(), SecurityImpersonation, TokenPrimary, &mut token)
             == 0
         {
-            return Err(why("không sao được quyền"));
+            return Err(why(t!("could not duplicate the rights")));
         }
         let token = Handle(token);
         if SetTokenInformation(token.0, TokenSessionId, (&raw const session).cast(), 4) == 0 {
-            return Err(why("không chuyển được sang phiên đang hiện"));
+            return Err(why(t!("could not switch to the current session")));
         }
         let job = CreateJobObjectW(null(), null());
         if job.is_null() {
-            return Err(why("không tạo được nhóm tiến trình"));
+            return Err(why(t!("could not create the process group")));
         }
         let job = Handle(job);
         let mut limit: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
@@ -714,7 +720,7 @@ fn start_in(session: u32) -> Res<(Handle, Handle)> {
             &mut made,
         );
         if done == 0 {
-            return Err(why("không chạy được tiến trình"));
+            return Err(why(t!("could not start the process")));
         }
         let (process, thread) = (Handle(made.hProcess), Handle(made.hThread));
         // Vào nhóm rồi mới cho chạy, để dịch vụ dừng là nó dừng theo.
@@ -739,7 +745,7 @@ pub fn hand() {
         || {},
     );
     if let Err(e) = &host {
-        place::log(&format!("dịch vụ: {e}"));
+        place::log(&format!("service: {e}"));
     }
     let host = Arc::new(host);
     let watched = host.clone();
@@ -751,7 +757,7 @@ pub fn hand() {
     let owner = if is_user(owner.trim()) { owner.trim() } else { "BA" };
     let end = pipe::serve(&host, owner);
     // Không có đường ống thì cửa sổ không xem được mã, nhưng máy đã ghép vẫn vào được.
-    place::log(&format!("dịch vụ: {end}"));
+    place::log(&format!("service: {end}"));
     loop {
         std::thread::sleep(Duration::from_secs(3600));
     }

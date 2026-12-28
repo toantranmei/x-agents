@@ -27,6 +27,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+use x_agents_lang::t;
 
 type Res<T> = Result<T, String>;
 
@@ -207,7 +208,7 @@ fn trash_as_admin(paths: &[PathBuf]) -> Res<()> {
 
 #[cfg(not(target_os = "macos"))]
 fn trash_as_admin(_: &[PathBuf]) -> Res<()> {
-    Err("cần quyền quản trị".into())
+    Err(t!("needs administrator rights").into())
 }
 
 /// Mỗi lúc chỉ có một lượt quét.
@@ -242,7 +243,7 @@ impl Disks {
     /// Quét từ đầu. `root` trống là cả máy. `busy` là những chỗ đang có terminal mở.
     pub fn scan(&self, root: Option<PathBuf>, busy: Vec<PathBuf>) -> Res<()> {
         let root =
-            os::real(&root.unwrap_or_else(whole)).map_err(|e| format!("Không mở được thư mục này: {e}"))?;
+            os::real(&root.unwrap_or_else(whole)).map_err(|e| t!("Could not open this folder: {e}"))?;
         let scan = Arc::new(Scan::new(root));
         let old = {
             let mut seat = lock(&self.seat);
@@ -253,7 +254,7 @@ impl Disks {
         old.iter().for_each(|s| s.stop());
         let seat = self.seat.clone();
         std::thread::Builder::new()
-            .name("quét ổ đĩa".into())
+            .name("disk scan".into())
             .spawn(move || {
                 // Để lại một nửa máy cho agent đang chạy.
                 let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
@@ -351,7 +352,7 @@ impl Disks {
             });
             let done = ready.and_then(|()| {
                 if tools::is_action(&path) {
-                    self.group_of(&path).ok_or("hãy quét lại rồi thử")?;
+                    self.group_of(&path).ok_or(t!("scan again, then retry"))?;
                     return tools::act(&path, &user());
                 }
                 remove::run(&path, self.may(&path, how, held)?, &self.home)
@@ -418,7 +419,7 @@ impl Disks {
         let mut going: Vec<(&App, &Vec<PathBuf>)> = Vec::new();
         for (id, paths) in wanted {
             let Some(app) = known.iter().find(|a| a.id == *id) else {
-                failed.push((id.into(), "hãy tải lại danh sách rồi thử".into()));
+                failed.push((id.into(), t!("reload the list, then retry").into()));
                 continue;
             };
             // Chỉ đúng những gì trang này đã kể.
@@ -461,7 +462,7 @@ impl Disks {
     #[cfg(not(windows))]
     fn drop_app(&self, _: &App, path: &Path, held: &Held, admin: &mut Vec<PathBuf>) -> Res<()> {
         if held.terms.iter().any(|t| t.starts_with(path)) {
-            return Err("đang có terminal mở bên trong".into());
+            return Err(t!("has an open terminal inside").into());
         }
         if os::to_trash(path).is_err() {
             // App từ App Store thuộc về hệ thống nên phải hỏi mật khẩu.
@@ -499,13 +500,13 @@ impl Disks {
         if cfg!(windows) && matches!(found, Some((Group::Trash, _))) {
             return Ok(how);
         }
-        let meta = std::fs::symlink_metadata(path).map_err(|_| "không còn ở đó")?;
+        let meta = std::fs::symlink_metadata(path).map_err(|_| t!("is no longer there"))?;
         let real = path.parent().and_then(|p| os::real(p).ok()).zip(path.file_name()).map(|(p, n)| p.join(n));
         if meta.is_symlink() || real.as_deref() != Some(path) {
-            return Err("là liên kết trỏ đi chỗ khác".into());
+            return Err(t!("is a link to another place").into());
         }
         if let Some(why) =
-            held.terms.iter().any(|t| t.starts_with(path)).then_some("đang có terminal mở bên trong")
+            held.terms.iter().any(|t| t.starts_with(path)).then_some(t!("has an open terminal inside"))
         {
             return Err(why.into());
         }
@@ -513,7 +514,7 @@ impl Disks {
             && how == How::Clean
         {
             if group == Group::Apps && junk::is_open(&app) {
-                return Err(junk::OPEN.into());
+                return Err(junk::still_open().into());
             }
             let back = matches!(group, Group::Installers | Group::Backups);
             return Ok(if back { How::Trash } else { How::Forever });
@@ -522,32 +523,32 @@ impl Disks {
         if how != How::Clean && lock(&self.seat).listed.contains(path) {
             let stamp = git::touched(&meta);
             if !meta.is_dir() && stamp + usage::LIVE > crate::status::now() {
-                return Err("vừa có thay đổi, có thể phiên đang mở".into());
+                return Err(t!("changed just now, the session may be open").into());
             }
             let repo = known::kind(path).and_then(|_| repo_of(path));
             if repo.is_some_and(|r| held.terms.iter().any(|t| t.starts_with(&r))) {
-                return Err("đang có terminal mở trong dự án".into());
+                return Err(t!("the project has open terminals").into());
             }
             return Ok(how);
         }
         if how == How::Clean {
-            let repo = repo_of(path).ok_or("không thuộc dự án git nào")?;
+            let repo = repo_of(path).ok_or(t!("belongs to no git project"))?;
             if held.terms.iter().any(|t| t.starts_with(&repo)) {
-                return Err("đang có terminal mở trong dự án".into());
+                return Err(t!("the project has open terminals").into());
             }
             return match known::kind(path) {
                 Some(_) if ignored_only(&repo, &[path.to_owned()]).contains(path) => Ok(How::Forever),
-                _ => Err("không chắc là tạo lại được".into()),
+                _ => Err(t!("may not be possible to recreate").into()),
             };
         }
         if let Some(why) = guard::locked(path, &user()) {
             return Err(why.into());
         }
         if held.places.iter().any(|p| p.starts_with(path)) {
-            return Err("chứa dự án đang mở trong x-agents".into());
+            return Err(t!("contains a project open in x-agents").into());
         }
         if how == How::Forever && meta.is_dir() && holds_repo(path) {
-            return Err("bên trong có kho git, chỉ cho vào Thùng rác".into());
+            return Err(t!("has a git repository inside, can only go to the Trash").into());
         }
         Ok(how)
     }
@@ -582,7 +583,7 @@ fn files_in(dir: &Path, parts: &mut Vec<Part>, user: &Path) {
         parts.push(Part { path, bytes, touched, dir: false, kind: None, locked });
     }
     if small.bytes >= WORTH {
-        small.locked = Some("nhiều file nhỏ".into());
+        small.locked = Some(t!("many small files").into());
         parts.push(small);
     }
 }
@@ -670,7 +671,7 @@ fn finds(scan: &Scan, busy: &[PathBuf]) -> Finds {
         let open = busy.iter().any(|b| b.starts_with(&repo));
         for mut one in all.into_iter().filter(|l| clean.contains(&l.path)) {
             if open {
-                one.kept = Some("đang có terminal mở trong dự án".into());
+                one.kept = Some(t!("the project has open terminals").into());
             }
             sure.push(one);
         }
@@ -714,7 +715,7 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        panic!("quét mãi không xong");
+        panic!("the scan never finished");
     }
 
     #[test]
@@ -731,7 +732,7 @@ mod tests {
         fs::write(web.join(".gitignore"), "node_modules\ndist\nbuild\nvendor\n").unwrap();
         git(&web, &["init", "-q"]);
         git(&web, &["add", "."]);
-        git(&web, &["commit", "-qm", "đầu"]);
+        git(&web, &["commit", "-qm", "first"]);
         put(&web.join("node_modules/x/i.js"), 3 * MB);
         fs::hard_link(web.join("node_modules/x/i.js"), web.join("node_modules/x/j.js")).unwrap();
         // Tên giống bản build nhưng có dữ liệu, hoặc không có bằng chứng, hoặc git vẫn theo dõi.
@@ -754,7 +755,7 @@ mod tests {
         let finds = disks.finds();
         let light: Vec<_> = finds.light.iter().map(|l| l.path.clone()).collect();
         assert_eq!(light, [web.join("node_modules")]);
-        assert!((3 * MB as u64..4 * MB as u64).contains(&finds.light[0].bytes), "nối cứng chỉ đếm một lần");
+        assert!((3 * MB as u64..4 * MB as u64).contains(&finds.light[0].bytes), "a hard link counts once");
         assert_eq!(finds.big.iter().map(|b| &b.path).collect::<Vec<_>>(), [&dir.join("phim.mp4")]);
         assert_eq!(disks.look(Some(web.join("src"))).here, web.join("src"));
 
@@ -764,7 +765,7 @@ mod tests {
             left.into_iter().map(|(p, _)| p).collect::<Vec<_>>()
         };
         let modules = web.join("node_modules");
-        assert_eq!(gone(&[&modules], &held), std::slice::from_ref(&modules), "có terminal thì chờ");
+        assert_eq!(gone(&[&modules], &held), std::slice::from_ref(&modules), "wait when there is a terminal");
         let others =
             [web.join("build"), web.join("vendor"), web.join("dist"), web.join("src"), dir.join("phim.mp4")];
         let others: Vec<&Path> = others.iter().map(PathBuf::as_path).collect();
@@ -779,7 +780,7 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(fs::read_dir(dir.join(".x-agents/dang-xoa")).unwrap().next().is_none(), "phải xoá thật");
+        assert!(fs::read_dir(dir.join(".x-agents/dang-xoa")).unwrap().next().is_none(), "must really delete");
         fs::remove_dir_all(dir).unwrap();
     }
 }

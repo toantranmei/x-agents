@@ -2,6 +2,7 @@
 
 use std::ffi::OsStr;
 use std::path::{Component, Path};
+use x_agents_lang::t;
 
 /// App tự quản những gói này, moi file bên trong ra là hỏng cả thư viện.
 const PACKED: &[&str] = &[
@@ -36,23 +37,25 @@ pub fn is_package(name: &OsStr) -> bool {
 
 /// `None` là được phép; có chữ là vì sao không.
 pub fn locked(path: &Path, home: &Path) -> Option<&'static str> {
-    const NOT_OURS: &str = "của hệ thống hoặc của app khác";
+    fn not_ours() -> &'static str {
+        t!("belongs to the system or another app")
+    }
     if path.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir)) || !path.is_absolute()
     {
-        return Some("đường dẫn lạ");
+        return Some(t!("unusual path"));
     }
     if home.starts_with(path) {
-        return Some("là thư mục nhà");
+        return Some(t!("is the home folder"));
     }
     let parts: Vec<&OsStr> = path.iter().collect();
     if parts.iter().any(|p| *p == ".git") {
-        return Some("là ruột của git");
+        return Some(t!("is inside a git repository"));
     }
     if parts.iter().rev().skip(1).any(|p| is_package(p)) {
-        return Some("nằm trong gói của một app");
+        return Some(t!("is inside an app package"));
     }
     if is_package(parts.last()?) && is_one_of(parts.last()?, PRECIOUS) {
-        return Some("là thư viện ảnh, nhạc hay phim");
+        return Some(t!("is a photo, music or movie library"));
     }
     let Ok(rel) = path.strip_prefix(home) else {
         // Ngoài thư mục nhà chỉ cho đụng vào ổ cắm thêm, từ bên trong ổ đó trở đi.
@@ -76,24 +79,24 @@ pub fn locked(path: &Path, home: &Path) -> Option<&'static str> {
             (path.starts_with("/Applications") && parts.len() == 3 && is_package(path.file_name()?))
                 || ["/Volumes", "/media", "/mnt"].iter().any(|m| path.starts_with(m)) && parts.len() >= 4
         };
-        return (!outside).then_some(NOT_OURS);
+        return (!outside).then_some(not_ours());
     };
     let rel: Vec<String> = rel.iter().map(|p| p.to_string_lossy().into_owned()).collect();
     let rel: Vec<&str> = rel.iter().map(String::as_str).collect();
     match rel[..] {
         // Thư mục cấu hình, khoá và lịch sử: mở đầu bằng dấu chấm.
         [first, ..] if first.starts_with('.') && first != ".Trash" => {
-            Some("là cài đặt hoặc khoá của một chương trình")
+            Some(t!("holds a program's settings or keys"))
         }
-        [".Trash", ..] => Some("đang ở Thùng rác"),
+        [".Trash", ..] => Some(t!("is in the Trash")),
         ["Library", "Caches" | "Logs", _, ..] if cfg!(not(windows)) => None,
         ["Library", "Developer", _, _, ..] if cfg!(not(windows)) => None,
         ["Library", "Application Support", "MobileSync", "Backup", _] if cfg!(not(windows)) => None,
-        ["Library", ..] if cfg!(not(windows)) => Some(NOT_OURS),
+        ["Library", ..] if cfg!(not(windows)) => Some(not_ours()),
         ["AppData", "Local", "Temp", _, ..] if cfg!(windows) => None,
-        ["AppData", ..] if cfg!(windows) => Some(NOT_OURS),
+        ["AppData", ..] if cfg!(windows) => Some(not_ours()),
         [one] if BASE.iter().any(|b| b.eq_ignore_ascii_case(one)) => {
-            Some("là thư mục chính, hãy mở ra chọn bên trong")
+            Some(t!("is a main folder, open it and choose inside"))
         }
         _ => None,
     }

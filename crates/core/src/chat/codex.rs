@@ -4,6 +4,7 @@ use super::claude::{said, thousands};
 use super::*;
 use serde_json::json;
 use std::collections::HashMap;
+use x_agents_lang::t;
 
 #[derive(Default)]
 pub struct Codex {
@@ -114,7 +115,7 @@ impl Codex {
         }
         if !matches!(talk.info.phase, Phase::Working | Phase::Waiting) {
             talk.phase(Phase::Working);
-            talk.doing("Đang nghĩ");
+            talk.doing(t!("Thinking"));
         }
         self.call(Wanted::Turn(held), "turn/start", params)
     }
@@ -154,8 +155,8 @@ impl Codex {
                         .collect(),
                 });
                 let own = [
-                    ("compact", "Tóm tắt cuộc chat để giải phóng ngữ cảnh"),
-                    ("review", "Xem lại các thay đổi chưa commit"),
+                    ("compact", t!("Summarize the chat to free up context")),
+                    ("review", t!("Review uncommitted changes")),
                 ];
                 let commands = own.map(|(name, about)| Command { name: name.into(), about: about.into() });
                 talk.menu(super::Menu { models: models.collect(), commands: commands.into() });
@@ -163,7 +164,7 @@ impl Codex {
             (Wanted::Account, None)
                 if result["requiresOpenaiAuth"] == true && result["account"].is_null() =>
             {
-                talk.note(Tone::Bad, "Codex chưa đăng nhập.", Some(Fix::SignIn));
+                talk.note(Tone::Bad, t!("Codex is not signed in."), Some(Fix::SignIn));
             }
             (Wanted::Thread, None) => {
                 let thread = &result["thread"];
@@ -194,7 +195,7 @@ impl Codex {
                 talk.rewound = Some(Ok(String::new()));
             }
             (Wanted::Turns { .. } | Wanted::Back, Some(e)) => {
-                talk.rewound = Some(Err(format!("Codex không quay ngược được: {e}")));
+                talk.rewound = Some(Err(t!("Codex could not go back: {e}")));
             }
             (Wanted::Turn(_), None) => {
                 self.turn = result["turn"]["id"].as_str().map(str::to_owned);
@@ -209,7 +210,7 @@ impl Codex {
                 talk.phase(Phase::Idle);
                 talk.info(|i| i.failed = true);
                 self.drop_held(&e, talk);
-                talk.note(Tone::Bad, format!("Codex không mở được phiên: {e}"), Some(Fix::Retry));
+                talk.note(Tone::Bad, t!("Codex could not open the session: {e}"), Some(Fix::Retry));
             }
             (Wanted::Turn(held), Some(e)) => {
                 talk.sent(&held.key, Sent::Failed(e.clone()));
@@ -239,12 +240,14 @@ impl Codex {
             return vec![self.turns(key, seen, more)];
         }
         let Some(at) = at else {
-            talk.rewound = Some(Err("Codex không còn nhớ câu này".into()));
+            talk.rewound = Some(Err(t!("Codex no longer remembers this message").into()));
             return Vec::new();
         };
         if !blocks(&seen[at]["items"]).find(own).is_some_and(is) {
             talk.rewound =
-                Some(Err("Câu này chen vào giữa một lượt. Hãy quay về câu mở đầu lượt đó.".into()));
+                Some(Err(t!("This message came in the middle of a turn. Go back to the message \
+                 that started the turn.")
+                .into()));
             return Vec::new();
         }
         let mut params = self.setup(talk);
@@ -325,7 +328,7 @@ impl Codex {
             }
             "agentMessage" | "plan" => {
                 if !done && !self.replay {
-                    talk.doing("Đang viết");
+                    talk.doing(t!("Writing"));
                 }
                 Part::Say { text: text(&item["text"]), done }
             }
@@ -335,7 +338,7 @@ impl Codex {
                 let all: Vec<String> = all.into_iter().flat_map(blocks).map(text).collect();
                 if !done {
                     self.thinking = Some(std::time::Instant::now());
-                    talk.doing("Đang nghĩ");
+                    talk.doing(t!("Thinking"));
                 }
                 let secs = self.thinking.filter(|_| done).map_or(0, |t| t.elapsed().as_secs() as u32);
                 if all.is_empty() && secs == 0 && known.is_none() {
@@ -344,9 +347,7 @@ impl Codex {
                 Part::Think { text: all.join("\n\n"), done, secs }
             }
             "contextCompaction" if done => {
-                Part::Note {
-                    tone: Tone::Info, text: "Đã tóm tắt phần trước cho gọn".into(), fix: None
-                }
+                Part::Note { tone: Tone::Info, text: t!("Summarized the earlier part").into(), fix: None }
             }
             "exitedReviewMode" if done => Part::Say { text: text(&item["review"]), done: true },
             kind => {
@@ -455,7 +456,7 @@ impl Codex {
                 ..tool
             },
             "dynamicToolCall" => Tool { title: text(&item["tool"]), ..tool },
-            "imageGeneration" => Tool { title: "Tạo ảnh".into(), ..tool },
+            "imageGeneration" => Tool { title: t!("Create an image").into(), ..tool },
             _ => return None,
         })
     }
@@ -475,17 +476,21 @@ impl Codex {
                 // Chỉ trong phiên thì tốt hơn; Codex không cho chọn thế thì mới tới luật ghi lại mãi.
                 let forever = !offered("acceptForSession") && !words.is_empty();
                 let (always, scope) = if offered("acceptForSession") {
-                    (Some("acceptForSession".into()), Some("đúng lệnh này".to_owned()))
+                    (Some("acceptForSession".into()), Some(t!("exactly this command").to_owned()))
                 } else if forever && offered("acceptWithExecpolicyAmendment") {
                     let decision = json!({"acceptWithExecpolicyAmendment": {"execpolicy_amendment": rule}});
-                    (Some(decision), Some(format!("mọi lệnh bắt đầu bằng “{}”", words.join(" "))))
+                    (Some(decision), Some(t!("every command starting with “{}”", words.join(" "))))
                 } else {
                     (None, None)
                 };
                 let host = p["networkApprovalContext"]["host"].as_str();
                 let what = What::Allow {
                     kind: Does::Run,
-                    verb: if host.is_some() { "Nối mạng".into() } else { look::verb(Does::Run).into() },
+                    verb: if host.is_some() {
+                        t!("Use the network").into()
+                    } else {
+                        look::verb(Does::Run).into()
+                    },
                     title: host.map_or(command.clone(), str::to_owned),
                     about: if host.is_some() { command } else { String::new() },
                     why,
@@ -508,7 +513,7 @@ impl Codex {
                     about: String::new(),
                     why,
                     diff,
-                    always: Some("các file này".into()),
+                    always: Some(t!("these files").into()),
                     forever: false,
                 };
                 (what, Sort::Approve { always: Some("acceptForSession".into()) })
@@ -530,12 +535,12 @@ impl Codex {
                 let wanted = p["permissions"].clone();
                 let what = What::Allow {
                     kind: Does::Other,
-                    verb: "Xin thêm quyền".into(),
+                    verb: t!("Ask for more permissions").into(),
                     title: first_line(&serde_json::to_string(&wanted).unwrap_or_default()),
                     about: String::new(),
                     why,
                     diff: String::new(),
-                    always: Some("quyền này".into()),
+                    always: Some(t!("this permission").into()),
                     forever: false,
                 };
                 (what, Sort::Permissions(wanted))
@@ -544,7 +549,8 @@ impl Codex {
                 let server = text(&p["serverName"]);
                 talk.note(
                     Tone::Warn,
-                    format!("{server} muốn hỏi thêm nhưng chat chưa hỗ trợ, nên đã từ chối."),
+                    t!("{server} wants to ask more, but chat does not support that yet, \
+                     so it was declined."),
                     None,
                 );
                 return vec![
@@ -552,7 +558,7 @@ impl Codex {
                 ];
             }
             other => {
-                let error = json!({"code": -32601, "message": format!("không hỗ trợ {other}")});
+                let error = json!({"code": -32601, "message": t!("{other} is not supported")});
                 return vec![json!({"id": id, "error": error})];
             }
         };
@@ -644,18 +650,18 @@ impl Brain for Codex {
                 talk.info(|i| i.todo = steps);
             }
             "error" if p["willRetry"] == true => {
-                talk.doing(format!("Lỗi mạng, đang thử lại: {}", first_line(&text(&p["error"]["message"]))));
+                talk.doing(t!("Network error, retrying: {}", first_line(&text(&p["error"]["message"]))));
             }
             "model/rerouted" => {
                 let to = text(&p["toModel"]);
-                talk.note(Tone::Warn, format!("Codex đã chuyển sang model {to}"), None);
+                talk.note(Tone::Warn, t!("Codex switched to the model {to}"), None);
                 talk.info(|i| i.using = to);
             }
             "serverRequest/resolved" => {
                 let gone = self.asks.iter().find(|(_, a)| a.request == p["requestId"]).map(|(id, _)| *id);
                 if let Some(item) = gone {
                     self.asks.remove(&item);
-                    talk.answered(item, "Không cần trả lời nữa");
+                    talk.answered(item, t!("No answer needed anymore"));
                 }
             }
             _ => {}
@@ -691,7 +697,7 @@ impl Brain for Codex {
 
     fn rewind(&mut self, key: &str, _files: bool, talk: &mut Talk) -> Vec<Value> {
         if self.thread.is_none() {
-            talk.rewound = Some(Err("Codex chưa mở xong phiên, thử lại sau một chút".into()));
+            talk.rewound = Some(Err(t!("Codex is still opening the session, try again in a moment").into()));
             return Vec::new();
         }
         vec![self.turns(key.into(), Vec::new(), &Value::Null)]
@@ -711,23 +717,23 @@ impl Brain for Codex {
     }
 
     fn answer(&mut self, item: ItemId, answer: Answer, talk: &mut Talk) -> Result<Vec<Value>, String> {
-        let asked = self.asks.remove(&item).ok_or("Codex không còn chờ câu trả lời này")?;
+        let asked = self.asks.remove(&item).ok_or(t!("Codex is no longer waiting for this answer"))?;
         let mut out = Vec::new();
         let (result, outcome) = match (asked.kind, answer) {
             (Sort::Approve { .. }, Answer::Allow | Answer::Go(_)) => {
-                (json!({"decision": "accept"}), "Đã cho phép".to_owned())
+                (json!({"decision": "accept"}), t!("Allowed").to_owned())
             }
             (Sort::Approve { always }, Answer::AllowAlways) => (
                 json!({"decision": always.unwrap_or("accept".into())}),
-                "Đã cho phép tới hết phiên".to_owned(),
+                t!("Allowed for this session").to_owned(),
             ),
             (Sort::Approve { .. }, Answer::Deny(why)) => {
                 out.extend(self.aside(why, talk));
-                (json!({"decision": "decline"}), "Đã từ chối".to_owned())
+                (json!({"decision": "decline"}), t!("Denied").to_owned())
             }
             (Sort::Questions, Answer::Deny(why)) => {
                 out.extend(self.aside(why, talk));
-                (json!({"answers": {}}), "Đã bỏ qua".to_owned())
+                (json!({"answers": {}}), t!("Skipped").to_owned())
             }
             (Sort::Questions, Answer::Choices(picked)) => {
                 let secret = match talk.get(item) {
@@ -738,21 +744,22 @@ impl Brain for Codex {
                     picked.iter().map(|(q, a)| (q.clone(), json!({"answers": a}))).collect();
                 (
                     json!({"answers": answers}),
-                    if secret { "Đã trả lời".into() } else { said(&picked, talk.get(item)) },
+                    if secret { t!("Answered").into() } else { said(&picked, talk.get(item)) },
                 )
             }
-            (Sort::Questions, _) => (json!({"answers": {}}), "Đã bỏ qua".to_owned()),
+            (Sort::Questions, _) => (json!({"answers": {}}), t!("Skipped").to_owned()),
             (Sort::Permissions(wanted), Answer::Allow | Answer::Go(_)) => {
-                (json!({"permissions": wanted, "scope": "turn"}), "Đã cho phép".to_owned())
+                (json!({"permissions": wanted, "scope": "turn"}), t!("Allowed").to_owned())
             }
-            (Sort::Permissions(wanted), Answer::AllowAlways) => {
-                (json!({"permissions": wanted, "scope": "session"}), "Đã cho phép tới hết phiên".to_owned())
-            }
+            (Sort::Permissions(wanted), Answer::AllowAlways) => (
+                json!({"permissions": wanted, "scope": "session"}),
+                t!("Allowed for this session").to_owned(),
+            ),
             (Sort::Permissions(_), _) => {
-                (json!({"permissions": {}, "scope": "turn"}), "Đã từ chối".to_owned())
+                (json!({"permissions": {}, "scope": "turn"}), t!("Denied").to_owned())
             }
             (Sort::Approve { .. }, Answer::Choices(_)) => {
-                return Err("Câu này chỉ có đồng ý hoặc từ chối".into());
+                return Err(t!("This question only takes yes or no").into());
             }
         };
         out.insert(0, json!({"id": asked.request, "result": result}));
@@ -807,17 +814,23 @@ fn trouble(error: &Value, talk: &mut Talk) {
         .unwrap_or(message);
     let message = first_line(&message);
     let (tone, text, fix) = match error["codexErrorInfo"].as_str().unwrap_or_default() {
-        "unauthorized" => (Tone::Bad, format!("Codex chưa đăng nhập được. {message}"), Some(Fix::SignIn)),
+        "unauthorized" => (Tone::Bad, t!("Codex could not sign in. {message}"), Some(Fix::SignIn)),
         "usageLimitExceeded" | "rateLimitExceeded" => {
-            (Tone::Warn, format!("Hết hạn mức Codex. {message}"), Some(Fix::Retry))
+            (Tone::Warn, t!("Codex usage limit reached. {message}"), Some(Fix::Retry))
         }
-        "contextWindowExceeded" => {
-            (Tone::Warn, "Cuộc chat dài quá sức của model. Gõ /compact để tóm tắt rồi hỏi tiếp.".into(), None)
-        }
-        "serverOverloaded" => (Tone::Warn, "Máy chủ Codex quá tải.".into(), Some(Fix::Retry)),
-        _ => {
-            (Tone::Bad, if message.is_empty() { "Codex báo lỗi.".into() } else { message }, Some(Fix::Retry))
-        }
+        "contextWindowExceeded" => (
+            Tone::Warn,
+            t!("The chat is too long for the model. Type /compact to summarize it, then \
+             ask again.")
+            .into(),
+            None,
+        ),
+        "serverOverloaded" => (Tone::Warn, t!("Codex's servers are overloaded.").into(), Some(Fix::Retry)),
+        _ => (
+            Tone::Bad,
+            if message.is_empty() { t!("Codex reported an error.").into() } else { message },
+            Some(Fix::Retry),
+        ),
     };
     talk.note(tone, text, fix);
 }
@@ -825,8 +838,10 @@ fn trouble(error: &Value, talk: &mut Talk) {
 /// Cỡ phiên cũ, để báo trước khi gửi lại cả cục.
 pub(super) fn heavy(tokens: u64) -> Option<String> {
     (tokens >= 100_000).then(|| {
-        format!(
-            "Phiên này đang mang {} token ngữ cảnh. Câu đầu tiên sẽ gửi lại tất cả, tốn hạn mức hơn thường. Gõ /compact trước nếu muốn nhẹ hơn.",
+        t!(
+            "This session carries {} tokens of context. Your first message sends all \
+             of it again and uses more of your limit than usual. Type /compact first to make it \
+             lighter.",
             thousands(tokens)
         )
     })

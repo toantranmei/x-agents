@@ -2,6 +2,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use x_agents_lang::t;
 
 #[derive(Clone, Debug)]
 pub struct Paths {
@@ -13,7 +14,7 @@ impl Paths {
         if let Some(dir) = std::env::var_os("X_AGENTS_HOME").filter(|d| !d.is_empty()) {
             return Ok(Self::at(dir));
         }
-        let user = crate::os::home().ok_or_else(|| io::Error::other("Không thấy thư mục người dùng"))?;
+        let user = crate::os::home().ok_or_else(|| io::Error::other(t!("The user folder was not found")))?;
         settle(&user);
         Ok(Self::at(home_in(&user)))
     }
@@ -157,7 +158,7 @@ mod tests {
         std::fs::create_dir_all(user.join(".xuong/worktrees/du-an/nhanh")).unwrap();
         std::fs::write(user.join(".xuong/projects.json"), "1").unwrap();
         settle(&user);
-        assert_eq!(home_in(&user), user.join(".xuong"), "còn worktree thì ở yên");
+        assert_eq!(home_in(&user), user.join(".xuong"), "stays while there are worktrees");
         std::fs::remove_dir(user.join(".xuong/worktrees/du-an/nhanh")).unwrap();
         settle(&user);
         settle(&user);

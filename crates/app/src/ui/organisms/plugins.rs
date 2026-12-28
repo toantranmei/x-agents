@@ -9,6 +9,7 @@ use crate::ui::organisms::window_frame::{own_frame, window_buttons};
 use crate::ui::tokens;
 use crate::ui::tokens::px;
 use gpui::{prelude::*, *};
+use x_agents_lang::t;
 
 type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -54,7 +55,7 @@ impl Root {
                     .child(strong("Plugins").pl_2())
                     .child(self.grip("nam-plugin", cx))
                     .child(
-                        chip("dong-plugin", "Xong", true)
+                        chip("dong-plugin", t!("Done"), true)
                             .px_2p5()
                             .on_click(cx.listener(|this, _, window, cx| this.close_plugins(window, cx))),
                     )
@@ -77,7 +78,8 @@ impl Root {
                             .flex()
                             .flex_col()
                             .gap_4()
-                            .child(note("Cần gì thì cài thêm, không cần thì app vẫn nhẹ. Plugin tự cập nhật từ GitHub Releases."))
+                            .child(note(t!("Install only what you need, so the app stays light. \
+                             Plugins update themselves from GitHub Releases.")))
                             .children(cards),
                     ),
             )
@@ -91,8 +93,8 @@ impl Root {
         let key = |what: &str| SharedString::from(format!("{what}-{id}"));
         let busy = matches!(doing, Some(Doing::Loading(..)));
         let about = match &now {
-            Some(now) => format!("Bản {} · chiếm {}", now.version, bytes(now.disk)),
-            None => format!("Bản {} · tải {}", offer.version, bytes(own.to_fetch(offer))),
+            Some(now) => t!("Version {} · {} on disk", now.version, bytes(now.disk)),
+            None => t!("Version {} · {} to download", offer.version, bytes(own.to_fetch(offer))),
         };
         let buttons = div().flex_none().flex().items_center().gap_2();
         let bring =
@@ -100,36 +102,39 @@ impl Root {
         let asking = page.removing.as_deref() == Some(&*id);
         let buttons = match &now {
             _ if busy => buttons,
-            None => {
-                buttons.child(button(key("cai"), "Cài", Some(tokens::accent())).on_click(bring(id.clone())))
-            }
+            None => buttons
+                .child(button(key("cai"), t!("Install"), Some(tokens::accent())).on_click(bring(id.clone()))),
             Some(now) => buttons
                 .when(offer.is_fresher_than(now), |d| {
                     d.child(
-                        button(key("len"), format!("Lên bản {}", offer.version), Some(tokens::accent()))
+                        button(key("len"), t!("Update to {}", offer.version), Some(tokens::accent()))
                             .on_click(bring(id.clone())),
                     )
                 })
                 .when(renewed, |d| {
                     d.child(
-                        button(key("dung"), "Mở lại để dùng bản mới", Some(tokens::accent()))
+                        button(key("dung"), t!("Reopen to use the new version"), Some(tokens::accent()))
                             .on_click(|_, _, cx| plugins::renew(cx)),
                     )
                 })
                 .when(id == BROWSER && !asking, |d| {
-                    d.child(button(key("mo"), "Mở", None).on_click(cx.listener(|this, _, window, cx| {
-                        this.close_plugins(window, cx);
-                        this.show_web(window, cx);
-                    })))
+                    d.child(button(key("mo"), t!("Open"), None).on_click(cx.listener(
+                        |this, _, window, cx| {
+                            this.close_plugins(window, cx);
+                            this.show_web(window, cx);
+                        },
+                    )))
                 })
                 .when(!asking, |d| {
                     let id = id.clone();
-                    d.child(button(key("go"), "Gỡ", None).on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(page) = &mut this.plugins {
-                            page.removing = Some(id.clone());
-                        }
-                        cx.notify();
-                    })))
+                    d.child(button(key("go"), t!("Uninstall"), None).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            if let Some(page) = &mut this.plugins {
+                                page.removing = Some(id.clone());
+                            }
+                            cx.notify();
+                        },
+                    )))
                 }),
         };
         let remove = asking.then(|| {
@@ -139,26 +144,28 @@ impl Root {
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .child(note("Giữ lại đăng nhập và lịch sử cho lần cài sau?").flex_1().min_w(px(200.)))
-                .child(button(key("go-giu"), "Gỡ, giữ dữ liệu", None).on_click(Self::on_remove(
+                .child(
+                    note(t!("Keep your sign-ins and history for the next install?")).flex_1().min_w(px(200.)),
+                )
+                .child(button(key("go-giu"), t!("Remove, keep data"), None).on_click(Self::on_remove(
                     &id,
                     Some(false),
                     cx,
                 )))
                 .child(
-                    button(key("go-het"), "Gỡ và xoá hết", None)
+                    button(key("go-het"), t!("Remove everything"), None)
                         .text_color(tokens::danger())
                         .on_click(Self::on_remove(&id, Some(true), cx)),
                 )
-                .child(button(key("thoi"), "Thôi", None).on_click(Self::on_remove(&id, None, cx)))
+                .child(button(key("thoi"), t!("Never mind"), None).on_click(Self::on_remove(&id, None, cx)))
         });
         let progress = doing.map(|doing| match doing {
             Doing::Loading(got, whole) => {
                 let part = if whole == 0 { 0. } else { got as f32 / whole as f32 };
                 let words = match whole {
-                    0 => "Đang chuẩn bị…".into(),
-                    _ if got >= whole => "Đang giải nén…".into(),
-                    _ => format!("Đang tải {} / {}", bytes(got), bytes(whole)),
+                    0 => t!("Preparing…").into(),
+                    _ if got >= whole => t!("Unpacking…").into(),
+                    _ => t!("Downloading {} / {}", bytes(got), bytes(whole)),
                 };
                 div()
                     .pt_3()
@@ -192,8 +199,8 @@ impl Root {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(strong(offer.name.clone()))
-                            .child(note(offer.summary.clone()))
+                            .child(strong(plugins::name(offer)))
+                            .child(note(plugins::summary(offer)))
                             .child(note(about).pt_1().text_xs()),
                     )
                     .child(buttons),
@@ -220,15 +227,29 @@ impl Root {
     pub(crate) fn plugin_row(&self, cx: &mut Context<Self>) -> Div {
         let open = self.plugins.is_some();
         let news = cx.global::<Plugins>().renewed.is_some();
-        div().flex_none().px_2().pb_1().flex().flex_col().gap_0p5().child(
-            crate::ui::molecules::nav_row("Plugins", icon::PLUG, open, false)
-                .h(px(28.))
-                .child(div().flex_1())
-                .when(news, |d| d.child(dot(tokens::accent())))
-                .on_click(cx.listener(|this, _, window, cx| match this.plugins.is_some() {
-                    true => this.close_plugins(window, cx),
-                    false => this.open_plugins(window, cx),
-                })),
-        )
+        div()
+            .flex_none()
+            .px_2()
+            .pb_1()
+            .flex()
+            .flex_col()
+            .gap_0p5()
+            .child(
+                crate::ui::molecules::nav_row("Plugins", icon::PLUG, open, false)
+                    .h(px(28.))
+                    .child(div().flex_1())
+                    .when(news, |d| d.child(dot(tokens::accent())))
+                    .on_click(cx.listener(|this, _, window, cx| match this.plugins.is_some() {
+                        true => this.close_plugins(window, cx),
+                        false => this.open_plugins(window, cx),
+                    })),
+            )
+            .child(
+                crate::ui::molecules::nav_row(t!("Remote machines"), icon::SCREEN, false, false)
+                    .h(px(28.))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_settings_at(crate::ui::organisms::settings::Section::Remote, window, cx)
+                    })),
+            )
     }
 }

@@ -3,6 +3,7 @@
 use super::{Action, Item};
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
+use x_agents_lang::t;
 
 /// (lệnh, cách viết, việc nó làm)
 pub const COMMANDS: &[(&str, &str, &str)] = &[
@@ -151,7 +152,7 @@ pub struct Parsed {
 }
 
 pub fn parse(args: &[String]) -> Result<Parsed, String> {
-    let (name, rest) = args.split_first().ok_or("Thiếu lệnh")?;
+    let (name, rest) = args.split_first().ok_or(t!("Missing command"))?;
     let name = name.as_str();
     let usage = || {
         let known = COMMANDS.iter().find(|c| c.0 == name);

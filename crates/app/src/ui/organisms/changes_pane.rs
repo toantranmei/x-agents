@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use x_agents_core::client::Client;
 use x_agents_core::proto::{Change, ChangeKind, Remote, Reply, Request, Working};
+use x_agents_lang::t;
 
 pub enum ChangesEvent {
     Open(PathBuf),
@@ -109,7 +110,7 @@ impl ChangesPane {
             chosen: None,
             code,
             shown: String::new(),
-            message: cx.new(|cx| TextInput::new("Mô tả thay đổi", cx)),
+            message: cx.new(|cx| TextInput::new(t!("Describe the changes"), cx)),
             busy: None,
             loaded: false,
             error: None,
@@ -181,17 +182,17 @@ impl ChangesPane {
     fn commit(&mut self, cx: &mut Context<Self>) {
         let (place, message) = (self.place.clone(), self.message.read(cx).text().to_owned());
         let request = Request::Commit { place, paths: self.picked(), message };
-        self.run("Đang commit…", "Chưa commit được", request, cx, |this, reply, cx| {
+        self.run(t!("Committing…"), t!("Could not commit"), request, cx, |this, reply, cx| {
             this.message.update(cx, |m, cx| m.set("", cx));
-            tell(reply).map(|s| Said { title: None, text: format!("Đã commit {}", s.text), ..s })
+            tell(reply).map(|s| Said { title: None, text: t!("Committed {}", s.text), ..s })
         });
     }
 
     fn fetch(&mut self, cx: &mut Context<Self>) {
         let place = self.place.clone();
         self.run(
-            "Đang xem trên mạng…",
-            "Không xem được trên mạng",
+            t!("Checking the remote…"),
+            t!("Could not check the remote"),
             Request::Fetch { place },
             cx,
             |_, _, _| None,
@@ -200,37 +201,29 @@ impl ChangesPane {
 
     fn pull(&mut self, cx: &mut Context<Self>) {
         let place = self.place.clone();
-        self.run("Đang kéo về…", "Chưa kéo về được", Request::Pull { place }, cx, |_, reply, _| tell(reply));
+        self.run(t!("Pulling…"), t!("Could not pull"), Request::Pull { place }, cx, |_, reply, _| {
+            tell(reply)
+        });
     }
 
     fn push(&mut self, cx: &mut Context<Self>) {
         let place = self.place.clone();
-        self.run(
-            "Đang đẩy lên…",
-            "Chưa đẩy lên được",
-            Request::Push { place },
-            cx,
-            |_, reply, _| tell(reply),
-        );
+        self.run(t!("Pushing…"), t!("Could not push"), Request::Push { place }, cx, |_, reply, _| {
+            tell(reply)
+        });
     }
 
     pub fn abort(&mut self, cx: &mut Context<Self>) {
         let place = self.place.clone();
-        self.run(
-            "Đang quay về…",
-            "Chưa quay về được",
-            Request::Abort { place },
-            cx,
-            |_, _, _| {
-                Some(Said {
-                    title: None,
-                    text: "Đã quay về như trước khi kéo.".into(),
-                    bad: false,
-                    page: None,
-                    kept: None,
-                })
-            },
-        );
+        self.run(t!("Going back…"), t!("Could not go back"), Request::Abort { place }, cx, |_, _, _| {
+            Some(Said {
+                title: None,
+                text: t!("Back to how it was before the pull.").into(),
+                bad: false,
+                page: None,
+                kept: None,
+            })
+        });
     }
 
     pub fn discard(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
@@ -238,11 +231,11 @@ impl ChangesPane {
         let olds = self.changes.iter().filter(|c| paths.contains(&c.path)).filter_map(|c| c.old.clone());
         let all: Vec<_> = paths.iter().cloned().chain(olds).collect();
         let text = match &paths[..] {
-            [only] => format!("Đã bỏ thay đổi của {only}."),
-            many => format!("Đã bỏ thay đổi của {} file.", many.len()),
+            [only] => t!("Discarded the changes in {only}."),
+            many => t!("Discarded the changes in {} files.", many.len()),
         };
         let request = Request::Discard { place: self.place.clone(), paths: all };
-        self.run("Đang bỏ…", "Chưa bỏ được", request, cx, move |_, reply, _| {
+        self.run(t!("Discarding…"), t!("Could not discard"), request, cx, move |_, reply, _| {
             let Reply::Kept { kept } = reply else { return None };
             Some(Said { title: None, text, bad: false, page: None, kept })
         });
@@ -250,8 +243,8 @@ impl ChangesPane {
 
     fn undiscard(&mut self, kept: String, cx: &mut Context<Self>) {
         let request = Request::Undiscard { place: self.place.clone(), kept };
-        self.run("Đang lấy lại…", "Chưa lấy lại được", request, cx, |_, _, _| {
-            Some(Said { title: None, text: "Đã lấy lại.".into(), bad: false, page: None, kept: None })
+        self.run(t!("Restoring…"), t!("Could not restore"), request, cx, |_, _, _| {
+            Some(Said { title: None, text: t!("Restored.").into(), bad: false, page: None, kept: None })
         });
     }
 
@@ -281,7 +274,7 @@ impl ChangesPane {
     fn remote_bar(&self, calm: bool, cx: &mut Context<Self>) -> Div {
         let r = &self.remote;
         let free = self.busy.is_none() && r.working.is_none() && r.target.is_some();
-        let branch = r.branch.clone().unwrap_or_else(|| "commit rời".into());
+        let branch = r.branch.clone().unwrap_or_else(|| t!("detached commit").into());
         let action = |id: &'static str, label: String, on: bool, main: bool| {
             button_if(on, id, label, (main && !calm).then(tokens::accent))
                 .h(px(24.))
@@ -300,12 +293,12 @@ impl ChangesPane {
             (free && r.published, free && r.behind == 0 && (r.ahead > 0 || !r.published));
         let state = match (&self.busy, &r.target) {
             (Some(doing), _) => (*doing).to_owned(),
-            (None, None) if r.branch.is_none() => "chưa ở nhánh nào".into(),
-            (None, None) => "chưa có remote".into(),
-            (None, Some(_)) if !r.published => "chưa có trên mạng".into(),
+            (None, None) if r.branch.is_none() => t!("not on a branch").into(),
+            (None, None) => t!("no remote").into(),
+            (None, Some(_)) if !r.published => t!("not on the remote yet").into(),
             (None, Some(_)) => match r.fetched {
-                Some(at) if ago(at) == "vừa xong" => "vừa xem mạng xong".into(),
-                Some(at) => format!("xem mạng {} trước", ago(at)),
+                Some(at) if ago(at) == t!("just now") => t!("remote just checked").into(),
+                Some(at) => t!("remote checked {} ago", ago(at)),
                 None => String::new(),
             },
         };
@@ -344,7 +337,7 @@ impl ChangesPane {
                             icon_button(
                                 "xem-mang",
                                 icon::RELOAD,
-                                "Xem trên mạng có gì mới, chưa đụng tới file nào",
+                                t!("See what is new on the remote without touching any files"),
                             )
                             .when(!free, |b| b.opacity(0.45))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -353,14 +346,14 @@ impl ChangesPane {
                                 }
                             })),
                         )
-                        .child(action("keo", count("Kéo về", r.behind), can_pull, r.behind > 0).on_click(
+                        .child(action("keo", count(t!("Pull"), r.behind), can_pull, r.behind > 0).on_click(
                             cx.listener(move |this, _, _, cx| {
                                 if can_pull {
                                     this.pull(cx);
                                 }
                             }),
                         ))
-                        .child(action("day", count("Đẩy lên", r.ahead), can_push, true).on_click(
+                        .child(action("day", count(t!("Push"), r.ahead), can_push, true).on_click(
                             cx.listener(move |this, _, _, cx| {
                                 if can_push {
                                     this.push(cx);
@@ -376,16 +369,17 @@ impl ChangesPane {
         let working = self.remote.working?;
         let left = self.changes.iter().filter(|c| c.kind == ChangeKind::Conflict).count();
         let text = match (working, left) {
-            (Working::Merge, 0) => "Đang trộn dở, không còn file xung đột. Commit để xong.".into(),
-            (Working::Merge, n) => format!("Đang trộn dở, {n} file xung đột. Sửa xong rồi commit."),
-            (Working::Rebase, 0) => "Đang rebase dở. Chạy git rebase --continue trong terminal.".into(),
+            (Working::Merge, 0) => t!("Merge in progress, no conflicts left. Commit to finish.").into(),
+            (Working::Merge, n) => t!("Merge in progress, {n} files with conflicts. Fix them, then commit."),
+            (Working::Rebase, 0) => t!("Rebase in progress. Run git rebase --continue in a terminal.").into(),
             (Working::Rebase, n) => {
-                format!("Đang rebase dở, {n} file xung đột. Sửa rồi chạy git rebase --continue.")
+                t!("Rebase in progress, {n} files with conflicts. Fix them, then run git \
+                 rebase --continue.")
             }
         };
         let free = self.busy.is_none();
         Some(strip(tokens::calling()).child(div().flex_1().min_w_0().child(text)).child(
-            chip("bo-do", "Bỏ dở…", false).text_color(tokens::danger()).on_click(cx.listener(
+            chip("bo-do", t!("Abort…"), false).text_color(tokens::danger()).on_click(cx.listener(
                 move |_, _, _, cx| {
                     if free {
                         cx.emit(ChangesEvent::Abort(working));
@@ -412,14 +406,14 @@ impl ChangesPane {
                 )
                 .children(said.page.clone().map(|url| {
                     let hint = url.clone();
-                    chip("tao-pr", "Tạo pull request", false)
+                    chip("tao-pr", t!("Create pull request"), false)
                         .flex_none()
                         .text_color(tokens::accent())
                         .tooltip(move |_, cx| cx.new(|_| Hint(hint.clone().into())).into())
                         .on_click(move |_, _, cx| cx.open_url(&url))
                 }))
                 .children(said.kept.clone().map(|id| {
-                    chip("lay-lai", "Lấy lại", false)
+                    chip("lay-lai", t!("Restore"), false)
                         .flex_none()
                         .text_color(tokens::accent())
                         .on_click(cx.listener(move |this, _, _, cx| this.undiscard(id.clone(), cx)))
@@ -441,7 +435,7 @@ impl ChangesPane {
         // Tên ngắn đã hiện đủ thì khỏi chú thích, kẻo che dòng dưới.
         let more = !dir.is_empty() || name.chars().count() > 26 || self.guarded.contains(&change.path);
         let hint = if self.guarded.contains(&change.path) {
-            format!("{}\nCó thể chứa khoá hoặc mật khẩu, nên không chọn sẵn.", change.path)
+            t!("{}\nMay contain keys or passwords, so it is not preselected.", change.path)
         } else {
             change.path.clone()
         };
@@ -676,9 +670,9 @@ impl Render for ChangesPane {
                             cx.notify();
                         },
                     )))
-                    .child(note(format!("{count}/{} file", self.changes.len())).flex_1().text_xs())
+                    .child(note(t!("{count}/{} files", self.changes.len())).flex_1().text_xs())
                     .child(
-                        icon_button("bo-chon", icon::UNDO, "Bỏ thay đổi của những file đã chọn…")
+                        icon_button("bo-chon", icon::UNDO, t!("Discard changes in the selected files…"))
                             .when(!can_drop, |b| b.opacity(0.45))
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 if can_drop {
@@ -724,9 +718,9 @@ impl Render for ChangesPane {
                             ready,
                             "commit",
                             if merging {
-                                format!("Commit lần trộn, {count} file")
+                                t!("Commit merge, {count} files")
                             } else {
-                                format!("Commit {count} file")
+                                t!("Commit {count} files")
                             },
                             Some(tokens::accent()),
                         )
@@ -749,7 +743,7 @@ impl Render for ChangesPane {
                 .border_color(tokens::line())
                 .child(note(path).flex_1().min_w_0().truncate().text_xs())
                 .child(
-                    icon_button("bo-file", icon::UNDO, "Bỏ thay đổi của file này…")
+                    icon_button("bo-file", icon::UNDO, t!("Discard changes in this file…"))
                         .when(!undoable, |b| b.opacity(0.45))
                         .on_click(cx.listener(move |_, _, _, cx| {
                             if undoable {
@@ -757,7 +751,7 @@ impl Render for ChangesPane {
                             }
                         })),
                 )
-                .child(icon_button("xem-file", icon::NOTE, "Xem cả file").on_click(cx.listener(
+                .child(icon_button("xem-file", icon::NOTE, t!("View whole file")).on_click(cx.listener(
                     move |_, _, _, cx| {
                         if let Some(path) = open.clone() {
                             cx.emit(ChangesEvent::Open(path));
@@ -770,8 +764,8 @@ impl Render for ChangesPane {
             if empty {
                 let text = match (&self.error, self.loaded) {
                     (Some(e), _) => e.clone(),
-                    (None, false) => "Đang xem…".into(),
-                    (None, true) => "Không có gì thay đổi so với commit gần nhất.".into(),
+                    (None, false) => t!("Loading…").into(),
+                    (None, true) => t!("No changes since the last commit.").into(),
                 };
                 return d.items_center().justify_center().child(note(text));
             }

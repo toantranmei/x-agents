@@ -2,6 +2,7 @@
 
 use crate::{News, Res, SHEET, at};
 use std::path::{Path, PathBuf};
+use x_agents_lang::t;
 
 /// File chỉ có trong bản phát hành, ghi số phiên bản. Bản tự build không có nên không bao giờ bị đụng vào.
 pub const MARK: &str = "ban.txt";
@@ -41,11 +42,15 @@ impl Place {
     pub fn trusted(&self, path: &str, key: &[u8; 32]) -> Res<(News, Vec<u8>)> {
         let sheet = self.root.join(SHEET);
         let news = News::open(&std::fs::read(&sheet).map_err(at(&sheet))?, key)?;
-        let piece = news.pieces()?.iter().find(|p| p.path == path).ok_or("Tờ khai không có file này.")?;
+        let piece = news
+            .pieces()?
+            .iter()
+            .find(|p| p.path == path)
+            .ok_or(t!("The manifest does not have this file."))?;
         let file = self.root.join(Path::new(path));
         let bytes = std::fs::read(&file).map_err(at(&file))?;
         if crate::digest(&bytes) != piece.sha256 {
-            return Err(format!("{path} không đúng với tờ khai."));
+            return Err(t!("{path} does not match the manifest."));
         }
         Ok((news, bytes))
     }

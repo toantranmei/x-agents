@@ -1,14 +1,15 @@
 //! Dùng khi phát hành. Người dùng thường không cần tới.
 
 use std::path::PathBuf;
+use x_agents_lang::t;
 use x_agents_update::news::{hex, key_of};
 use x_agents_update::pack::pack;
 
 const HELP: &str = "\
-x-agents-dong-goi khoa <file>      tạo khoá phát hành: khoá riêng vào <file>, khoá công khai in ra
-x-agents-dong-goi goi --ban <số> --ra <thư mục> [--ghi-chu <file>] [--cu <thư mục>]... <hệ>=<thư mục>...
-x-agents-dong-goi plugin <nhãn bản phát hành> <thư mục>
-                                khoá riêng lấy từ biến môi trường X_AGENTS_KHOA
+x-agents-dong-goi khoa <file>      create a release key: private key to <file>, public key printed
+x-agents-dong-goi goi --ban <version> --ra <folder> [--ghi-chu <file>] [--cu <folder>]... <system>=<folder>...
+x-agents-dong-goi plugin <release tag> <folder>
+                                the private key comes from the X_AGENTS_KHOA environment variable
 ";
 
 fn main() {
@@ -43,13 +44,13 @@ fn make_key(file: &str) -> Result<(), String> {
 
 fn own_key() -> Result<[u8; 32], String> {
     let key = std::env::var("X_AGENTS_KHOA").ok().and_then(|k| key_of(k.trim()));
-    key.ok_or("Thiếu X_AGENTS_KHOA.".into())
+    key.ok_or(t!("X_AGENTS_KHOA is missing.").into())
 }
 
 /// Danh sách plugin đã ký và phần riêng của từng plugin, để kèm vào bản phát hành.
 fn plugin(release: &str, out: &str) -> Result<(), String> {
     for one in x_agents_update::plugin::pack(release, std::path::Path::new(out), &own_key()?)?.plugins {
-        println!("plugin {} {}: {} hệ máy", one.id, one.version, one.systems.len());
+        println!("{}", t!("plugin {} {}: {} systems", one.id, one.version, one.systems.len()));
     }
     Ok(())
 }
@@ -59,7 +60,7 @@ fn goi(words: &[&str]) -> Result<(), String> {
     let (mut before, mut trees) = (Vec::new(), Vec::new());
     let mut words = words.iter();
     while let Some(word) = words.next() {
-        let mut value = || words.next().copied().ok_or(format!("Thiếu giá trị sau {word}"));
+        let mut value = || words.next().copied().ok_or(t!("Missing value after {word}"));
         match *word {
             "--ban" => version = Some(value()?),
             "--ra" => out = Some(PathBuf::from(value()?)),
@@ -82,7 +83,7 @@ fn goi(words: &[&str]) -> Result<(), String> {
     let news = pack(version, notes, &trees, &before, &out, &key)?;
     for (system, pieces) in &news.files {
         let size: u64 = pieces.iter().map(|p| p.whole.size).sum();
-        println!("{system}: {} file, tải lần đầu {} KB", pieces.len(), size / 1024);
+        println!("{}", t!("{system}: {} files, first download {} KB", pieces.len(), size / 1024));
     }
     Ok(())
 }

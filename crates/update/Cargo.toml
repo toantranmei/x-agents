@@ -19,6 +19,7 @@ path = "src/bin/dong-goi.rs"
 required-features = ["pack"]
 
 [dependencies]
+x-agents-lang.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 libc.workspace = true

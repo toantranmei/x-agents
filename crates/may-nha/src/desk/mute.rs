@@ -65,7 +65,7 @@ impl Mute {
             Ok(())
         });
         if let Err(e) = done {
-            crate::log(&format!("không tắt được loa: {e}"));
+            crate::log(&format!("could not mute the speakers: {e}"));
         }
     }
 

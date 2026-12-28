@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use x_agents_core::begin;
 use x_agents_core::proto::{RemovalCheck, TermId, Working};
 use x_agents_core::scope::plain;
+use x_agents_lang::t;
 
 pub enum Kind {
     NewWorktree {
@@ -102,51 +103,54 @@ impl Dialog {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(field("Nhánh", branch.clone()))
+                    .child(field(t!("Branch"), branch.clone()))
                     .when(!typed.is_empty() && !exists, |d| {
                         d.child(suggestions(&typed, branches, branch, cx))
                     })
                     .map(|d| {
                         if exists {
-                            d.child(note("Nhánh này đã có, worktree sẽ mở đúng nhánh đó."))
+                            d.child(note(t!("This branch exists; the worktree will open it.")))
                         } else {
-                            d.child(field("Tách ra từ", base.clone()))
+                            d.child(field(t!("Based on"), base.clone()))
                         }
                     })
-                    .child(field("Lệnh cài đặt, chạy ngay khi tạo xong (nhớ cho dự án này)", setup.clone()));
-                (format!("Worktree mới · {project_name}"), body, "Tạo", tokens::accent())
+                    .child(field(
+                        t!("Setup command, runs right after creation (remembered for this project)"),
+                        setup.clone(),
+                    ));
+                (t!("New worktree · {project_name}"), body, t!("Create"), tokens::accent())
             }
             Kind::RemoveWorktree { name, check, path, .. } => {
                 let body = div().flex().flex_col().gap_2().child(note(plain(path).display().to_string()));
                 let (body, action) = match check {
-                    None => (body.child("Đang kiểm tra xem có gì chưa lưu…"), "Xoá"),
+                    None => (body.child(t!("Checking for unsaved work…")), t!("Delete")),
                     Some(check) if check.is_safe() => {
-                        (body.child("Không có gì chưa lưu.").child(kept(check)), "Xoá")
+                        (body.child(t!("Nothing unsaved.")).child(kept(check)), t!("Delete"))
                     }
-                    Some(check) => (body.child(losses(check)).child(kept(check)), "Vẫn xoá"),
+                    Some(check) => (body.child(losses(check)).child(kept(check)), t!("Delete anyway")),
                 };
-                (format!("Xoá worktree {name}?"), body, action, tokens::danger())
+                (t!("Delete worktree {name}?"), body, action, tokens::danger())
             }
             Kind::ForgetProject { name, path, .. } => (
-                format!("Bỏ {name} khỏi danh sách?"),
+                t!("Remove {name} from the list?"),
                 div()
                     .flex()
                     .flex_col()
                     .gap_2()
                     .child(note(plain(path).display().to_string()))
-                    .child("Không xoá file nào. Thêm lại lúc nào cũng được."),
-                "Bỏ khỏi danh sách",
+                    .child(t!("No files are deleted. You can add it again at any time.")),
+                t!("Remove from the list"),
                 tokens::accent(),
             ),
             Kind::AddRemote { name, path, .. } => (
-                format!("Thêm dự án trên {name}"),
+                t!("Add a project on {name}"),
                 div()
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(field("Thư mục trên máy đó", path.clone()))
+                    .child(field(t!("Folder on that machine"), path.clone()))
                     .children(self.browse.as_ref().map(|b| folder_list(b, cx))),
-                "Thêm",
+                t!("Add"),
                 tokens::accent(),
             ),
             Kind::CloneProject { machine, url, into, said, .. } => {
@@ -155,15 +159,15 @@ impl Dialog {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(field("Địa chỉ kho", url.clone()))
+                    .child(field(t!("Repository address"), url.clone()))
                     .child(folder_field(*machine, into, cx))
                     .children(self.browse.as_ref().map(|b| folder_list(b, cx)))
                     .child(match (self.busy, said) {
                         (true, Some(said)) => note(said.clone()),
-                        (true, None) => note("Đang nối tới kho…"),
+                        (true, None) => note(t!("Contacting the repository…")),
                         (false, _) => landing(name.as_deref(), into, cx),
                     });
-                ("Tải dự án về từ Git".into(), body, "Tải về", tokens::accent())
+                (t!("Clone a project from Git").into(), body, t!("Download"), tokens::accent())
             }
             Kind::CreateProject { machine, title, into, git, .. } => {
                 let on = *git;
@@ -178,7 +182,7 @@ impl Dialog {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(field("Tên dự án", title.clone()))
+                    .child(field(t!("Project name"), title.clone()))
                     .child(folder_field(*machine, into, cx))
                     .children(self.browse.as_ref().map(|b| folder_list(b, cx)))
                     .child(
@@ -189,62 +193,57 @@ impl Dialog {
                             .gap_2()
                             .cursor_pointer()
                             .child(check_box("co-git", on))
-                            .child("Dùng git, để tách worktree và xem thay đổi")
+                            .child(t!("Use git, for worktrees and diffs"))
                             .on_click(toggle),
                     )
                     .child(landing(Some(&name).filter(|n| !n.is_empty()).map(|n| n.as_str()), into, cx));
-                ("Tạo dự án mới".into(), body, "Tạo", tokens::accent())
+                (t!("Create a new project").into(), body, t!("Create"), tokens::accent())
             }
             Kind::Restart { terms, .. } => (
-                "Khởi động lại phần chạy nền?".into(),
-                div().child(format!(
-                    "{terms} terminal đang chạy sẽ dừng rồi mở lại: agent tiếp đúng cuộc trò chuyện, còn lệnh đang chạy \
-                     dở thì không."
-                )),
-                "Khởi động lại",
+                t!("Restart the background process?").into(),
+                div().child(t!("{terms} running terminals will stop and reopen: agents resume the \
+                     same conversation, but commands in progress do not.")),
+                t!("Restart"),
                 tokens::danger(),
             ),
             Kind::Discard { paths, .. } => (
                 match &paths[..] {
-                    [_] => "Bỏ thay đổi của file này?".into(),
-                    many => format!("Bỏ thay đổi của {} file?", many.len()),
+                    [_] => t!("Discard the changes in this file?").into(),
+                    many => t!("Discard the changes in {} files?", many.len()),
                 },
-                file_list(paths).child(
-                    "File về như ở commit gần nhất, file mới thì bị xoá. Bản đang có được cất 30 ngày, \
-                     bấm Lấy lại nếu đổi ý.",
-                ),
-                "Bỏ thay đổi",
+                file_list(paths)
+                    .child(t!("Files go back to the last commit and new files are deleted. The \
+                     current version is kept for 30 days; choose Restore if you change your mind.")),
+                t!("Discard changes"),
                 tokens::danger(),
             ),
             Kind::Switch { branch, agents, .. } => (
-                format!("Đổi sang {branch}?"),
-                div().child(format!(
-                    "{agents} agent đang làm dở ở đây. File sẽ đổi ngay trong lúc nó làm, nên nó có thể sửa nhầm \
-                     nhánh. An toàn hơn là mở nhánh này ở một worktree riêng.",
-                )),
-                "Vẫn đổi",
+                t!("Switch to {branch}?"),
+                div().child(t!("{agents} agents are working here. Files will change under them, \
+                     so they may edit the wrong branch. It is safer to open this branch in its \
+                     own worktree.",)),
+                t!("Switch anyway"),
                 tokens::danger(),
             ),
             Kind::Abort { working, .. } => (
                 match working {
-                    Working::Merge => "Bỏ dở lần trộn này?".into(),
-                    Working::Rebase => "Bỏ dở lần rebase này?".into(),
+                    Working::Merge => t!("Abort this merge?").into(),
+                    Working::Rebase => t!("Abort this rebase?").into(),
                 },
-                div().child(
-                    "Nhánh quay về như trước khi kéo. Những chỗ xung đột bạn đã sửa sẽ mất, còn commit của bạn thì giữ nguyên.",
-                ),
-                "Bỏ dở",
+                div().child(t!("The branch goes back to how it was before the pull. Conflicts you \
+                     already fixed are lost; your commits are kept.")),
+                t!("Abort"),
                 tokens::danger(),
             ),
             Kind::CloseTerminal { program, .. } => (
-                "Đóng khi còn đang chạy?".into(),
-                div().child(format!("{program} đang chạy và sẽ bị dừng.")),
-                "Đóng",
+                t!("Close while something is running?").into(),
+                div().child(t!("{program} is running and will be stopped.")),
+                t!("Close"),
                 tokens::danger(),
             ),
         };
         let waiting = self.busy || matches!(self.kind, Kind::RemoveWorktree { check: None, .. });
-        let action = if self.busy { "Đang làm…" } else { action };
+        let action = if self.busy { t!("In progress…") } else { action };
         div()
             .absolute()
             .inset_0()
@@ -277,7 +276,7 @@ impl Dialog {
                             .justify_end()
                             .gap_2()
                             .child(
-                                button("huy", "Huỷ", None).on_click(
+                                button("huy", t!("Cancel"), None).on_click(
                                     cx.listener(|this, _, w, cx| this.cancel_dialog(&Cancel, w, cx)),
                                 ),
                             )
@@ -294,20 +293,21 @@ impl Dialog {
 /// Ô chọn thư mục cha. Hộp chọn của hệ điều hành chỉ thấy máy này, nên máy khác thì xem ngay trong hộp thoại.
 fn folder_field(machine: u16, into: &Entity<TextInput>, cx: &mut Context<Root>) -> Div {
     let input = into.clone();
-    let pick =
-        button("chon-thu-muc", "Chọn…", None).flex_none().on_click(cx.listener(move |this, _, w, cx| {
+    let pick = button("chon-thu-muc", t!("Choose…"), None).flex_none().on_click(cx.listener(
+        move |this, _, w, cx| {
             if machine == 0 {
                 this.pick_folder(input.clone(), w, cx);
             } else {
                 this.toggle_browse(machine, input.clone(), w, cx);
             }
-        }));
+        },
+    ));
     let row = div().flex().items_center().gap_2();
     div()
         .flex()
         .flex_col()
         .gap_1p5()
-        .child(note("Đặt trong"))
+        .child(note(t!("Location")))
         .child(row.child(div().flex_1().min_w_0().child(into.clone())).child(pick))
 }
 
@@ -321,7 +321,7 @@ fn folder_list(browse: &Browse, cx: &mut Context<Root>) -> Div {
     };
     let sign = |name| glyph(name, tokens::dim());
     let up = browse.up.clone().map(|up| {
-        menu_row("len-tren", sign(icon::UP), "Lên một cấp", None, false)
+        menu_row("len-tren", sign(icon::UP), t!("Up one level"), None, false)
             .hover(|s| s.bg(tokens::hover()))
             .on_click(cx.listener(go(up)))
     });
@@ -334,14 +334,14 @@ fn folder_list(browse: &Browse, cx: &mut Context<Root>) -> Div {
                 ("thu-muc", i),
                 sign(if folder.git { icon::BRANCH } else { icon::FOLDER }),
                 folder.name.clone(),
-                folder.git.then(|| "có git".into()),
+                folder.git.then(|| t!("uses git").into()),
                 false,
             )
             .hover(|s| s.bg(tokens::hover()))
             .on_click(cx.listener(go(folder.path.clone())))
         })
         .collect();
-    let empty = rows.is_empty().then(|| note("Không có thư mục con nào.").text_xs().px_2().py_1());
+    let empty = rows.is_empty().then(|| note(t!("No subfolders.")).text_xs().px_2().py_1());
     div()
         .flex()
         .flex_col()
@@ -369,7 +369,7 @@ fn folder_list(browse: &Browse, cx: &mut Context<Root>) -> Div {
 fn landing(name: Option<&str>, into: &Entity<TextInput>, cx: &App) -> Div {
     let into = into.read(cx).text().trim().trim_end_matches('/').to_owned();
     match name.filter(|_| !into.is_empty()) {
-        Some(name) => note(format!("Sẽ nằm ở {into}/{name}")).text_xs(),
+        Some(name) => note(t!("Will be at {into}/{name}")).text_xs(),
         None => note(" ").text_xs(),
     }
 }
@@ -407,27 +407,27 @@ fn file_list(files: &[String]) -> Div {
         .flex()
         .flex_col()
         .children(files.iter().take(6).map(|f| note(f.clone()).truncate()))
-        .when(more > 0, |d| d.child(note(format!("và {more} nữa"))))
+        .when(more > 0, |d| d.child(note(t!("and {more} more"))))
 }
 
 fn losses(check: &RemovalCheck) -> Div {
     let mut list = div().flex().flex_col().gap_2();
     let loses = !check.changed.is_empty() || !check.local_files.is_empty() || check.orphaned > 0;
     if loses {
-        list = list.child("Xoá là mất:");
+        list = list.child(t!("Deleting this loses:"));
     }
     let files = |title: String, files: &[String]| div().child(title).child(file_list(files).pl_3());
     if !check.changed.is_empty() {
-        list = list.child(files(format!("{} file chưa commit", check.changed.len()), &check.changed));
+        list = list.child(files(t!("{} uncommitted files", check.changed.len()), &check.changed));
     }
     if !check.local_files.is_empty() {
-        list = list.child(files("File chỉ có ở đây, git không giữ".into(), &check.local_files));
+        list = list.child(files(t!("Files that exist only here, not in git").into(), &check.local_files));
     }
     if check.orphaned > 0 {
-        list = list.child(format!("{} commit không thuộc nhánh nào", check.orphaned));
+        list = list.child(t!("{} commits on no branch", check.orphaned));
     }
     if !check.terminals.is_empty() {
-        list = list.child(format!("{} terminal đang mở sẽ bị dừng", check.terminals.len()));
+        list = list.child(t!("{} open terminals will be stopped", check.terminals.len()));
     }
     if !check.programs.is_empty() {
         let names: Vec<String> = check
@@ -438,26 +438,27 @@ fn losses(check: &RemovalCheck) -> Div {
                 format!("{}{ports}", p.name)
             })
             .collect();
-        let title = format!("{} chương trình còn đứng trong đó, sẽ bị dừng", names.len());
+        let title = t!("{} programs still using it will be stopped", names.len());
         list = list.child(files(title, &names));
     }
     if let Some(why) = &check.broken {
         list = list.child(
             div()
-                .child("Git không còn đọc được worktree này, nên không biết trong đó còn gì chưa commit. Xoá là mất cả thư mục.")
+                .child(t!("Git can no longer read this worktree, so uncommitted work cannot be \
+                 checked. Deleting removes the whole folder."))
                 .child(note(why.clone())),
         );
     }
     if check.locked {
-        list = list.child("Worktree này đang bị khoá (git worktree lock)");
+        list = list.child(t!("This worktree is locked (git worktree lock)"));
     }
     list
 }
 
 fn kept(check: &RemovalCheck) -> Div {
     if check.unpushed > 0 {
-        note(format!("Nhánh vẫn được giữ, kể cả {} commit chưa đẩy lên.", check.unpushed))
+        note(t!("The branch is kept, including {} commits not pushed yet.", check.unpushed))
     } else {
-        note("Nhánh vẫn được giữ.")
+        note(t!("The branch is kept."))
     }
 }

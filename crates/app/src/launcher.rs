@@ -9,6 +9,7 @@ use x_agents_core::ports::Port;
 use x_agents_core::proto::TermId;
 use x_agents_core::quick::Quick;
 use x_agents_core::sessions::Session;
+use x_agents_lang::t;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
@@ -171,7 +172,7 @@ pub fn open_chrome(url: Option<&str>) -> Result<(), String> {
     if cfg!(windows) {
         let chrome = x_agents_core::web::find_chrome()?;
         let done = Command::new(chrome).arg("--new-window").args(url).spawn();
-        return done.map(drop).map_err(|e| format!("Không mở được trình duyệt: {e}"));
+        return done.map(drop).map_err(|e| t!("Could not open the browser: {e}"));
     }
     let tries: &[&[&str]] = if cfg!(target_os = "macos") {
         &[&["open", "-na", "Google Chrome", "--args", "--new-window"]]
@@ -195,7 +196,7 @@ pub fn open_chrome(url: Option<&str>) -> Result<(), String> {
             return Ok(());
         }
     }
-    Err("Không mở được Google Chrome. Máy này đã cài Chrome chưa?".into())
+    Err(t!("Could not open Google Chrome. Is Chrome installed on this machine?").into())
 }
 
 /// Hình đại diện của video, do công cụ có sẵn của máy làm. Không có thì thôi.
@@ -244,7 +245,7 @@ pub fn notify(title: &str, body: &str) {
         ToastNotificationManager::CreateToastNotifierWithId(h!("x-agents"))?.Show(&toast)
     };
     if let Err(why) = show() {
-        eprintln!("thông báo: {why}");
+        eprintln!("notification: {why}");
     }
 }
 
@@ -275,17 +276,17 @@ pub fn notify(title: &str, body: &str) {
 
 /// Như `ago`, cho trạng thái đang diễn ra: "mới", "5 phút".
 pub fn age(at: u64) -> String {
-    if x_agents_core::status::now().saturating_sub(at) < 60 { "mới".into() } else { ago(at) }
+    if x_agents_core::status::now().saturating_sub(at) < 60 { t!("new").into() } else { ago(at) }
 }
 
 /// "5 phút", "3 giờ", "2 ngày" trước.
 pub fn ago(at: u64) -> String {
     let past = x_agents_core::status::now().saturating_sub(at);
     match past {
-        0..60 => "vừa xong".into(),
-        60..3600 => format!("{} phút", past / 60),
-        3600..86400 => format!("{} giờ", past / 3600),
-        _ => format!("{} ngày", past / 86400),
+        0..60 => t!("just now").into(),
+        60..3600 => t!("{} min", past / 60),
+        3600..86400 => t!("{} h", past / 3600),
+        _ => t!("{} d", past / 86400),
     }
 }
 
@@ -326,19 +327,15 @@ pub fn editors() -> Vec<&'static str> {
 pub fn open_in(app: &str, path: &Path) -> Result<(), String> {
     if let Some((_, at)) = WINDOWS_EDITORS.iter().find(|(name, _)| cfg!(windows) && *name == app) {
         let done = windows_app(at).map(|exe| Command::new(exe).arg(native(path)).spawn());
-        return if matches!(done, Some(Ok(_))) {
-            Ok(())
-        } else {
-            Err(format!("Không mở được {app}."))
-        };
+        return if matches!(done, Some(Ok(_))) { Ok(()) } else { Err(t!("Could not open {app}.")) };
     }
     let done = Command::new("open").args(["-a", app]).arg(path).output();
-    if done.is_ok_and(|o| o.status.success()) { Ok(()) } else { Err(format!("Không mở được {app}.")) }
+    if done.is_ok_and(|o| o.status.success()) { Ok(()) } else { Err(t!("Could not open {app}.")) }
 }
 
 pub fn open_simulator() -> Result<(), String> {
     let done = Command::new("open").args(["-a", "Simulator"]).output().is_ok_and(|o| o.status.success());
-    if done { Ok(()) } else { Err("Không mở được Simulator. Cần cài Xcode trước.".into()) }
+    if done { Ok(()) } else { Err(t!("Could not open Simulator. Install Xcode first.").into()) }
 }
 
 /// Tạo file ghi chú mới, không bao giờ đè lên file đã có.
@@ -349,10 +346,10 @@ pub fn new_note(dir: &Path) -> Result<std::path::PathBuf, String> {
         match std::fs::File::create_new(&path) {
             Ok(_) => return Ok(path),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(format!("Không tạo được file ghi chú: {e}")),
+            Err(e) => return Err(t!("Could not create the note: {e}")),
         }
     }
-    Err("Thư mục này đã có quá nhiều file ghi chú".into())
+    Err(t!("This folder already has too many notes").into())
 }
 
 #[cfg(test)]
@@ -379,7 +376,7 @@ mod tests {
     #[test]
     fn lists_what_enter_will_do() {
         let shown = [Claude, Codex];
-        let deploy = Quick { name: "Đẩy lên".into(), line: "make deploy".into() };
+        let deploy = Quick { name: "Push".into(), line: "make deploy".into() };
         let quick = [deploy.clone(), Quick::default()];
         let port = |port, here| Port { port, program: "node".into(), here };
         let ports = [port(3000, true), port(5432, false)];
@@ -395,7 +392,7 @@ mod tests {
                 Item::Settings
             ]
         );
-        assert_eq!(i("đẩy")[0], Item::Quick(deploy.clone()));
+        assert_eq!(i("push")[0], Item::Quick(deploy.clone()));
         assert_eq!(i("cla"), [Item::Agent(Claude), Item::Run("cla".into())]);
         assert_eq!(i("npm")[0], Item::Tab(4, "npm run dev".into(), "main".into()));
         assert_eq!(i("localhost:3000/a")[0], Item::Url("http://localhost:3000/a".into()));

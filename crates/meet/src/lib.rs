@@ -5,6 +5,8 @@
 
 mod book;
 mod code;
+#[cfg(unix)]
+pub mod control;
 mod desk;
 mod host;
 mod net;
@@ -20,7 +22,7 @@ pub use desk::goods::{self, Item, Offer};
 pub use desk::{
     Button, Cursor, Desk, Display, Input, Link, Moved, Picture, Quality, Remote, Sight, Wants, watch,
 };
-pub use host::{Host, View};
+pub use host::{Host, Seen, View};
 pub use net::{Net, PORT, why_detour};
 pub use probe::{Report, Row};
 pub use visit::{Visitor, measure, pair};
@@ -30,6 +32,9 @@ use iroh::endpoint::presets;
 use iroh::{Endpoint, SecretKey};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
+use x_agents_lang::t;
+
+x_agents_lang::watch!();
 
 /// Ghép máy: chỉ chạy trên khoá tạm sinh ra từ mã.
 const PAIR: &[u8] = b"x-agents/ghep/1";
@@ -44,6 +49,19 @@ type Res<T> = Result<T, String>;
 
 fn fail(e: impl std::fmt::Display) -> String {
     e.to_string()
+}
+
+/// Tên máy này, để bên kia nhận ra trong danh sách.
+pub fn own_name() -> String {
+    if let Some(name) = std::env::var("COMPUTERNAME").ok().filter(|n| cfg!(windows) && !n.is_empty()) {
+        return name;
+    }
+    let tries: &[&[&str]] = &[&["scutil", "--get", "ComputerName"], &["hostname"]];
+    let said = tries.iter().find_map(|line| {
+        let out = std::process::Command::new(line[0]).args(&line[1..]).output().ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    });
+    said.filter(|n| !n.is_empty()).unwrap_or_else(|| t!("Unnamed machine").into())
 }
 
 async fn open(key: SecretKey, speaks: &[&[u8]], port: Option<u16>) -> Res<Endpoint> {
@@ -64,7 +82,7 @@ async fn open(key: SecretKey, speaks: &[&[u8]], port: Option<u16>) -> Res<Endpoi
             making = making.bind_addr(v6).map_err(fail)?;
         }
     }
-    making.bind().await.map_err(|e| format!("Không mở được mạng: {e}"))
+    making.bind().await.map_err(|e| t!("Could not open the network: {e}"))
 }
 
 fn runtime() -> Res<tokio::runtime::Runtime> {

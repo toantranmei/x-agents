@@ -8,6 +8,7 @@ use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::VARIANT;
 use windows::core::{GUID, Interface, PWSTR};
+use x_agents_lang::t;
 use x_agents_meet::Picture;
 
 pub struct Encoder {
@@ -78,7 +79,7 @@ fn name_of(activate: &IMFActivate) -> String {
     // SAFETY: hệ thống cấp chuỗi, đọc xong thì trả lại.
     unsafe {
         if activate.GetAllocatedString(&MFT_FRIENDLY_NAME_Attribute, &mut text, &mut length).is_err() {
-            return "bộ nén không tên".into();
+            return t!("unnamed encoder").into();
         }
         let name = text.to_string().unwrap_or_default();
         CoTaskMemFree(Some(text.0.cast()));
@@ -90,7 +91,7 @@ impl Encoder {
     pub fn open(device: &ID3D11Device, size: (u32, u32)) -> Result<Self, Stop> {
         // SAFETY: gọi nhiều lần được; không tắt vì chương trình còn dùng lại.
         unsafe { MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET)? };
-        let mut why = String::from("máy không có bộ nén phần cứng");
+        let mut why = String::from(t!("the machine has no hardware encoder"));
         for activate in list()? {
             let name = name_of(&activate);
             // Máy có hai card: bộ nén của card kia sẽ từ chối card đang vẽ màn hình.
@@ -166,7 +167,7 @@ impl Encoder {
         while self.hungry == 0 {
             if !self.listen(&mut out)? {
                 if start.elapsed() > Duration::from_secs(2) {
-                    return Err(Stop::Failed(format!("{}: đứng im", self.name)));
+                    return Err(Stop::Failed(t!("{}: stalled", self.name)));
                 }
                 std::thread::sleep(Duration::from_micros(300));
             }
@@ -215,7 +216,7 @@ impl Encoder {
         } else if what == METransformHaveOutput.0 {
             out.extend(self.take()?);
         } else if what == MEError.0 {
-            return Err(Stop::Failed(format!("{}: báo lỗi", self.name)));
+            return Err(Stop::Failed(t!("{}: reported an error", self.name)));
         }
         Ok(true)
     }

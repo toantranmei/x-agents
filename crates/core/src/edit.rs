@@ -3,6 +3,7 @@
 use crate::sync::{keep_place, safe_id};
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
+use x_agents_lang::t;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -10,10 +11,10 @@ type Result<T> = std::result::Result<T, String>;
 fn inside(place: &Path, path: &str) -> Result<PathBuf> {
     let parts = || Path::new(path).components();
     if parts().next().is_none() || !parts().all(|c| matches!(c, Component::Normal(_))) {
-        return Err(format!("Tên không dùng được: {path}"));
+        return Err(t!("This name cannot be used: {path}"));
     }
     if parts().any(|c| c.as_os_str().eq_ignore_ascii_case(".git")) {
-        return Err("Đây là phần riêng của git, sửa ở đây có thể làm hỏng kho.".into());
+        return Err(t!("This belongs to git; editing it here could break the repository.").into());
     }
     Ok(place.join(path))
 }
@@ -24,14 +25,14 @@ fn exists(path: &Path) -> bool {
 
 fn parent(path: &Path) -> Result<()> {
     let parent = path.parent().unwrap_or(path);
-    std::fs::create_dir_all(parent).map_err(|e| format!("Không tạo được {}: {e}", parent.display()))
+    std::fs::create_dir_all(parent).map_err(|e| t!("Could not create {}: {e}", parent.display()))
 }
 
 /// Tạo file trống hoặc thư mục. Tên có dấu `/` thì tạo luôn các thư mục ở giữa.
 pub fn make(place: &Path, path: &str, dir: bool) -> Result<()> {
     let full = inside(place, path)?;
     if exists(&full) {
-        return Err(format!("Đã có {path}"));
+        return Err(t!("{path} already exists"));
     }
     parent(&full)?;
     let made = if dir {
@@ -39,23 +40,23 @@ pub fn make(place: &Path, path: &str, dir: bool) -> Result<()> {
     } else {
         std::fs::File::options().write(true).create_new(true).open(&full).map(drop)
     };
-    made.map_err(|e| format!("Không tạo được {path}: {e}"))
+    made.map_err(|e| t!("Could not create {path}: {e}"))
 }
 
 pub fn rename(place: &Path, from: &str, to: &str) -> Result<()> {
     let (old, new) = (inside(place, from)?, inside(place, to)?);
     if !exists(&old) {
-        return Err(format!("Không còn {from}"));
+        return Err(t!("{from} is gone"));
     }
     if new != old && new.starts_with(&old) {
-        return Err("Không đưa được một thư mục vào trong chính nó.".into());
+        return Err(t!("A folder cannot be moved into itself.").into());
     }
     // Ổ của Mac coi `a` và `A` là một, nên đổi hoa thường thì "đã có" chính là nó.
     if exists(&new) && !same(&old, &new) {
-        return Err(format!("Đã có {to}"));
+        return Err(t!("{to} already exists"));
     }
     parent(&new)?;
-    std::fs::rename(&old, &new).map_err(|e| format!("Không đổi tên được {from}: {e}"))
+    std::fs::rename(&old, &new).map_err(|e| t!("Could not rename {from}: {e}"))
 }
 
 fn same(a: &Path, b: &Path) -> bool {
@@ -74,10 +75,10 @@ struct Gone {
 pub fn trash(place: &Path, path: &str, store: &Path) -> Result<String> {
     let full = inside(place, path)?;
     if !exists(&full) {
-        return Err(format!("Không còn {path}"));
+        return Err(t!("{path} is gone"));
     }
     let (id, dir) = keep_place(store);
-    let fail = |e: std::io::Error| format!("Không xoá được {path}: {e}");
+    let fail = |e: std::io::Error| t!("Could not delete {path}: {e}");
     std::fs::create_dir_all(&dir).map_err(fail)?;
     let about = Gone { place: place.to_owned(), gone: path.to_owned() };
     std::fs::write(dir.join("about.json"), serde_json::to_vec(&about).map_err(|e| e.to_string())?)
@@ -93,18 +94,19 @@ pub fn trash(place: &Path, path: &str, store: &Path) -> Result<String> {
 pub fn bring_back(place: &Path, id: &str, store: &Path) -> Result<String> {
     let dir = store.join(id);
     let about = safe_id(id).then(|| std::fs::read(dir.join("about.json")).ok()).flatten();
-    let about: Gone =
-        about.and_then(|b| serde_json::from_slice(&b).ok()).ok_or("Không còn bản đã cất để lấy lại.")?;
+    let about: Gone = about
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .ok_or(t!("There is no saved copy left to restore."))?;
     if about.place != place {
-        return Err("Bản đã cất là của chỗ khác.".into());
+        return Err(t!("The saved copy belongs to another place.").into());
     }
     let full = inside(place, &about.gone)?;
     if exists(&full) {
-        return Err(format!("Đã có {} mới. Bản cũ nằm ở {}", about.gone, dir.display()));
+        return Err(t!("A new {} already exists. The old copy is at {}", about.gone, dir.display()));
     }
     parent(&full)?;
     relocate(&dir.join("gone"), &full)
-        .map_err(|e| format!("Không trả lại được {}: {e}. Bản cũ nằm ở {}", about.gone, dir.display()))?;
+        .map_err(|e| t!("Could not put {} back: {e}. The old copy is at {}", about.gone, dir.display()))?;
     let _ = std::fs::remove_dir_all(dir);
     Ok(about.gone)
 }
@@ -137,8 +139,8 @@ mod tests {
         make(&place, "tài liệu", true).unwrap();
         assert!(place.join("tài liệu").is_dir());
         std::fs::write(place.join("b.rs"), "b").unwrap();
-        assert!(make(&place, "b.rs", false).unwrap_err().contains("Đã có"));
-        assert!(rename(&place, "src/mới/a.rs", "b.rs").unwrap_err().contains("Đã có"));
+        assert!(make(&place, "b.rs", false).unwrap_err().contains("already exists"));
+        assert!(rename(&place, "src/mới/a.rs", "b.rs").unwrap_err().contains("already exists"));
         assert!(rename(&place, "src", "src/con").is_err());
         rename(&place, "b.rs", "lib/B.rs").unwrap();
         assert_eq!(std::fs::read(place.join("lib/B.rs")).unwrap(), b"b");
@@ -172,7 +174,7 @@ mod tests {
         // Đã có thứ mới cùng tên thì không đè lên.
         let id = trash(&place, "src/a.rs", &store).unwrap();
         make(&place, "src/a.rs", false).unwrap();
-        assert!(bring_back(&place, &id, &store).unwrap_err().contains("Bản cũ nằm ở"));
+        assert!(bring_back(&place, &id, &store).unwrap_err().contains("The old copy is at"));
         // Xoá liên kết không đụng tới thứ nó trỏ vào.
         std::fs::write(store.join("ngoài"), "giữ").unwrap();
         crate::os::symlink(&store.join("ngoài"), &place.join("nối")).unwrap();

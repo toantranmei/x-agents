@@ -2,6 +2,8 @@
 
 use serde::Deserialize;
 use std::path::PathBuf;
+#[cfg(windows)]
+use x_agents_lang::t;
 
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -51,12 +53,17 @@ fn ask(line: &str) -> Result<String, String> {
     let mut run = Command::new(exe);
     run.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", line]).stdin(Stdio::null());
     super::quiet(&mut run);
-    let out = run.output().map_err(|e| format!("không gọi được PowerShell: {e}"))?;
+    let out = run.output().map_err(|e| t!("could not call PowerShell: {e}"))?;
     if out.status.success() {
         return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
     }
     let why = String::from_utf8_lossy(&out.stderr);
-    Err(why.lines().find(|l| !l.trim().is_empty()).unwrap_or("PowerShell báo lỗi").trim().to_owned())
+    Err(why
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or(t!("PowerShell reported an error"))
+        .trim()
+        .to_owned())
 }
 
 #[cfg(windows)]
@@ -68,7 +75,7 @@ pub fn list() -> Result<Vec<StoreApp>, String> {
 #[cfg(windows)]
 pub fn remove(full: &str) -> Result<(), String> {
     if !is_name(full) {
-        return Err("mã app lạ".into());
+        return Err(t!("unexpected app identifier").into());
     }
     ask(&format!("$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; Remove-AppxPackage -Package '{full}'"))
         .map(drop)

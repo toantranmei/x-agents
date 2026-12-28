@@ -6,6 +6,7 @@ use super::*;
 use serde_json::json;
 use std::collections::HashMap;
 use std::time::Instant;
+use x_agents_lang::t;
 
 /// Cursor gọi một câu hỏi là "xin phép" khi nó không hỏi thẳng được; lựa chọn này là dấu để nhận ra.
 const SKIP: &str = "__ask_question_skip__";
@@ -124,9 +125,9 @@ impl Cursor {
                 talk.info(|i| i.failed = true);
                 let signed_out = error["code"] == -32000 || why.to_lowercase().contains("authentic");
                 let (text, fix) = if signed_out {
-                    ("Cursor chưa đăng nhập.".to_owned(), Fix::SignIn)
+                    (t!("Cursor is not signed in.").to_owned(), Fix::SignIn)
                 } else {
-                    (format!("Cursor không mở được phiên: {why}"), Fix::Retry)
+                    (t!("Cursor could not open the session: {why}"), Fix::Retry)
                 };
                 for held in std::mem::take(&mut self.held) {
                     talk.sent(&held.key, Sent::Failed(text.clone()));
@@ -162,13 +163,13 @@ impl Cursor {
                 if error.is_null() {
                     self.options = blocks(&result["configOptions"]).cloned().collect();
                 } else {
-                    talk.note(Tone::Warn, format!("Cursor không nhận lựa chọn này: {why}"), None);
+                    talk.note(Tone::Warn, t!("Cursor did not accept this choice: {why}"), None);
                 }
                 return self.settle(talk);
             }
             Wanted::Mode => {
                 if !error.is_null() {
-                    talk.note(Tone::Warn, format!("Cursor không đổi được chế độ: {why}"), None);
+                    talk.note(Tone::Warn, t!("Cursor could not change the mode: {why}"), None);
                 }
                 return self.settle(talk);
             }
@@ -180,11 +181,11 @@ impl Cursor {
                 let stopped = result["stopReason"] == "cancelled";
                 if !error.is_null() {
                     talk.sent(&key, Sent::Seen);
-                    talk.note(Tone::Bad, format!("Cursor báo lỗi: {why}"), Some(Fix::Retry));
+                    talk.note(Tone::Bad, t!("Cursor reported an error: {why}"), Some(Fix::Retry));
                 } else if result["stopReason"] == "refusal" {
-                    talk.note(Tone::Warn, "Cursor từ chối trả lời câu này.", None);
+                    talk.note(Tone::Warn, t!("Cursor refused to answer this message."), None);
                 } else if result["stopReason"] == "max_tokens" {
-                    talk.note(Tone::Warn, "Câu trả lời bị cắt vì đã dài hết mức.", None);
+                    talk.note(Tone::Warn, t!("The answer was cut off at the maximum length."), None);
                 }
                 talk.add(Part::End { secs, tokens: 0, cost: 0., stopped });
                 talk.phase(Phase::Idle);
@@ -256,7 +257,7 @@ impl Cursor {
         self.running = Some(Instant::now());
         talk.sent(&held.key, Sent::Seen);
         talk.phase(Phase::Working);
-        talk.doing("Đang nghĩ");
+        talk.doing(t!("Thinking"));
         let params = json!({"sessionId": self.session, "prompt": held.prompt});
         vec![self.call(Wanted::Turn(held.key), "session/prompt", params)]
     }
@@ -284,7 +285,7 @@ impl Cursor {
         }
         let new = new.trim_start().to_owned();
         if self.replay == Replay::No {
-            talk.doing(if think { "Đang nghĩ" } else { "Đang viết" });
+            talk.doing(if think { t!("Thinking") } else { t!("Writing") });
         }
         self.open = Some(talk.add(if think {
             Part::Think { text: new, done: false, secs: 0 }
@@ -452,7 +453,7 @@ impl Cursor {
                 let steps: Vec<Step> = blocks(&p["todos"]).map(|t| step(text(&t["id"]), t)).collect();
                 talk.info(|i| i.todo = steps);
                 (
-                    What::Plan(plan.unwrap_or_else(|| "(Cursor không viết gì trong kế hoạch)".into())),
+                    What::Plan(plan.unwrap_or_else(|| t!("(Cursor wrote nothing in the plan)").into())),
                     Sort::Plan,
                 )
             }
@@ -462,7 +463,7 @@ impl Cursor {
             }
             "cursor/task" | "cursor/generate_image" => return vec![Self::reply(&id, json!({}))],
             other => {
-                let error = json!({"code": -32601, "message": format!("không hỗ trợ {other}")});
+                let error = json!({"code": -32601, "message": t!("{other} is not supported")});
                 return vec![json!({"jsonrpc": "2.0", "id": id, "error": error})];
             }
         };
@@ -638,7 +639,11 @@ impl Brain for Cursor {
             prompt.push(json!({"type": "text", "text": said}));
         }
         if self.ready && !self.can_see && !images.is_empty() {
-            talk.note(Tone::Warn, "Bản Cursor này không nhận ảnh, nên ảnh có thể bị bỏ qua.", None);
+            talk.note(
+                Tone::Warn,
+                t!("This version of Cursor does not take images, so they may be ignored."),
+                None,
+            );
         }
         self.held.push(Held { key: key.into(), prompt: prompt.into() });
         self.release(talk)
@@ -664,25 +669,25 @@ impl Brain for Cursor {
     }
 
     fn answer(&mut self, item: ItemId, answer: Answer, talk: &mut Talk) -> Result<Vec<Value>, String> {
-        let asked = self.asks.remove(&item).ok_or("Cursor không còn chờ câu trả lời này")?;
+        let asked = self.asks.remove(&item).ok_or(t!("Cursor is no longer waiting for this answer"))?;
         let skipped = |why: &str| json!({"outcome": {"outcome": "skipped", "reason": why}});
         let (result, outcome) = match (asked.kind, answer) {
             (Sort::Approve(options), Answer::Allow | Answer::Go(_)) => {
                 let yes = option_of(&options, "allow_once").or(options.first()).cloned().unwrap_or_default();
-                (picked(&yes), "Đã cho phép".to_owned())
+                (picked(&yes), t!("Allowed").to_owned())
             }
             (Sort::Approve(options), Answer::AllowAlways) => {
                 let yes = option_of(&options, "allow_always").or(option_of(&options, "allow_once"));
-                (picked(yes.unwrap_or(&Value::Null)), "Đã luôn cho phép".to_owned())
+                (picked(yes.unwrap_or(&Value::Null)), t!("Always allowed").to_owned())
             }
             (Sort::Approve(options), Answer::Deny(why)) => {
                 self.aside(&why, talk);
                 let no = option_of(&options, "reject_once").map(picked);
-                (no.unwrap_or_else(|| json!({"outcome": {"outcome": "cancelled"}})), "Đã từ chối".to_owned())
+                (no.unwrap_or_else(|| json!({"outcome": {"outcome": "cancelled"}})), t!("Denied").to_owned())
             }
             (Sort::Approve(options), Answer::Choices(_)) => {
                 self.asks.insert(item, Asked { request: asked.request, kind: Sort::Approve(options) });
-                return Err("Câu này chỉ có đồng ý hoặc từ chối".into());
+                return Err(t!("This question only takes yes or no").into());
             }
             (Sort::Pick(options), Answer::Choices(all)) => {
                 let word = all.get("0").and_then(|w| w.first()).cloned().unwrap_or_default();
@@ -697,7 +702,7 @@ impl Brain for Cursor {
                 if let Answer::Deny(why) = other {
                     self.aside(&why, talk);
                 }
-                (picked(&json!({"optionId": SKIP})), "Đã bỏ qua".to_owned())
+                (picked(&json!({"optionId": SKIP})), t!("Skipped").to_owned())
             }
             (Sort::Questions(asked), Answer::Choices(all)) => {
                 let (mut own, mut answers) = (Vec::new(), Vec::new());
@@ -719,23 +724,23 @@ impl Brain for Cursor {
                         let words = all.get(&text(&q["id"]))?;
                         Some(format!("{}: {}", text(&q["prompt"]), words.join(", ")))
                     });
-                    skipped(&format!("Người dùng tự trả lời: {}", all.collect::<Vec<_>>().join("; ")))
+                    skipped(&t!("The user answered: {}", all.collect::<Vec<_>>().join("; ")))
                 };
                 (result, said(&all, talk.get(item)))
             }
-            (Sort::Questions(_), Answer::Deny(why)) => (skipped(&why), "Đã bỏ qua".to_owned()),
-            (Sort::Questions(_), _) => (skipped(""), "Đã bỏ qua".to_owned()),
+            (Sort::Questions(_), Answer::Deny(why)) => (skipped(&why), t!("Skipped").to_owned()),
+            (Sort::Questions(_), _) => (skipped(""), t!("Skipped").to_owned()),
             (Sort::Plan, Answer::Deny(why)) => {
                 let result = json!({"outcome": {"outcome": "rejected", "reason": why}});
-                (result, "Đã yêu cầu sửa kế hoạch".to_owned())
+                (result, t!("Asked for changes to the plan").to_owned())
             }
             (Sort::Plan, other) => {
                 let mode = if let Answer::Go(mode) = other { mode } else { Mode::Own };
                 talk.info(|i| i.mode = mode);
-                talk.answered(item, "Đã đồng ý kế hoạch");
+                talk.answered(item, t!("Agreed to the plan"));
                 // Nhận kế hoạch xong là Cursor nghỉ; phải có câu tiếp theo nó mới bắt tay làm.
-                self.aside("Làm theo kế hoạch này.", talk);
-                (json!({"outcome": {"outcome": "accepted"}}), "Đã đồng ý kế hoạch".to_owned())
+                self.aside(t!("Follow this plan."), talk);
+                (json!({"outcome": {"outcome": "accepted"}}), t!("Agreed to the plan").to_owned())
             }
         };
         talk.answered(item, outcome);
@@ -769,7 +774,7 @@ impl Cursor {
         ];
         // Giao thức buộc phải trả lời nốt mọi câu đang chờ.
         for (item, asked) in self.asks.drain() {
-            talk.answered(item, "Không cần trả lời nữa");
+            talk.answered(item, t!("No answer needed anymore"));
             out.push(Self::reply(&asked.request, json!({"outcome": {"outcome": "cancelled"}})));
         }
         out
@@ -815,7 +820,7 @@ mod tests {
             json!({"id": id, "method": "session/request_permission", "params": {"sessionId": "S",
                 "toolCall": {"toolCallId": "x", "title": "`ls`", "kind": "execute"},
                 "options": [{"optionId": "allow-once", "name": "Cho", "kind": "allow_once"},
-                    {"optionId": option, "name": "Thôi", "kind": "allow_once"}]}})
+                    {"optionId": option, "name": "Never mind", "kind": "allow_once"}]}})
         };
         let out = c.hear(&ask(7, "khac"), &mut t);
         assert_eq!(out[0]["result"]["outcome"]["optionId"], "allow-once");

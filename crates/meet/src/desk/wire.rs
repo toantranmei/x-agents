@@ -5,6 +5,7 @@ use crate::{Res, fail};
 use bytes::Bytes;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use x_agents_lang::t;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Button {
@@ -247,7 +248,7 @@ impl Say {
     }
 
     pub async fn read(from: &mut (impl AsyncRead + Unpin)) -> Res<Say> {
-        let odd = || "Máy kia nói lạ.".to_owned();
+        let odd = || t!("The other machine sent something unexpected.").to_owned();
         let tag = from.read_u8().await.map_err(fail)?;
         let length = match Self::size(tag).ok_or_else(odd)? {
             Size::Fixed(length) => length,
@@ -306,7 +307,7 @@ impl Aside {
         let length = from.read_u32_le().await.map_err(fail)? as usize;
         // Chữ viết trong JSON có thể dài gấp vài lần vì dấu thoát.
         if length > LONGEST_TEXT * 6 {
-            return Err("Máy kia nói lạ.".into());
+            return Err(t!("The other machine sent something unexpected.").into());
         }
         let mut body = vec![0; length];
         from.read_exact(&mut body).await.map_err(fail)?;

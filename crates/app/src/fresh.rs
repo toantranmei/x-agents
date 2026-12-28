@@ -5,6 +5,7 @@ use gpui::*;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::{Duration, SystemTime};
+use x_agents_lang::t;
 use x_agents_update::news::is_newer;
 use x_agents_update::{News, Place};
 
@@ -182,7 +183,12 @@ pub fn restart(cx: &mut App) {
     match next {
         // Đường ống đóng khi tiến trình này thoát, đó là hiệu lệnh.
         Ok(child) => std::mem::forget(child),
-        Err(e) => return set(State::Failed(format!("Không mở lại được: {e}. Hãy tự đóng và mở lại.")), cx),
+        Err(e) => {
+            return set(
+                State::Failed(t!("Could not reopen: {e}. Please close and open the app yourself.")),
+                cx,
+            );
+        }
     }
     cx.quit();
 }

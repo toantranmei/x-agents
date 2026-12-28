@@ -5,6 +5,7 @@ use gpui::{prelude::*, *};
 use std::time::Duration;
 use x_agents_core::agents::Kind;
 use x_agents_core::status::State;
+use x_agents_lang::t;
 
 pub struct AgentLine {
     pub state: State,
@@ -24,13 +25,13 @@ pub struct AgentLine {
 /// Lời của dấu trạng thái.
 pub fn state_word(state: State) -> &'static str {
     match state {
-        State::Ready => "sẵn sàng",
-        State::Running => "đang làm",
-        State::Waiting => "đang chờ bạn",
-        State::Monitoring => "đang canh việc chạy nền",
-        State::Failed => "dừng vì lỗi",
-        State::Interrupted => "bạn đã dừng",
-        State::Done => "đã xong",
+        State::Ready => t!("ready"),
+        State::Running => t!("working"),
+        State::Waiting => t!("waiting for you"),
+        State::Monitoring => t!("watching background work"),
+        State::Failed => t!("stopped by an error"),
+        State::Interrupted => t!("you stopped it"),
+        State::Done => t!("is done"),
     }
 }
 
@@ -61,7 +62,7 @@ pub fn agent_children() -> Div {
 
 /// Dòng gộp khi có quá nhiều agent con, bấm để hiện hoặc giấu bớt.
 pub fn more_children(id: impl Into<ElementId>, hidden: usize) -> Stateful<Div> {
-    let text = if hidden > 0 { format!("thêm {hidden} agent con") } else { "thu gọn".into() };
+    let text = if hidden > 0 { t!("{hidden} more subagents") } else { t!("collapse").into() };
     div()
         .id(id)
         .px_1p5()

@@ -4,11 +4,12 @@ use base64::Engine;
 use std::sync::Arc;
 use x_agents_core::client::Client;
 use x_agents_core::proto::{Reply, Request};
+use x_agents_lang::t;
 
 pub async fn ask(client: &Arc<Client>, request: Request) -> Result<Reply, String> {
     let (tx, rx) = async_channel::bounded(1);
     client.call_then(request, move |result| drop(tx.try_send(result)));
-    rx.recv().await.unwrap_or_else(|_| Err("Mất kết nối với daemon".into()))
+    rx.recv().await.unwrap_or_else(|_| Err(t!("Lost the connection to the daemon").into()))
 }
 
 pub fn unpack(data: &str) -> Vec<u8> {
@@ -34,11 +35,11 @@ pub async fn read_file(
         let from = bytes.len() as u64;
         let request = Request::FileRead { path: path.to_owned(), from, unless: unless.filter(|_| from == 0) };
         let Reply::File { data, stamp, size } = ask(client, request).await? else {
-            return Err("Daemon trả lời lạ".into());
+            return Err(t!("Unexpected reply from the daemon").into());
         };
         let Some(data) = data else { return Ok(None) };
         if size > most {
-            return Err(format!("File {} MB, quá lớn để xem ở đây", size / 1024 / 1024));
+            return Err(t!("The file is {} MB, too large to view here", size / 1024 / 1024));
         }
         let part = unpack(&data);
         let end = part.is_empty();

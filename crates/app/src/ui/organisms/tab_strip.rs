@@ -12,6 +12,7 @@ use gpui::{prelude::*, *};
 use std::path::PathBuf;
 use x_agents_core::scope::machine_of_path;
 use x_agents_core::web::WebTab;
+use x_agents_lang::t;
 
 pub(super) fn extra_icon(extra: &Extra) -> &'static str {
     match extra {
@@ -116,7 +117,7 @@ impl Root {
                 glyph(icon::TERMINAL, tint).into_any_element()
             };
             let pinned = tab.pinned;
-            let (sign_of, hint) = if pinned { (icon::PIN, "Bỏ ghim") } else { (icon::CLOSE, "Đóng") };
+            let (sign_of, hint) = if pinned { (icon::PIN, t!("Unpin")) } else { (icon::CLOSE, t!("Close")) };
             let close = icon_button(format!("dong-tab-{i}"), sign_of, hint)
                 .when(!here && !pinned, |d| d.invisible().group_hover(hover.clone(), |s| s.visible()))
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -150,11 +151,8 @@ impl Root {
                     // Trang đang phát tiếng: thấy ngay là tab nào, bấm để tắt.
                     .when(page.is_some_and(|p| p.more.audible || p.more.muted), |d| {
                         let muted = page.is_some_and(|p| p.more.muted);
-                        let (sign, hint) = if muted {
-                            (icon::MUTED, "Bật tiếng")
-                        } else {
-                            (icon::SOUND, "Tắt tiếng")
-                        };
+                        let (sign, hint) =
+                            if muted { (icon::MUTED, t!("Unmute")) } else { (icon::SOUND, t!("Mute")) };
                         d.child(icon_button(format!("tieng-{i}"), sign, hint).on_click(cx.listener(
                             move |this, _, _, cx| {
                                 cx.stop_propagation();
@@ -238,7 +236,7 @@ impl Root {
             .map(|d| if edges.top { d.child(self.grip("nam-phai", cx)) } else { d.child(div().flex_1()) })
             .when(many && !split, |d| {
                 d.child(
-                    icon_button("phong-o", icon::EXPAND, "Phóng to hoặc thu lại ô đang chọn")
+                    icon_button("phong-o", icon::EXPAND, t!("Zoom or unzoom the selected pane"))
                         .on_click(cx.listener(|this, _, window, cx| this.toggle_zoom(window, cx))),
                 )
             })
@@ -252,11 +250,11 @@ impl Root {
             // Hẹp quá thì nhường chỗ cho tab; chia ô vẫn có ở phím tắt và chuột phải.
             .when(!split && self.layout.focused().is_some() && self.room(window) >= 520., |d| {
                 d.child(
-                    icon_button("chia-phai", icon::SPLIT_RIGHT, "Chia sang phải")
+                    icon_button("chia-phai", icon::SPLIT_RIGHT, t!("Split right"))
                         .on_click(cx.listener(|this, _, window, cx| this.split(Axis::Row, window, cx))),
                 )
                 .child(
-                    icon_button("chia-duoi", icon::SPLIT_DOWN, "Chia xuống dưới")
+                    icon_button("chia-duoi", icon::SPLIT_DOWN, t!("Split down"))
                         .on_click(cx.listener(|this, _, window, cx| this.split(Axis::Column, window, cx))),
                 )
             })
@@ -279,9 +277,7 @@ impl Root {
                 .text_xs()
                 .child(glyph(icon::EXTERNAL, tokens::dim()).size(px(12.)))
                 .child(tabs.to_string())
-                .tooltip(move |_, cx| {
-                    cx.new(|_| Hint(format!("{tabs} tab đang ở cửa sổ riêng").into())).into()
-                })
+                .tooltip(move |_, cx| cx.new(|_| Hint(t!("{tabs} tabs in their own windows").into())).into())
                 .on_click(cx.listener(move |this, _, w, cx| this.show_apart(id, w, cx)))
         });
         chips.collect()
@@ -309,17 +305,17 @@ impl Root {
     fn corner_buttons(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut all = Vec::new();
         if self.selected_project().is_some_and(|p| p.git) {
-            let diff = icon_button("thay-doi", icon::DIFF, "Thay đổi và commit")
+            let diff = icon_button("thay-doi", icon::DIFF, t!("Changes and commit"))
                 .on_click(cx.listener(|this, _, w, cx| this.show_extra(Extra::Changes, w, cx)));
             all.push(diff.into_any_element());
         }
         if self.layout.selected.is_some() {
             // Cột bên phải không có nút đóng riêng: nút × ở đó nằm ngay dưới nút đóng cửa sổ, dễ bấm nhầm.
             let open = |past| self.side_view().is_some() && self.layout.past == past;
-            let tree = toggle_button("cay", icon::TREE, "Cây thư mục", open(false))
+            let tree = toggle_button("cay", icon::TREE, t!("File tree"), open(false))
                 .on_click(cx.listener(|this, _, w, cx| this.toggle_tree(w, cx)));
             all.push(tree.into_any_element());
-            let past = toggle_button("phien-cu", icon::PAST, "Phiên cũ của agent", open(true))
+            let past = toggle_button("phien-cu", icon::PAST, t!("Old agent sessions"), open(true))
                 .on_click(cx.listener(|this, _, w, cx| this.toggle_column(true, w, cx)));
             all.push(past.into_any_element());
         }

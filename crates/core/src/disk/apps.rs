@@ -6,6 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use x_agents_lang::t;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Piece {
@@ -257,7 +258,7 @@ mod mac {
                 used: 0,
                 open: false,
                 pieces: vec![Piece { bytes: size(&path).0, path, admin: false }],
-                note: Some("Homebrew vẫn tưởng app này còn trên máy".into()),
+                note: Some(t!("Homebrew still thinks this app is installed").into()),
             });
         }
         for (id, paths) in stray {
@@ -431,7 +432,11 @@ pub fn all(home: &std::path::Path, _: u64) -> Vec<App> {
             used: 0,
             open: false,
             pieces: Vec::new(),
-            note: Some("từ Microsoft Store: Windows xoá luôn dữ liệu của app, không qua Thùng rác".into()),
+            note: Some(
+                t!("from the Microsoft Store: Windows deletes the app's data directly, \
+             without the Trash")
+                .into(),
+            ),
         });
     }
     finish(out)

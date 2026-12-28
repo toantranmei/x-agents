@@ -26,6 +26,7 @@ use x_agents_core::proto::{Reply, Request};
 use x_agents_core::web::{
     Action, Aim, Input, Mark, MouseButton as Press, MouseKind, TabMore, WebAsk, WebState, WebTab, Who, marked,
 };
+use x_agents_lang::t;
 
 /// Việc cần tới menu chung của cửa sổ.
 pub enum WebEvent {
@@ -152,9 +153,27 @@ fn bits(m: &Modifiers) -> u8 {
 }
 
 /// Trang không mở được thì Chrome đã tự vẽ trang báo lỗi, không cần nói lại lần nữa.
+/// Plugin trình duyệt nói tiếng Anh; những câu người dùng thấy thì dịch ở đây.
+fn from_plugin(said: &str) -> &str {
+    match said {
+        "use your microphone or camera" => t!("use your microphone or camera"),
+        "know your location" => t!("know your location"),
+        "send notifications" => t!("send notifications"),
+        "read your clipboard" => t!("read your clipboard"),
+        "open another app" => t!("open another app"),
+        "use music devices" => t!("use music devices"),
+        "see your screen" => t!("see your screen"),
+        "This page keeps crashing" => t!("This page keeps crashing"),
+        "the page is waiting for a passkey, a person has to do this" => {
+            t!("the page is waiting for a passkey, a person has to do this")
+        }
+        other => other,
+    }
+}
+
 fn explain(error: String) -> Option<String> {
     match error.split_once(": net::") {
-        Some((_, "ERR_ABORTED")) => Some("Trang này không hiện ra, có thể nó là một file tải về.".into()),
+        Some((_, "ERR_ABORTED")) => Some(t!("This page shows nothing; it may be a download.").into()),
         Some(_) => None,
         None => Some(error),
     }
@@ -179,7 +198,7 @@ impl WebPane {
         state: Option<WebState>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let address = cx.new(|cx| TextInput::new("Gõ địa chỉ hoặc chữ cần tìm", cx).bare());
+        let address = cx.new(|cx| TextInput::new(t!("Type an address or search words"), cx).bare());
         let changes = cx.subscribe(&address, |this, input, _: &Changed, cx| {
             let text = input.read(cx).text();
             this.typing = this.url() != text && this.last != text;
@@ -215,7 +234,7 @@ impl WebPane {
             over: SharedString::default(),
             find: None,
             reply: None,
-            noting: cx.new(|cx| TextInput::new("Muốn agent làm gì ở đây? Enter để ghi", cx)),
+            noting: cx.new(|cx| TextInput::new(t!("What should the agent do here? Enter to save"), cx)),
             noted: 0,
             tries: 0,
             found: Vec::new(),
@@ -333,7 +352,7 @@ impl WebPane {
                 // Trình duyệt vừa tắt hay chưa lên hẳn: thử lại chứ đừng báo ngay.
                 self.tries += 1;
                 if self.tries > 20 {
-                    self.error = Some(format!("Không lấy được hình: {e}"));
+                    self.error = Some(t!("Could not get the picture: {e}"));
                     return;
                 }
                 cx.spawn(async move |this, cx| {
@@ -373,7 +392,7 @@ impl WebPane {
                         let of = found["of"].as_u64().unwrap_or(0);
                         find.count = match (found.is_null(), of) {
                             (true, _) => "".into(),
-                            (_, 0) => "không thấy".into(),
+                            (_, 0) => t!("not found").into(),
                             (_, of) => format!("{}/{of}", found["at"].as_u64().unwrap_or(0)).into(),
                         };
                     }
@@ -449,7 +468,7 @@ impl WebPane {
             return;
         }
         if self.find.is_none() {
-            let input = cx.new(|cx| TextInput::new("Tìm trong trang", cx).bare());
+            let input = cx.new(|cx| TextInput::new(t!("Find in page"), cx).bare());
             let changes = cx.subscribe(&input, |this, _, _: &Changed, cx| this.find_next(false, cx));
             self.find = Some(Find { input, count: "".into(), _changes: changes });
         }
@@ -494,7 +513,7 @@ impl WebPane {
         self.tab()
             .map(|t| if t.title.is_empty() { t.url.clone() } else { t.title.clone() })
             .filter(|t| !t.is_empty() && t != "about:blank")
-            .unwrap_or_else(|| "Trình duyệt".into())
+            .unwrap_or_else(|| t!("Browser").into())
     }
 
     pub fn changed(&mut self, state: WebState, cx: &mut Context<Self>) {
@@ -528,7 +547,7 @@ impl WebPane {
                     focus: cx.focus_handle(),
                     ready: false,
                     first,
-                    second: cx.new(|cx| TextInput::new("Mật khẩu", cx).hidden()),
+                    second: cx.new(|cx| TextInput::new(t!("Password"), cx).hidden()),
                 }
             });
         }
@@ -878,8 +897,8 @@ impl WebPane {
                 )))
         };
         let hint = match (drawing, many) {
-            (true, _) => "Vẽ lên trang, rồi bấm Xong hình.",
-            (_, 0) => "Bấm vào phần bạn muốn nói tới. Esc để thôi.",
+            (true, _) => t!("Draw on the page, then press Finish drawing."),
+            (_, 0) => t!("Click the part you want to point out. Esc to cancel."),
             _ => "",
         };
         Some(
@@ -906,43 +925,49 @@ impl WebPane {
                     .when(self.noted > 0 && many > 0 && !drawing, |d| d.child(self.noting.clone()))
                     .child(
                         row()
-                            .child(tool("chi-chon", "Chọn", more.tool == "chon", pick("chon")))
-                            .child(tool("chi-ve", "Vẽ", drawing, pick("ve")))
+                            .child(tool("chi-chon", t!("Choose"), more.tool == "chon", pick("chon")))
+                            .child(tool("chi-ve", t!("Draw"), drawing, pick("ve")))
                             .when(drawing, |d| {
                                 d.child(div().w(px(1.)).h(px(16.)).bg(tokens::line()))
-                                    .child(tool("ve-but", "Bút", more.shape == "but", shape("but")))
-                                    .child(tool("ve-khung", "Khung", more.shape == "khung", shape("khung")))
+                                    .child(tool("ve-but", t!("Pen"), more.shape == "but", shape("but")))
+                                    .child(tool(
+                                        "ve-khung",
+                                        t!("Panes"),
+                                        more.shape == "khung",
+                                        shape("khung"),
+                                    ))
                                     .child(tool(
                                         "ve-ten",
-                                        "Mũi tên",
+                                        t!("Arrow"),
                                         more.shape == "mui-ten",
                                         shape("mui-ten"),
                                     ))
-                                    .child(tool("ve-lui", "Hoàn tác", false, json!({ "do": "undo" })))
+                                    .child(tool("ve-lui", t!("Undo"), false, json!({ "do": "undo" })))
                             })
                             .child(div().flex_1())
                             .when(drawing, |d| {
-                                d.child(button("ve-xong", "Xong hình", Some(tokens::accent())).on_click(
-                                    cx.listener(|this, _, _, cx| {
-                                        this.mark(json!({ "do": "drawing" }), cx);
-                                    }),
-                                ))
+                                d.child(
+                                    button("ve-xong", t!("Finish drawing"), Some(tokens::accent())).on_click(
+                                        cx.listener(|this, _, _, cx| {
+                                            this.mark(json!({ "do": "drawing" }), cx);
+                                        }),
+                                    ),
+                                )
                             })
                             .when(!drawing && many > 0, |d| {
-                                d.child(button("chi-chep", "Chép", None).on_click(cx.listener(
+                                d.child(button("chi-chep", t!("Copy"), None).on_click(cx.listener(
                                     |this, _, window, cx| {
                                         cx.write_to_clipboard(ClipboardItem::new_string(this.told(cx)));
                                         this.done_pointing(window, cx);
                                     },
                                 )))
                                 .child(
-                                    button("chi-gui", "Đưa cho agent", Some(tokens::accent())).on_click(
-                                        cx.listener(|this, _, window, cx| {
+                                    button("chi-gui", t!("Give to the agent"), Some(tokens::accent()))
+                                        .on_click(cx.listener(|this, _, window, cx| {
                                             let text = this.told(cx);
                                             this.done_pointing(window, cx);
                                             cx.emit(WebEvent::Tell(text));
-                                        }),
-                                    ),
+                                        })),
                                 )
                             })
                             .child(
@@ -970,17 +995,17 @@ impl WebPane {
             .border_b_1()
             .border_color(tokens::line())
             .child(
-                faded(tool("lui", icon::BACK, "Lùi"), more.back)
+                faded(tool("lui", icon::BACK, t!("Back")), more.back)
                     .on_click(cx.listener(|this, _, _, cx| this.run(Action::Back, cx))),
             )
             .child(
-                faded(tool("toi", icon::CHEVRON, "Tới"), more.forward)
+                faded(tool("toi", icon::CHEVRON, t!("Forward")), more.forward)
                     .on_click(cx.listener(|this, _, _, cx| this.run(Action::Forward, cx))),
             )
             .child(match loading && own {
-                true => tool("dung", icon::CLOSE, "Dừng tải")
+                true => tool("dung", icon::CLOSE, t!("Stop loading"))
                     .on_click(cx.listener(|this, _, _, cx| this.quietly(Action::Stop, cx))),
-                false => tool("tai-lai", icon::RELOAD, "Tải lại")
+                false => tool("tai-lai", icon::RELOAD, t!("Reload"))
                     .on_click(cx.listener(|this, _, _, cx| this.run(Action::Reload, cx))),
             })
             .child(
@@ -1024,14 +1049,15 @@ impl WebPane {
                                 })),
                         )
                     })
-                    .when(loading && !own, |d| d.child(note("đang tải…").text_xs().flex_none())),
+                    .when(loading && !own, |d| d.child(note(t!("loading…")).text_xs().flex_none())),
             )
             .when(own && (more.led || more.mine), |d| {
                 let (mine, busy) = (more.mine, more.agent);
                 let hint = match (mine, busy) {
-                    (true, _) => "Bạn đang lái. Bấm để trả trang này lại cho agent",
-                    (_, true) => "Agent đang lái. Bấm để giành quyền, agent sẽ dừng ở trang này",
-                    _ => "Agent dùng trang này. Bấm để tự lái, agent sẽ không đụng vào nữa",
+                    (true, _) => t!("You are in control. Click to give this page back to the agent"),
+                    (_, true) => t!("The agent is in control. Click to take over; it will stop on this page"),
+                    _ => t!("The agent uses this page. Click to take control; it will leave \
+                     this page alone"),
                 };
                 d.child(
                     icon_button("gianh-quyen", icon::HAND, hint)
@@ -1048,7 +1074,7 @@ impl WebPane {
                     icon_button(
                         "chi-agent",
                         icon::POINT,
-                        "Chỉ cho agent: chọn một phần của trang, ghi chú, vẽ",
+                        t!("Show the agent: pick a part of the page, add notes, draw"),
                     )
                     .size(px(26.))
                     .when(on, |d| d.bg(tokens::chosen()))
@@ -1088,16 +1114,20 @@ impl WebPane {
         let from = if ask.from.is_empty() { self.url() } else { &ask.from };
         let host = from.split("://").last().unwrap_or(from).split('/').next().unwrap_or(from).to_owned();
         let (title, yes, no) = match ask.kind.as_str() {
-            "alert" => (format!("{host} nói"), "Đã hiểu", None),
-            "beforeunload" => ("Rời trang này?".into(), "Rời đi", Some("Ở lại")),
-            "quyen" => (format!("{host} muốn {}", ask.text), "Cho phép", Some("Không")),
-            "chung-chi" => (format!("Chứng chỉ của {host} không đáng tin"), "Vẫn mở", Some("Quay lại")),
-            "mat-khau" => (format!("{host} yêu cầu đăng nhập"), "Đăng nhập", Some("Thôi")),
-            _ => (format!("{host} hỏi"), "Đồng ý", Some("Huỷ")),
+            "alert" => (t!("{host} says"), t!("Got it"), None),
+            "beforeunload" => (t!("Leave this page?").into(), t!("Leave"), Some(t!("Stay"))),
+            "quyen" => (t!("{host} wants to {}", from_plugin(&ask.text)), t!("Allow"), Some(t!("Not now"))),
+            "chung-chi" => (
+                t!("The certificate of {host} cannot be trusted"),
+                t!("Open anyway"),
+                Some(t!("Back to app")),
+            ),
+            "mat-khau" => (t!("{host} asks you to sign in"), t!("Sign in"), Some(t!("Never mind"))),
+            _ => (t!("{host} asks"), t!("OK"), Some(t!("Cancel"))),
         };
         let body = match ask.kind.as_str() {
             "quyen" => String::new(),
-            "beforeunload" => "Những gì bạn vừa nhập có thể không được lưu.".into(),
+            "beforeunload" => t!("What you just entered may not be saved.").into(),
             _ => ask.text.clone(),
         };
         Some(
@@ -1208,9 +1238,9 @@ impl WebPane {
                     let about = match f.state.as_str() {
                         "dang-tai" if f.total > 0 => format!("{} / {}", bytes(f.got), bytes(f.total)),
                         "dang-tai" => bytes(f.got),
-                        "dut" => "mất mạng, đang chờ".into(),
+                        "dut" => t!("offline, waiting").into(),
                         "xong" => bytes(f.got),
-                        _ => "tải hỏng".into(),
+                        _ => t!("download failed").into(),
                     };
                     let id = f.id;
                     let key = |what: &str| SharedString::from(format!("file-{what}-{id}"));
@@ -1230,14 +1260,18 @@ impl WebPane {
                         })
                         .child(div().flex_1())
                         .when(f.state == "xong", |d| {
-                            d.child(chip(key("mo"), "Mở", false).on_click(Self::on_file(id, "open", cx)))
-                                .child(
-                                    chip(key("hien"), "Hiện trong thư mục", false)
-                                        .on_click(Self::on_file(id, "reveal", cx)),
-                                )
+                            d.child(
+                                chip(key("mo"), t!("Open"), false).on_click(Self::on_file(id, "open", cx)),
+                            )
+                            .child(
+                                chip(key("hien"), t!("Show in folder"), false)
+                                    .on_click(Self::on_file(id, "reveal", cx)),
+                            )
                         })
                         .when(going, |d| {
-                            d.child(chip(key("huy"), "Dừng", false).on_click(Self::on_file(id, "cancel", cx)))
+                            d.child(
+                                chip(key("huy"), t!("Stop"), false).on_click(Self::on_file(id, "cancel", cx)),
+                            )
                         })
                         .child(quiet_icon_button(key("cat"), icon::CLOSE).on_click(cx.listener(
                             move |this, _, _, cx| {
@@ -1327,12 +1361,13 @@ impl WebPane {
                     .flex()
                     .flex_col()
                     .gap_6()
-                    .children(part("Đang chạy", servers))
-                    .children(part("Hay vào", often))
+                    .children(part(t!("Running"), servers))
+                    .children(part(t!("Frequently visited"), often))
                     .when(nothing, |d| {
                         d.child(
-                            note("Gõ địa chỉ ở trên. Server bạn chạy trong dự án này sẽ hiện sẵn ở đây.")
-                                .px_3(),
+                            note(t!("Type an address above. Servers you run in this project \
+                             show up here."))
+                            .px_3(),
                         )
                     }),
             )
@@ -1547,19 +1582,19 @@ impl EntityInputHandler for WebPane {
 /// Lỗi mạng của Chromium nói theo cách người dùng hiểu.
 fn plain_error(name: &str) -> &'static str {
     match name.trim_start_matches("net::") {
-        "ERR_NAME_NOT_RESOLVED" => "Không tìm thấy địa chỉ này. Kiểm tra lại chính tả.",
-        "ERR_INTERNET_DISCONNECTED" | "ERR_NETWORK_CHANGED" => "Máy đang mất mạng.",
-        "ERR_CONNECTION_REFUSED" => "Không có gì đang chạy ở địa chỉ này. Server đã bật chưa?",
-        "ERR_CONNECTION_TIMED_OUT" | "ERR_TIMED_OUT" => "Chờ mãi mà trang không trả lời.",
+        "ERR_NAME_NOT_RESOLVED" => t!("This address was not found. Check the spelling."),
+        "ERR_INTERNET_DISCONNECTED" | "ERR_NETWORK_CHANGED" => t!("This machine is offline."),
+        "ERR_CONNECTION_REFUSED" => t!("Nothing is running at this address. Is the server started?"),
+        "ERR_CONNECTION_TIMED_OUT" | "ERR_TIMED_OUT" => t!("The page took too long to answer."),
         "ERR_CONNECTION_RESET" | "ERR_CONNECTION_CLOSED" | "ERR_EMPTY_RESPONSE" => {
-            "Trang ngắt kết nối giữa chừng."
+            t!("The page closed the connection.")
         }
-        "ERR_TOO_MANY_REDIRECTS" => "Trang chuyển hướng lòng vòng. Thử xoá cookie của nó.",
-        "ERR_BLOCKED_BY_CLIENT" | "ERR_BLOCKED_BY_RESPONSE" => "Trang này bị chặn.",
+        "ERR_TOO_MANY_REDIRECTS" => t!("The page redirects in circles. Try deleting its cookies."),
+        "ERR_BLOCKED_BY_CLIENT" | "ERR_BLOCKED_BY_RESPONSE" => t!("This page was blocked."),
         n if n.starts_with("ERR_CERT") || n.starts_with("ERR_SSL") => {
-            "Chứng chỉ bảo mật của trang có vấn đề."
+            t!("There is a problem with the page's security certificate.")
         }
-        _ => "Có lỗi khi tải trang.",
+        _ => t!("The page could not be loaded."),
     }
 }
 
@@ -1618,9 +1653,10 @@ impl Render for WebPane {
         } else {
             let have = self.is_own() || self.remote;
             let text = match (self.opening, have) {
-                (true, _) => "Đang mở trình duyệt…",
-                (_, true) => "Trình duyệt chưa mở.",
-                _ => "Cài plugin Trình duyệt để mở web ngay tại đây. Hoặc xem Chrome mà agent đang dùng.",
+                (true, _) => t!("Opening the browser…"),
+                (_, true) => t!("The browser is not open."),
+                _ => t!("Install the Browser plugin to open web pages right here. Or watch the \
+                 Chrome the agent is using."),
             };
             div()
                 .size_full()
@@ -1634,14 +1670,14 @@ impl Render for WebPane {
                 .when(!self.opening && !(self.met && self.state.running), |d| {
                     d.when(!have, |d| {
                         d.child(
-                            button("cai-plugin", "Cài plugin Trình duyệt", Some(tokens::accent()))
+                            button("cai-plugin", t!("Install the Browser plugin"), Some(tokens::accent()))
                                 .on_click(cx.listener(|_, _, _, cx| cx.emit(WebEvent::Install))),
                         )
                     })
                     .child(
                         button(
                             "mo-chrome",
-                            if have { "Mở trình duyệt" } else { "Mở Chrome" },
+                            if have { t!("Open browser") } else { t!("Open Chrome") },
                             have.then(tokens::accent),
                         )
                         .on_click(cx.listener(|this, _, window, cx| this.go(window, cx))),
@@ -1659,6 +1695,7 @@ impl Render for WebPane {
             }
         }
         let problem = Some(self.more().error).filter(|e| !e.is_empty() && self.state.running);
+        let problem = problem.map(|e| from_plugin(&e).to_owned());
         div()
             .size_full()
             .flex()
@@ -1698,11 +1735,11 @@ impl Render for WebPane {
                             .items_center()
                             .justify_center()
                             .gap_3()
-                            .child(strong("Trang này không mở được"))
+                            .child(strong(t!("This page could not be opened")))
                             .child(note(plain_error(&why)))
                             .child(note(why.clone()).text_xs())
                             .child(
-                                button("thu-lai", "Thử lại", Some(tokens::accent()))
+                                button("thu-lai", t!("Try again"), Some(tokens::accent()))
                                     .on_click(cx.listener(|this, _, _, cx| this.run(Action::Reload, cx))),
                             )
                     }))

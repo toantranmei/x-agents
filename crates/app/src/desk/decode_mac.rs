@@ -20,6 +20,7 @@ use objc2_video_toolbox::{
 };
 use std::ffi::c_void;
 use std::ptr::{NonNull, null, null_mut};
+use x_agents_lang::t;
 
 #[derive(Clone)]
 pub struct Frame(pub CFRetained<CVPixelBuffer>);
@@ -65,7 +66,7 @@ pub struct Decoder {
 unsafe impl Send for Decoder {}
 
 fn check(what: &str, status: i32) -> Result<(), String> {
-    if status == 0 { Ok(()) } else { Err(format!("{what}: lỗi {status}")) }
+    if status == 0 { Ok(()) } else { Err(t!("{what}: error {status}")) }
 }
 
 unsafe extern "C-unwind" fn finished(
@@ -99,13 +100,13 @@ fn open(sps: &[u8], pps: &[u8]) -> Result<Session, String> {
             4,
             NonNull::from(&mut format),
         );
-        check("đọc kiểu hình", status)?;
-        let format = NonNull::new(format.cast_mut()).ok_or("không có kiểu hình")?;
+        check(t!("read the picture format"), status)?;
+        let format = NonNull::new(format.cast_mut()).ok_or(t!("no picture format"))?;
         let format = CFRetained::from_raw(format);
 
         // Đúng kiểu mà GPUI vẽ được.
         let pixel = CFNumber::new_i32(kCVPixelFormatType_420YpCbCr8BiPlanarFullRange as i32);
-        let yes: &CFBoolean = kCFBooleanTrue.ok_or("không có giá trị đúng")?;
+        let yes: &CFBoolean = kCFBooleanTrue.ok_or(t!("no correct value"))?;
         let want: CFRetained<CFDictionary<CFString, CFType>> = CFDictionary::from_slices(
             &[kCVPixelBufferPixelFormatTypeKey, kCVPixelBufferMetalCompatibilityKey],
             &[pixel.as_ref(), yes.as_ref()],
@@ -126,7 +127,7 @@ fn open(sps: &[u8], pps: &[u8]) -> Result<Session, String> {
         );
         let Some(session) = NonNull::new(session).filter(|_| status == 0) else {
             drop(Box::from_raw(slot));
-            return Err(format!("mở bộ giải nén: lỗi {status}"));
+            return Err(t!("open the decoder: error {status}"));
         };
         let inner = CFRetained::from_raw(session);
         // Không đặt được cũng chỉ là chậm hơn một chút.
@@ -148,7 +149,7 @@ impl Decoder {
             self.session = Some(open(sps, pps)?);
             self.heads = (sps.to_vec(), pps.to_vec());
         }
-        let Some(session) = &self.session else { return Err("chưa có hình trọn vẹn".into()) };
+        let Some(session) = &self.session else { return Err(t!("no complete picture yet").into()) };
         // Mac muốn mỗi phần mở đầu bằng độ dài của nó, thay cho 00 00 01.
         let mut packed = Vec::with_capacity(bytes.len() + 16);
         for unit in units.iter().filter(|u| (1..=5).contains(&kind(u))) {
@@ -182,10 +183,10 @@ fn unpack(session: &Session, packed: &[u8]) -> Result<Option<CFRetained<CVImageB
             kCMBlockBufferAssureMemoryNowFlag,
             NonNull::from(&mut block),
         );
-        check("xin bộ nhớ", status)?;
-        let block = CFRetained::from_raw(NonNull::new(block).ok_or("không có bộ nhớ")?);
+        check(t!("allocate memory"), status)?;
+        let block = CFRetained::from_raw(NonNull::new(block).ok_or(t!("no memory"))?);
         let from = NonNull::from(&packed[0]).cast();
-        check("chép hình", CMBlockBuffer::replace_data_bytes(from, &block, 0, packed.len()))?;
+        check(t!("copy the picture"), CMBlockBuffer::replace_data_bytes(from, &block, 0, packed.len()))?;
 
         let mut sample: *mut CMSampleBuffer = null_mut();
         let length = packed.len();
@@ -200,16 +201,16 @@ fn unpack(session: &Session, packed: &[u8]) -> Result<Option<CFRetained<CVImageB
             &length,
             NonNull::from(&mut sample),
         );
-        check("gói hình", status)?;
-        let sample = CFRetained::from_raw(NonNull::new(sample).ok_or("không gói được hình")?);
+        check(t!("wrap the picture"), status)?;
+        let sample = CFRetained::from_raw(NonNull::new(sample).ok_or(t!("could not wrap the picture"))?);
 
         *session.slot = None;
         // Không đặt cờ nào: hàm chỉ trở về khi đã giải nén xong.
         let status = session.inner.decode_frame(&sample, VTDecodeFrameFlags(0), null_mut(), null_mut());
-        check("giải nén", status)?;
+        check(t!("decode"), status)?;
         match (*session.slot).take() {
             Some(Ok(image)) => Ok(Some(image)),
-            Some(Err(status)) if status != 0 => Err(format!("giải nén: lỗi {status}")),
+            Some(Err(status)) if status != 0 => Err(t!("decode: error {status}")),
             _ => Ok(None),
         }
     }

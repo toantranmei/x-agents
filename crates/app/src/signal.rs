@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::time::Duration;
+use x_agents_lang::t;
 
 /// Đo mỗi 3 giây, nên chừng này là một phút.
 const KEPT: usize = 20;
@@ -63,24 +64,24 @@ impl Signal {
 
     pub fn word(&self) -> &'static str {
         match self.bars() {
-            _ if self.stuck => "Mạng đang khựng",
-            None => "Đang đo",
-            Some(4) => "Rất tốt",
-            Some(3) => "Tốt",
-            Some(2) => "Hơi trễ",
-            Some(_) => "Yếu",
+            _ if self.stuck => t!("The network is stalling"),
+            None => t!("Measuring"),
+            Some(4) => t!("Very good"),
+            Some(3) => t!("Good"),
+            Some(2) => t!("Slightly slow"),
+            Some(_) => t!("Weak"),
         }
     }
 
     pub fn about(&self, name: &str) -> String {
         let mut lines = vec![format!("{name}: {}", self.word().to_lowercase())];
         if let (Some(usual), Some(worst)) = (self.usual(), self.trips.iter().max()) {
-            lines.push(format!("Đi về {}, chậm nhất phút qua {}", ms(usual), ms(*worst)));
-            lines.push(format!("Lên xuống chừng {}", ms(self.sway())));
+            lines.push(t!("Round trip {}, slowest in the last minute {}", ms(usual), ms(*worst)));
+            lines.push(t!("Varies by about {}", ms(self.sway())));
         }
         lines.extend(self.direct.map(|direct| match direct {
-            true => "Nối thẳng giữa hai máy".into(),
-            false => "Đi vòng qua trạm trung gian, nên trễ hơn nối thẳng".to_owned(),
+            true => t!("Direct connection between the two machines").into(),
+            false => t!("Going through a relay, slower than a direct connection").to_owned(),
         }));
         lines.join("\n")
     }

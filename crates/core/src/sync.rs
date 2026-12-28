@@ -11,6 +11,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use x_agents_lang::t;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -113,17 +114,19 @@ pub fn look(place: &Path) -> Result<Remote> {
 }
 
 fn need_target(place: &Path) -> Result<(String, Target)> {
-    let branch = current_branch(place).ok_or("Đang đứng ở một commit rời, chưa ở nhánh nào.")?;
+    let branch = current_branch(place).ok_or(t!("You are on a detached commit, not on a branch."))?;
     let target = target(place, &branch)
-        .ok_or("Dự án này chưa có remote. Thêm bằng: git remote add origin <địa chỉ>")?;
+        .ok_or(t!("This project has no remote. Add one with: git remote add origin <address>"))?;
     Ok((branch, target))
 }
 
 fn not_while_working(place: &Path) -> Result<()> {
     match working(place) {
         None => Ok(()),
-        Some(Working::Merge) => Err("Lần trộn trước còn dở. Commit nó hoặc bỏ dở đã.".into()),
-        Some(Working::Rebase) => Err("Đang rebase dở. Làm nốt trong terminal hoặc bỏ dở đã.".into()),
+        Some(Working::Merge) => Err(t!("The last merge is not finished. Commit or abort it first.").into()),
+        Some(Working::Rebase) => {
+            Err(t!("A rebase is in progress. Finish it in a terminal or abort it first.").into())
+        }
     }
 }
 
@@ -139,20 +142,19 @@ pub fn pull(place: &Path) -> Result<String> {
     let now = look(place)?;
     let name = target.name();
     if !now.published {
-        return Err(format!("Chưa có {name} trên mạng, nên không có gì để kéo."));
+        return Err(t!("{name} is not on the remote yet, so there is nothing to pull."));
     }
     if now.behind == 0 {
-        return Ok(format!("Đã mới nhất so với {name}."));
+        return Ok(t!("Up to date with {name}."));
     }
     let theirs = target.reference();
-    let done = format!("Đã kéo {} commit từ {name}.", now.behind);
+    let done = t!("Pulled {} commits from {name}.", now.behind);
     if now.ahead == 0 {
         return git(place, ["merge", "--ff-only", &theirs]).map(|_| done).map_err(|e| explain(&e));
     }
     if config(place, "pull.ff").is_some_and(|v| v == "only") {
-        return Err(format!(
-            "Hai bên đều có commit mới, mà bạn đặt pull.ff=only. Trộn {name} trong terminal nhé."
-        ));
+        return Err(t!("Both sides have new commits and you set pull.ff=only. Please merge {name} \
+             in a terminal."));
     }
     // Theo cách bạn đã đặt cho `git pull`; chưa đặt thì trộn, vì nó không viết lại commit nào.
     let rebase = config(place, &format!("branch.{branch}.rebase")).or_else(|| config(place, "pull.rebase"));
@@ -161,19 +163,21 @@ pub fn pull(place: &Path) -> Result<String> {
         Some("merges" | "m") => git(place, ["rebase", "--rebase-merges", &theirs]),
         Some(_) => git(place, ["rebase", &theirs]),
         None => {
-            let message = format!("Trộn {name} vào {branch}");
+            let message = t!("Merge {name} into {branch}");
             git(place, ["merge", "--no-edit", "-m", &message, theirs.trim_start_matches("refs/")])
         }
     };
     match result {
         Ok(_) => Ok(done),
         Err(_) if working(place) == Some(Working::Merge) => {
-            Err("Có file sửa trùng nhau, đánh dấu ! trong danh sách. Sửa xong thì commit, hoặc bỏ dở để quay về như trước."
-                .into())
+            Err(t!("Some files conflict; they are marked ! in the list. Fix them and commit, \
+             or abort to go back.")
+            .into())
         }
         Err(_) if working(place) == Some(Working::Rebase) => {
-            Err("Có file sửa trùng nhau. Sửa rồi chạy `git rebase --continue` trong terminal, hoặc bỏ dở để quay về như trước."
-                .into())
+            Err(t!("Some files conflict. Fix them and run `git rebase --continue` in a \
+             terminal, or abort to go back.")
+            .into())
         }
         Err(e) => Err(explain(&e)),
     }
@@ -190,7 +194,7 @@ pub fn push(place: &Path) -> Result<String> {
     }
     args.extend(["--", &target.remote, &refspec]);
     let said = network(place, &args, &PLAIN)?;
-    let done = format!("Đã đẩy lên {}.", target.name());
+    let done = t!("Pushed to {}.", target.name());
     Ok(match review_page(&said) {
         Some(url) => format!("{done}\n{url}"),
         None => done,
@@ -210,7 +214,7 @@ pub fn abort(place: &Path) -> Result<()> {
     match working(place) {
         Some(Working::Merge) => git(place, ["merge", "--abort"]).map(drop),
         Some(Working::Rebase) => git(place, ["rebase", "--abort"]).map(drop),
-        None => Err("Không còn gì đang dở.".into()),
+        None => Err(t!("Nothing is in progress anymore.").into()),
     }
 }
 
@@ -232,8 +236,8 @@ pub(crate) fn network(place: &Path, args: &[&str], net: &Net) -> Result<String> 
     cmd.args(args).stdout(Stdio::null()).stderr(Stdio::piped());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    let mut child = cmd.spawn().map_err(|e| format!("Không chạy được git: {e}"))?;
-    let pipe = child.stderr.take().ok_or("Không đọc được lời của git")?;
+    let mut child = cmd.spawn().map_err(|e| t!("Could not run git: {e}"))?;
+    let pipe = child.stderr.take().ok_or(t!("Could not read what git said"))?;
     if let Some(told) = net.told {
         return std::thread::scope(|scope| {
             let reader = scope.spawn(move || listen(pipe, told));
@@ -263,10 +267,10 @@ fn wait(child: &mut std::process::Child, net: &Net) -> Result<std::process::Exit
             return Ok(status);
         }
         if net.stop.is_some_and(|s| s.load(Ordering::Relaxed)) {
-            break "Đã dừng.".to_owned();
+            break t!("Stopped.").to_owned();
         }
         if start.elapsed() > net.longest {
-            break format!("Git chạy quá {} phút nên đã bị dừng.", net.longest.as_secs() / 60);
+            break t!("Git ran for more than {} minutes and was stopped.", net.longest.as_secs() / 60);
         }
         std::thread::sleep(Duration::from_millis(30));
     };
@@ -317,7 +321,7 @@ fn stop_tree(pid: u32) {
 fn explain(said: &str) -> String {
     let has = |words: &[&str]| words.iter().any(|w| said.contains(w));
     if has(&["(fetch first)", "(non-fast-forward)", "(stale info)"]) {
-        return "Trên mạng có commit mới mà máy này chưa có. Kéo về trước rồi đẩy lại.".into();
+        return t!("The remote has commits this machine does not. Pull first, then push again.").into();
     }
     if has(&[
         "could not read Username",
@@ -327,27 +331,27 @@ fn explain(said: &str) -> String {
         "terminal prompts disabled",
         "Host key verification failed",
     ]) {
-        return "Git ở máy này chưa đăng nhập được vào remote. Chạy `git fetch` một lần trong terminal để đăng nhập, rồi thử lại."
-            .into();
+        return t!("Git on this machine is not signed in to the remote. Run `git fetch` once in a \
+         terminal to sign in, then try again.")
+        .into();
     }
     if has(&["Could not resolve host", "Connection timed out", "Network is unreachable"]) {
-        return "Không nối được tới remote. Kiểm tra mạng rồi thử lại.".into();
+        return t!("Could not reach the remote. Check the network and try again.").into();
     }
     if has(&["would be overwritten by"]) {
         let files: Vec<_> = said.lines().filter_map(|l| l.strip_prefix('\t')).map(str::trim).collect();
         let more = if files.len() > 5 { ", …" } else { "" };
         let files = files.into_iter().take(5).collect::<Vec<_>>().join(", ");
-        return format!(
-            "File đang sửa dở trùng với phần sắp kéo về: {files}{more}. Commit hoặc bỏ thay đổi rồi kéo lại."
-        );
+        return t!("You are editing files that the pull would change: {files}{more}. Commit \
+             or discard them, then pull again.");
     }
     if has(&["cannot rebase: You have unstaged changes", "cannot rebase: Your index contains"]) {
-        return "Còn file chưa commit nên không rebase được. Commit rồi kéo lại.".into();
+        return t!("Cannot rebase with uncommitted files. Commit, then pull again.").into();
     }
     // Lời của hook cũng nằm trong này, nên giữ đoạn cuối thay vì chỉ một dòng.
     let lines: Vec<_> = said.trim().lines().filter(|l| !l.trim().is_empty()).collect();
     let tail = lines[lines.len().saturating_sub(12)..].join("\n");
-    if tail.is_empty() { "Git báo lỗi mà không nói gì thêm.".into() } else { hide_passwords(&tail) }
+    if tail.is_empty() { t!("Git reported an error without details.").into() } else { hide_passwords(&tail) }
 }
 
 fn hide_passwords(text: &str) -> String {
@@ -389,23 +393,23 @@ pub(crate) fn keep_place(store: &Path) -> (String, PathBuf) {
 /// và số trả lại dùng để lấy lại bằng `restore`. `None` là không có gì để cất.
 pub fn discard(place: &Path, paths: &[String], store: &Path) -> Result<Option<String>> {
     if paths.is_empty() {
-        return Err("Chưa chọn file nào".into());
+        return Err(t!("No files selected").into());
     }
     // Đường dẫn của git tính từ gốc worktree; đứng ở thư mục con thì sẽ trỏ nhầm file.
     if !worktrees(place)?.iter().any(|w| crate::os::real(place).is_ok_and(|p| p == w.path)) {
-        return Err("Chỗ này không phải gốc của worktree".into());
+        return Err(t!("This is not the root of a worktree").into());
     }
     let clashing = git(place, ["diff", "--name-only", "--diff-filter=U", "-z"])?;
     let clashing: HashSet<_> = clashing.split(|b| *b == 0).map(String::from_utf8_lossy).collect();
     for path in paths {
         if !Path::new(path).components().all(|c| matches!(c, Component::Normal(_))) {
-            return Err(format!("Đường dẫn lạ: {path}"));
+            return Err(t!("Unexpected path: {path}"));
         }
         if clashing.contains(path.as_str()) {
-            return Err(format!("{path} đang xung đột. Sửa xong nó, hoặc bỏ dở lần trộn này."));
+            return Err(t!("{path} has a conflict. Fix it, or abort this merge."));
         }
         if std::fs::symlink_metadata(place.join(path)).is_ok_and(|m| m.is_dir()) {
-            return Err(format!("{path} là một repo git riêng nằm bên trong, nên không đụng vào."));
+            return Err(t!("{path} is a separate git repository inside this one, so it was not touched."));
         }
     }
     let mut committed = HashSet::new();
@@ -425,7 +429,7 @@ pub fn discard(place: &Path, paths: &[String], store: &Path) -> Result<Option<St
         let from = place.join(path);
         if std::fs::symlink_metadata(&from).is_ok() {
             copy(&from, &dir.join("files").join(path))
-                .map_err(|e| format!("Không cất được {path} nên chưa bỏ gì: {e}"))?;
+                .map_err(|e| t!("Could not save a copy of {path}, so nothing was discarded: {e}"))?;
             kept.push(path.clone());
         }
     }
@@ -448,7 +452,7 @@ pub fn discard(place: &Path, paths: &[String], store: &Path) -> Result<Option<St
     for path in new {
         match std::fs::remove_file(place.join(path)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                return Err(format!("Không bỏ được {path}: {e}"));
+                return Err(t!("Could not discard {path}: {e}"));
             }
             _ => {}
         }
@@ -460,20 +464,24 @@ pub fn discard(place: &Path, paths: &[String], store: &Path) -> Result<Option<St
 pub fn restore(place: &Path, id: &str, store: &Path) -> Result<usize> {
     let dir = store.join(id);
     let about = safe_id(id).then(|| std::fs::read(dir.join("about.json")).ok()).flatten();
-    let kept: Kept =
-        about.and_then(|b| serde_json::from_slice(&b).ok()).ok_or("Không còn bản đã cất để lấy lại.")?;
+    let kept: Kept = about
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .ok_or(t!("There is no saved copy left to restore."))?;
     if kept.place != place {
-        return Err("Bản đã cất là của chỗ khác.".into());
+        return Err(t!("The saved copy belongs to another place.").into());
     }
     for some in kept.paths.chunks(BATCH) {
         let base = ["status", "--porcelain", "-z", "--untracked-files=all", "--"].map(str::to_owned);
         if !git(place, base.into_iter().chain(some.iter().map(|p| literal(p))))?.is_empty() {
-            return Err(format!("Có file đã đổi tiếp nên không đè lên. Bản cũ nằm ở {}", dir.display()));
+            return Err(t!(
+                "Some files changed again, so they were not overwritten. The old copy is at {}",
+                dir.display()
+            ));
         }
     }
     for path in &kept.paths {
         copy(&dir.join("files").join(path), &place.join(path))
-            .map_err(|e| format!("Không trả lại được {path}: {e}. Bản cũ nằm ở {}", dir.display()))?;
+            .map_err(|e| t!("Could not put {path} back: {e}. The old copy is at {}", dir.display()))?;
     }
     Ok(kept.paths.len())
 }
@@ -570,12 +578,12 @@ mod tests {
         rig.save(&rig.mine, "c.txt", "của mình\n");
         assert_eq!(look(&rig.mine).unwrap().ahead, 1);
         // Không bao giờ đè lên việc của người khác.
-        assert!(push(&rig.mine).unwrap_err().contains("Kéo về trước"));
+        assert!(push(&rig.mine).unwrap_err().contains("Pull first"));
         assert!(pull(&rig.mine).unwrap().contains("1 commit"));
         assert_eq!(read(&rig.mine, "b.txt"), "của bạn\n");
         push(&rig.mine).unwrap();
         assert!(pull(&rig.other).unwrap().contains("2 commit"));
-        assert!(pull(&rig.other).unwrap().contains("mới nhất"));
+        assert!(pull(&rig.other).unwrap().contains("Up to date"));
     }
 
     #[test]
@@ -602,13 +610,13 @@ mod tests {
         rig.save(&rig.other, "a.txt", "MỘT bạn\nhai\nba\n");
         push(&rig.other).unwrap();
         rig.save(&rig.mine, "a.txt", "MỘT mình\nhai\nba\n");
-        assert!(pull(&rig.mine).unwrap_err().contains("trùng nhau"));
+        assert!(pull(&rig.mine).unwrap_err().contains("conflict"));
         assert_eq!(look(&rig.mine).unwrap().working, Some(Working::Merge));
         assert_eq!(changes(&rig.mine).unwrap()[0].kind, ChangeKind::Conflict);
         assert!(
-            discard(&rig.mine, &["a.txt".into()], &rig.dir.join("cat")).unwrap_err().contains("xung đột")
+            discard(&rig.mine, &["a.txt".into()], &rig.dir.join("cat")).unwrap_err().contains("conflict")
         );
-        assert!(push(&rig.mine).unwrap_err().contains("còn dở"));
+        assert!(push(&rig.mine).unwrap_err().contains("not finished"));
         abort(&rig.mine).unwrap();
         assert_eq!((read(&rig.mine, "a.txt").as_str(), working(&rig.mine)), ("MỘT mình\nhai\nba\n", None));
 
@@ -617,7 +625,7 @@ mod tests {
         let loose = |c: &crate::proto::Change| (c.path.clone(), c.loose);
         let all: Vec<_> = changes(&rig.mine).unwrap().iter().map(loose).collect();
         assert_eq!(all, [("a.txt".into(), false), ("riêng.env".into(), true)]);
-        assert!(commit(&rig.mine, &["a.txt".into()], "").unwrap_err().contains("dấu xung đột"));
+        assert!(commit(&rig.mine, &["a.txt".into()], "").unwrap_err().contains("conflict markers"));
         std::fs::write(rig.mine.join("a.txt"), "MỘT cả hai\nhai\nba\n").unwrap();
         commit(&rig.mine, &["a.txt".into()], "").unwrap();
         assert_eq!(working(&rig.mine), None);
@@ -658,7 +666,7 @@ mod tests {
         assert!(push(&rig.mine).unwrap_err().contains("remote"));
         git(&rig.other, ["checkout", "-q", "--detach"]).unwrap();
         assert_eq!(look(&rig.other).unwrap().branch, None);
-        assert!(push(&rig.other).unwrap_err().contains("commit rời"));
+        assert!(push(&rig.other).unwrap_err().contains("detached commit"));
     }
 
     #[test]
@@ -689,7 +697,7 @@ mod tests {
             ("đã sửa\n", "mới\n")
         );
         // Lần nữa thì đã có thay đổi, không được đè.
-        assert!(restore(place, &id, &store).unwrap_err().contains("không đè"));
+        assert!(restore(place, &id, &store).unwrap_err().contains("not overwritten"));
         assert!(restore(&rig.other, &id, &store).is_err());
         assert!(restore(place, "../x", &store).is_err());
     }
@@ -726,6 +734,8 @@ mod tests {
             hide_passwords("lỗi 'https://toan:bi-mat@h.com/a@b' và git@h.com:x và http://h.com/y"),
             "lỗi 'https://h.com/a@b' và git@h.com:x và http://h.com/y"
         );
-        assert!(explain("git@github.com: Permission denied (publickey).\nfatal: x").contains("đăng nhập"));
+        assert!(
+            explain("git@github.com: Permission denied (publickey).\nfatal: x").contains("not signed in")
+        );
     }
 }

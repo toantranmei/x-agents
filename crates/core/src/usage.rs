@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use x_agents_lang::t;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Window {
@@ -219,9 +220,11 @@ pub fn refill_codex(command: &str, key: &str) -> Result<(), String> {
         codex_call(command, "account/rateLimitResetCredit/consume", json!({ "idempotencyKey": key }))?;
     match reply["outcome"].as_str() {
         Some("reset" | "alreadyRedeemed") => Ok(()),
-        Some("nothingToReset") => Err("Hạn mức chưa hết nên Codex không nạp lại, lượt vẫn còn".into()),
-        Some("noCredit") => Err("Tài khoản này không còn lượt nạp lại nào".into()),
-        other => Err(format!("Codex trả lời lạ: {}", other.unwrap_or("không có kết quả"))),
+        Some("nothingToReset") => {
+            Err(t!("The limit is not used up, so Codex did not reset it; you still have the reset").into())
+        }
+        Some("noCredit") => Err(t!("This account has no limit resets left").into()),
+        other => Err(t!("Unexpected reply from Codex: {}", other.unwrap_or(t!("no result")))),
     }
 }
 
@@ -246,9 +249,9 @@ fn from_codex(reply: &Value, home: Option<PathBuf>, at: u64) -> Account {
 fn codex_call(command: &str, method: &str, params: Value) -> Result<Value, String> {
     let mut run = crate::os::talk_to(command, &["app-server".into()], crate::daemon::plain_env());
     run.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-    let mut child = run.spawn().map_err(|e| format!("Không bật được Codex: {e}"))?;
+    let mut child = run.spawn().map_err(|e| t!("Could not start Codex: {e}"))?;
     let (Some(mut input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
-        return Err("Không nối được với Codex".into());
+        return Err(t!("Could not talk to Codex").into());
     };
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -261,18 +264,19 @@ fn codex_call(command: &str, method: &str, params: Value) -> Result<Value, Strin
             }
         }
     });
-    let mut say = |value: Value| writeln!(input, "{value}").map_err(|e| format!("Codex đã tắt: {e}"));
+    let mut say = |value: Value| writeln!(input, "{value}").map_err(|e| t!("Codex stopped: {e}"));
     let wait = |id: u64| loop {
-        let value = rx.recv_timeout(std::time::Duration::from_secs(20)).map_err(|_| "Codex không trả lời")?;
+        let value =
+            rx.recv_timeout(std::time::Duration::from_secs(20)).map_err(|_| t!("Codex does not answer"))?;
         if value["id"].as_u64() != Some(id) {
             continue;
         }
         return match value["error"]["message"].as_str() {
             None => Ok(value["result"].clone()),
             Some(_) if value["error"]["code"] == -32601 => {
-                Err("Bản Codex này cũ quá, cập nhật rồi thử lại".into())
+                Err(t!("This version of Codex is too old, update it and try again").into())
             }
-            Some(why) => Err(format!("Codex báo: {}", why.chars().take(200).collect::<String>())),
+            Some(why) => Err(t!("Codex says: {}", why.chars().take(200).collect::<String>())),
         };
     };
     let hello = json!({ "clientInfo": { "name": "x-agents", "version": env!("CARGO_PKG_VERSION") } });

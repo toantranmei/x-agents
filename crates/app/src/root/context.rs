@@ -10,6 +10,7 @@ use crate::ui::organisms::web_pane::{Menu, WebPane};
 use x_agents_core::history::Entry;
 use x_agents_core::scope::plain;
 use x_agents_core::web::Action;
+use x_agents_lang::t;
 
 /// Phím cố định, khác nhau giữa Mac và nơi khác.
 fn fixed(mac: &str, other: &str) -> Option<String> {
@@ -18,11 +19,11 @@ fn fixed(mac: &str, other: &str) -> Option<String> {
 
 fn reveal_label() -> &'static str {
     if cfg!(target_os = "macos") {
-        "Hiện trong Finder"
+        t!("Show in Finder")
     } else if cfg!(windows) {
-        "Hiện trong Explorer"
+        t!("Show in Explorer")
     } else {
-        "Hiện trong trình quản lý file"
+        t!("Show in file manager")
     }
 }
 
@@ -62,45 +63,45 @@ impl Root {
         let (link, image, text) = (m.link.clone(), m.image.clone(), m.text.trim().to_owned());
         let menu = ContextMenu::new(m.at, cx)
             .when(!link.is_empty(), |d| {
-                d.item(icon::PLUS, "Mở trong tab mới", fresh(link.clone(), false))
-                    .item(icon::EXTERNAL, "Mở bằng Chrome", outside(link.clone()))
-                    .item(icon::LINK, "Chép liên kết", copy(link.clone()))
-                    .item(icon::DISK, "Tải về", act(Action::Save { url: link.clone() }))
+                d.item(icon::PLUS, t!("Open in new tab"), fresh(link.clone(), false))
+                    .item(icon::EXTERNAL, t!("Open in Chrome"), outside(link.clone()))
+                    .item(icon::LINK, t!("Copy link"), copy(link.clone()))
+                    .item(icon::DISK, t!("Download"), act(Action::Save { url: link.clone() }))
                     .line()
             })
             .when(!image.is_empty(), |d| {
-                d.item(icon::COPY, "Chép ảnh", act(Action::CopyImage { x: m.spot.0, y: m.spot.1 }))
-                    .item(icon::DISK, "Lưu ảnh", act(Action::Save { url: image.clone() }))
-                    .item(icon::LINK, "Chép địa chỉ ảnh", copy(image.clone()))
+                d.item(icon::COPY, t!("Copy image"), act(Action::CopyImage { x: m.spot.0, y: m.spot.1 }))
+                    .item(icon::DISK, t!("Save image"), act(Action::Save { url: image.clone() }))
+                    .item(icon::LINK, t!("Copy image address"), copy(image.clone()))
                     .line()
             })
             .when(!text.is_empty(), |d| {
                 let brief: String = text.chars().take(24).collect();
                 let search = crate::launcher::address(&format!("? {text}"));
-                d.item(icon::COPY, "Chép", edit("copy")).hint(fixed("cmd-c", "ctrl-c")).item(
+                d.item(icon::COPY, t!("Copy"), edit("copy")).hint(fixed("cmd-c", "ctrl-c")).item(
                     icon::SEARCH,
-                    format!("Tìm “{brief}”"),
+                    t!("Search for “{brief}”"),
                     fresh(search, true),
                 )
             })
             .when(m.edit, |d| {
-                d.item(icon::CLIPBOARD, "Dán", edit("paste"))
+                d.item(icon::CLIPBOARD, t!("Paste"), edit("paste"))
                     .hint(fixed("cmd-v", "ctrl-v"))
-                    .item(icon::NOTE, "Dán chữ trơn", edit("pasteAndMatchStyle"))
-                    .item(icon::SELECT, "Chọn hết", edit("selectAll"))
+                    .item(icon::NOTE, t!("Paste as plain text"), edit("pasteAndMatchStyle"))
+                    .item(icon::SELECT, t!("Select all"), edit("selectAll"))
                     .hint(fixed("cmd-a", "ctrl-a"))
-                    .item(icon::UNDO, "Hoàn tác", edit("undo"))
+                    .item(icon::UNDO, t!("Undo"), edit("undo"))
                     .hint(fixed("cmd-z", "ctrl-z"))
             })
             .line()
             .when(link.is_empty() && image.is_empty() && !m.edit, |d| {
-                d.item(icon::BACK, "Lùi", act(Action::Back))
-                    .item(icon::CHEVRON, "Tới", act(Action::Forward))
-                    .item(icon::RELOAD, "Tải lại", act(Action::Reload))
+                d.item(icon::BACK, t!("Back"), act(Action::Back))
+                    .item(icon::CHEVRON, t!("Forward"), act(Action::Forward))
+                    .item(icon::RELOAD, t!("Reload"), act(Action::Reload))
                     .hint(fixed("cmd-r", "ctrl-r"))
                     .line()
             })
-            .item(icon::DIFF, "Soi phần tử này", act(Action::Inspect { at: Some(m.spot) }));
+            .item(icon::DIFF, t!("Inspect element"), act(Action::Inspect { at: Some(m.spot) }));
         self.show_context(menu, window, cx);
     }
 
@@ -133,58 +134,63 @@ impl Root {
         };
         let menu = ContextMenu::new(at, cx)
             .when(own, |d| {
-                d.item(icon::SEARCH, "Tìm trong trang", move |_, w, cx| {
+                d.item(icon::SEARCH, t!("Find in page"), move |_, w, cx| {
                     finding.update(cx, |p, cx| p.open_find(w, cx));
                 })
                 .hint(fixed("cmd-f", "ctrl-f"))
-                .item(icon::PLUS, "To hơn", act(Action::Zoom { by: 1 }))
+                .item(icon::PLUS, t!("Zoom in"), act(Action::Zoom { by: 1 }))
                 .hint(fixed("cmd-=", "ctrl-="))
-                .item(icon::MINIMIZE, "Nhỏ lại", act(Action::Zoom { by: -1 }))
+                .item(icon::MINIMIZE, t!("Zoom out"), act(Action::Zoom { by: -1 }))
                 .hint(fixed("cmd--", "ctrl--"))
             })
             .when(phone.is_none(), |d| {
-                d.item(icon::PHONE, "Xem cỡ điện thoại", sized(Some((390, 844)))).item(
+                d.item(icon::PHONE, t!("View at phone size"), sized(Some((390, 844)))).item(
                     icon::PHONE,
-                    "Xem cỡ máy tính bảng",
+                    t!("View at tablet size"),
                     sized(Some((820, 1180))),
                 )
             })
-            .when(phone.is_some(), |d| d.item(icon::PHONE, "Về cỡ của khung", sized(None)))
+            .when(phone.is_some(), |d| d.item(icon::PHONE, t!("Fit to the pane"), sized(None)))
             .line()
             .when(own, |d| {
-                d.item(icon::RELOAD, "Tải lại, bỏ bộ nhớ đệm", act(Action::HardReload))
-                    .item(icon::DIFF, "Công cụ nhà phát triển", act(Action::Inspect { at: None }))
+                d.item(icon::RELOAD, t!("Reload without cache"), act(Action::HardReload))
+                    .item(icon::DIFF, t!("Developer tools"), act(Action::Inspect { at: None }))
                     .hint(fixed("cmd-alt-i", "f12"))
             })
             .when(ads == "on", |d| {
-                let d = d.item(icon::BLOCK, "Hiện quảng cáo ở trang này", act(Action::Ads { all: false }));
-                let d = d.hint((blocked > 0).then(|| format!("đã chặn {blocked}")));
-                d.item(icon::BLOCK, "Tắt chặn quảng cáo ở mọi trang", act(Action::Ads { all: true }))
+                let d = d.item(icon::BLOCK, t!("Show ads on this page"), act(Action::Ads { all: false }));
+                let d = d.hint((blocked > 0).then(|| t!("{blocked} blocked")));
+                d.item(icon::BLOCK, t!("Turn off ad blocking everywhere"), act(Action::Ads { all: true }))
             })
             .when(ads == "site", |d| {
-                d.item(icon::BLOCK, "Chặn lại quảng cáo ở trang này", act(Action::Ads { all: false }))
+                d.item(icon::BLOCK, t!("Block ads on this page again"), act(Action::Ads { all: false }))
             })
-            .when(ads == "off", |d| d.item(icon::BLOCK, "Bật chặn quảng cáo", act(Action::Ads { all: true })))
+            .when(ads == "off", |d| {
+                d.item(icon::BLOCK, t!("Turn on ad blocking"), act(Action::Ads { all: true }))
+            })
             .when(url.is_some(), |d| {
-                d.item(icon::EXTERNAL, "Mở bằng Chrome hằng ngày", move |_, _, cx| {
+                d.item(icon::EXTERNAL, t!("Open in your everyday Chrome"), move |_, _, cx| {
                     let Some(url) = url.clone() else { return };
                     outside.update(cx, |p, cx| p.open_outside(url, cx));
                 })
             })
             // Chrome của máy: nhiều trang cùng nằm trong một khung.
             .when(!own, |d| {
-                let show =
-                    if hidden { "Hiện cửa sổ Chrome này" } else { "Giấu cửa sổ Chrome này" };
+                let show = if hidden { t!("Show this Chrome window") } else { t!("Hide this Chrome window") };
                 let d = d.item(icon::EXPAND, show, act(Action::Window { show: hidden })).line();
                 let d = tabs
                     .into_iter()
                     .fold(d, |d, (index, name)| d.item(icon::GLOBE, name, act(Action::Tab { index })));
-                d.item(icon::CLOSE, "Đóng trang đang xem", act(Action::CloseTab))
+                d.item(icon::CLOSE, t!("Close this page"), act(Action::CloseTab))
             })
             .line()
             .when(own, |d| {
                 // Đăng xuất hết thì nằm ở mục Plugins: ở đây bấm nhầm là mất mọi đăng nhập.
-                d.item(icon::CLOCK, "Xoá lịch sử web", act(Action::Forget { history: true, cookies: false }))
+                d.item(
+                    icon::CLOCK,
+                    t!("Clear browsing history"),
+                    act(Action::Forget { history: true, cookies: false }),
+                )
             });
         self.show_context(menu, window, cx);
     }
@@ -211,32 +217,32 @@ impl Root {
         if let Some(link) = link {
             let open = link.clone();
             menu = menu
-                .item(icon::EXTERNAL, "Mở liên kết", move |this, w, cx| {
+                .item(icon::EXTERNAL, t!("Open link"), move |this, w, cx| {
                     this.open_link(machine_of_term(id), &open, w, cx);
                 })
-                .item(icon::LINK, "Chép liên kết", copy(link))
+                .item(icon::LINK, t!("Copy link"), copy(link))
                 .line();
         }
         if let Some(path) = path {
             let open = path.clone();
             menu = menu
-                .item(icon::NOTE, format!("Xem {path}"), move |this, w, cx| {
+                .item(icon::NOTE, t!("View {path}"), move |this, w, cx| {
                     this.open_path_from(id, &open, w, cx);
                 })
-                .item(icon::COPY, "Chép đường dẫn này", copy(path))
+                .item(icon::COPY, t!("Copy this path"), copy(path))
                 .line();
         }
         menu = menu
-            .item(icon::COPY, "Chép", move |this, _, cx| this.with_view(id, cx, |v, cx| v.copy(cx)))
+            .item(icon::COPY, t!("Copy"), move |this, _, cx| this.with_view(id, cx, |v, cx| v.copy(cx)))
             .hint(fixed("cmd-c", "ctrl-c"))
             .enabled(selected)
-            .item(icon::CLIPBOARD, "Dán", move |this, _, cx| this.with_view(id, cx, TermView::paste))
+            .item(icon::CLIPBOARD, t!("Paste"), move |this, _, cx| this.with_view(id, cx, TermView::paste))
             .hint(fixed("cmd-v", "ctrl-v"))
-            .item(icon::SELECT, "Chọn hết", move |this, _, cx| {
+            .item(icon::SELECT, t!("Select all"), move |this, _, cx| {
                 this.with_view(id, cx, TermView::select_all)
             })
             .hint(fixed("cmd-a", "ctrl-alt-shift-a"))
-            .item(icon::SEARCH, "Tìm…", |this, w, cx| this.open_find(w, cx))
+            .item(icon::SEARCH, t!("Find…"), |this, w, cx| this.open_find(w, cx))
             .hint(hint("tim"))
             .line();
         // Agent đang mở thì lệnh sẽ bị coi là lời nhắc, nên không hiện.
@@ -255,51 +261,55 @@ impl Root {
             let fork = session.clone();
             menu = menu
                 .when(forks, |m| {
-                    m.item(icon::BRANCH, "Rẽ nhánh cuộc trò chuyện", move |this, w, cx| {
+                    m.item(icon::BRANCH, t!("Fork the conversation"), move |this, w, cx| {
                         this.fork_session(id, fork.clone(), w, cx);
                     })
                 })
-                .item(icon::CHAT, "Chuyển sang chat", move |this, w, cx| this.move_to_chat(id, w, cx))
-                .item(icon::COPY, "Chép mã phiên", copy(session))
+                .item(icon::CHAT, t!("Switch to chat"), move |this, w, cx| this.move_to_chat(id, w, cx))
+                .item(icon::COPY, t!("Copy session ID"), copy(session))
                 .line();
         }
         menu = menu
-            .item(icon::SPLIT_RIGHT, "Chia sang phải", move |this, w, cx| {
+            .item(icon::SPLIT_RIGHT, t!("Split right"), move |this, w, cx| {
                 this.open(Slot::Split(id, Axis::Row), None, w, cx);
             })
             .hint(hint("chia-phai"))
-            .item(icon::SPLIT_DOWN, "Chia xuống dưới", move |this, w, cx| {
+            .item(icon::SPLIT_DOWN, t!("Split down"), move |this, w, cx| {
                 this.open(Slot::Split(id, Axis::Column), None, w, cx);
             })
             .hint(hint("chia-duoi"))
             .when(many, |m| {
-                m.item(icon::EVEN, "Chia đều các ô", |this, w, cx| {
+                m.item(icon::EVEN, t!("Make panes equal"), |this, w, cx| {
                     this.layout.even_panes();
                     this.changed(w, cx);
                 })
                 .item(
                     icon::EXPAND,
-                    if zoomed { "Thu ô lại" } else { "Phóng to ô này" },
+                    if zoomed { t!("Unzoom pane") } else { t!("Zoom this pane") },
                     |this, w, cx| this.toggle_zoom(w, cx),
                 )
                 .hint(hint("phong-o"))
             })
             .line()
-            .item(icon::PENCIL, "Đổi tên tab…", move |this, w, cx| this.start_rename(id, w, cx))
+            .item(icon::PENCIL, t!("Rename tab…"), move |this, w, cx| this.start_rename(id, w, cx))
             .hint(hint("doi-ten"))
             .item(
                 icon::ERASER,
-                if is_agent { "Xoá phần đã cuộn qua" } else { "Xoá màn hình" },
+                if is_agent { t!("Clear scrollback") } else { t!("Clear screen") },
                 move |this, _, _| this.send(Request::TermClear { term: id }),
             )
             .hint(hint("xoa-man"))
-            .item(icon::RELOAD, "Sửa terminal bị loạn", move |this, _, _| {
+            .item(icon::RELOAD, t!("Fix a garbled terminal"), move |this, _, _| {
                 this.send(Request::TermRepair { term: id });
             })
             .line()
-            .item(icon::CLOSE, if many { "Đóng ô này" } else { "Đóng tab" }, move |this, w, cx| {
-                this.close(id, w, cx);
-            })
+            .item(
+                icon::CLOSE,
+                if many { t!("Close this pane") } else { t!("Close tab") },
+                move |this, w, cx| {
+                    this.close(id, w, cx);
+                },
+            )
             .hint(hint("dong"))
             .danger();
         self.show_context(menu, window, cx);
@@ -314,7 +324,7 @@ impl Root {
         self.ask_sessions(window, cx, move |this, all, window, cx| {
             match all.into_iter().find(|s| s.id == session) {
                 Some(s) => this.open(Slot::Tab, Some(format!("{} --fork-session", s.resume)), window, cx),
-                None => this.say("Phiên này chưa có câu nào để rẽ nhánh.", cx),
+                None => this.say(t!("This session has no messages to fork yet."), cx),
             }
         });
     }
@@ -360,56 +370,52 @@ impl Root {
             })
             .collect();
         let menu = ContextMenu::new(at, cx)
-            .item(icon::PENCIL, "Đổi tên…", move |this, w, cx| this.start_rename(focus, w, cx))
+            .item(icon::PENCIL, t!("Rename…"), move |this, w, cx| this.start_rename(focus, w, cx))
             .hint(hint("doi-ten"))
-            .item(icon::PIN, if pinned { "Bỏ ghim" } else { "Ghim" }, move |this, w, cx| {
+            .item(icon::PIN, if pinned { t!("Unpin") } else { t!("Pin") }, move |this, w, cx| {
                 this.layout.pin_tab(group, index);
                 this.changed(w, cx);
             })
             .hint(hint("ghim-tab"))
             .when(chats && swap, |m| {
-                m.item(icon::TERMINAL, "Mở tiếp trong terminal", move |this, w, cx| {
+                m.item(icon::TERMINAL, t!("Continue in terminal"), move |this, w, cx| {
                     this.move_to_terminal(focus, w, cx)
                 })
             })
             .when(agent && !chats, |m| {
-                m.item(icon::CHAT, "Chuyển sang chat", move |this, w, cx| this.move_to_chat(focus, w, cx))
+                m.item(icon::CHAT, t!("Switch to chat"), move |this, w, cx| this.move_to_chat(focus, w, cx))
             })
             .when(is_term, |m| {
-                m.item(icon::SPLIT_RIGHT, "Thêm terminal bên phải", move |this, w, cx| {
+                m.item(icon::SPLIT_RIGHT, t!("Add terminal on the right"), move |this, w, cx| {
                     this.layout.reveal(focus);
                     this.open(Slot::Split(focus, Axis::Row), None, w, cx);
                 })
-                .item(
-                    icon::SPLIT_DOWN,
-                    "Thêm terminal bên dưới",
-                    move |this, w, cx| {
-                        this.layout.reveal(focus);
-                        this.open(Slot::Split(focus, Axis::Column), None, w, cx);
-                    },
-                )
+                .item(icon::SPLIT_DOWN, t!("Add terminal below"), move |this, w, cx| {
+                    this.layout.reveal(focus);
+                    this.open(Slot::Split(focus, Axis::Column), None, w, cx);
+                })
             })
             .when(crowded, |m| {
                 m.line()
-                    .item(icon::SPLIT_RIGHT, "Tách tab sang khung bên phải", move |this, w, cx| {
+                    .item(icon::SPLIT_RIGHT, t!("Move tab to a pane on the right"), move |this, w, cx| {
                         this.tab_to_side(focus, Side::Right, w, cx);
                     })
-                    .item(icon::SPLIT_DOWN, "Tách tab xuống khung bên dưới", move |this, w, cx| {
+                    .item(icon::SPLIT_DOWN, t!("Move tab to a pane below"), move |this, w, cx| {
                         this.tab_to_side(focus, Side::Down, w, cx);
                     })
             })
             .when(home_has_more, |m| {
-                m.item(icon::EXTERNAL, "Đưa ra cửa sổ mới", move |this, w, cx| {
+                m.item(icon::EXTERNAL, t!("Move to a new window"), move |this, w, cx| {
                     this.pop_out(Carried::Tab(focus), None, w, cx);
                 })
             })
             .when(own.is_some(), |m| {
-                m.item(icon::BACK, "Đưa về cửa sổ chính", move |this, w, cx| {
+                m.item(icon::BACK, t!("Move back to the main window"), move |this, w, cx| {
                     this.send_to(Carried::Tab(focus), None, w, cx);
                 })
             })
             .each(rooms, |m, (id, name)| {
-                m.item(icon::SCREEN, format!("Đưa sang cửa sổ có {name}"), move |this, w, cx| {
+                m.item(icon::SCREEN, t!("Move to the window with {name}"), move |this, w, cx| {
                     this.send_to(Carried::Tab(focus), Some(id), w, cx);
                 })
             })
@@ -421,20 +427,20 @@ impl Root {
                 this.changed(w, cx);
             })
             .line()
-            .item(icon::CLOSE, "Đóng", move |this, w, cx| match inside[..] {
+            .item(icon::CLOSE, t!("Close"), move |this, w, cx| match inside[..] {
                 [only] => this.close(only, w, cx),
                 _ => this.close_idle(inside.clone(), w, cx),
             })
-            .item(icon::CLOSE, "Đóng các tab khác", move |this, w, cx| {
+            .item(icon::CLOSE, t!("Close other tabs"), move |this, w, cx| {
                 this.close_idle(others.clone(), w, cx);
             })
             .enabled(has_others)
-            .item(icon::CLOSE, "Đóng các tab bên phải", move |this, w, cx| {
+            .item(icon::CLOSE, t!("Close tabs to the right"), move |this, w, cx| {
                 this.close_idle(after.clone(), w, cx);
             })
             .enabled(has_after)
             .line()
-            .item(icon::RELOAD, "Mở lại tab vừa đóng", |this, w, cx| this.reopen_tab(w, cx))
+            .item(icon::RELOAD, t!("Reopen closed tab"), |this, w, cx| this.reopen_tab(w, cx))
             .hint(hint("mo-lai"))
             .enabled(!self.closed.is_empty());
         self.show_context(menu, window, cx);
@@ -459,24 +465,24 @@ impl Root {
             }
         };
         let menu = ContextMenu::new(at, cx)
-            .item(icon::SPLIT_RIGHT, "Thêm terminal bên phải", split(Axis::Row))
-            .item(icon::SPLIT_DOWN, "Thêm terminal bên dưới", split(Axis::Column))
+            .item(icon::SPLIT_RIGHT, t!("Add terminal on the right"), split(Axis::Row))
+            .item(icon::SPLIT_DOWN, t!("Add terminal below"), split(Axis::Column))
             .when(many, |m| {
                 m.item(
                     icon::EXPAND,
-                    if zoomed { "Thu ô lại" } else { "Phóng to ô" },
+                    if zoomed { t!("Unzoom pane") } else { t!("Zoom pane") },
                     move |this, w, cx| {
                         this.layout.reveal(focus);
                         this.toggle_zoom(w, cx);
                     },
                 )
             })
-            .item(icon::EVEN, "Chia đều các khung", |this, w, cx| {
+            .item(icon::EVEN, t!("Make split panes equal"), |this, w, cx| {
                 this.layout.even_panes();
                 this.changed(w, cx);
             })
             .line()
-            .item(icon::CLOSE, "Đóng mọi tab trong khung", move |this, w, cx| {
+            .item(icon::CLOSE, t!("Close all tabs in this pane"), move |this, w, cx| {
                 this.close_idle(all.clone(), w, cx);
             })
             .danger();
@@ -500,12 +506,15 @@ impl Root {
                 if matches!(result, Ok(Reply::Busy { program: None })) {
                     this.send(Request::TermClose { term: id });
                 } else {
-                    this.say("Tab nào đang chạy việc thì được giữ lại.", cx);
+                    this.say(t!("Tabs with something running were kept."), cx);
                 }
             });
         }
         if kept > 0 {
-            self.say(format!("Giữ lại {kept} terminal đang có agent. Muốn đóng thì đóng từng cái."), cx);
+            self.say(
+                t!("Kept {kept} terminals that have an agent. Close them one by one if you want to."),
+                cx,
+            );
         }
     }
 
@@ -531,13 +540,13 @@ impl Root {
             }
         };
         let mut menu = ContextMenu::new(at, cx)
-            .item(icon::TERMINAL, "Terminal mới", go(|this, w, cx| this.open(Slot::Tab, None, w, cx)))
+            .item(icon::TERMINAL, t!("New terminal"), go(|this, w, cx| this.open(Slot::Tab, None, w, cx)))
             .hint(hint("tab-moi"))
             .enabled(!missing);
         for kind in self.commands.shown() {
             let (place, command) = (path.to_owned(), self.commands.get(kind).to_owned());
             menu = menu
-                .item(icon::BOLT, format!("Mở {}", kind.label()), move |this, w, cx| {
+                .item(icon::BOLT, t!("Open {}", kind.label()), move |this, w, cx| {
                     this.select(place.clone(), w, cx);
                     this.open(Slot::Tab, Some(command.clone()), w, cx);
                 })
@@ -548,28 +557,28 @@ impl Root {
             .when(git, |m| {
                 m.item(
                     icon::DIFF,
-                    "Thay đổi và commit",
+                    t!("Changes and commit"),
                     go(|this, w, cx| this.show_extra(Extra::Changes, w, cx)),
                 )
                 .hint(hint("thay-doi"))
                 .enabled(!missing)
                 .item(
                     icon::CLOCK,
-                    "Lịch sử commit",
+                    t!("Commit history"),
                     go(|this, w, cx| this.show_extra(Extra::History { file: None }, w, cx)),
                 )
                 .hint(hint("lich-su"))
                 .enabled(!missing)
-                .item(icon::BRANCH, "Đổi nhánh…", go(|this, w, cx| this.open_branches(w, cx)))
+                .item(icon::BRANCH, t!("Switch branch…"), go(|this, w, cx| this.open_branches(w, cx)))
                 .hint(hint("doi-nhanh"))
                 .enabled(!missing)
             })
-            .item(icon::SEARCH, "Tìm chữ trong mọi file", go(|this, w, cx| this.find_in_files(w, cx)))
+            .item(icon::SEARCH, t!("Search all files"), go(|this, w, cx| this.find_in_files(w, cx)))
             .hint(hint("tim-ca-du-an"))
             .enabled(!missing)
             .item(
                 icon::TREE,
-                "Cây thư mục",
+                t!("File tree"),
                 go(|this, w, cx| {
                     (this.layout.tree, this.layout.past) = (true, false);
                     this.changed(w, cx);
@@ -577,7 +586,7 @@ impl Root {
             )
             .hint(hint("cay"))
             .enabled(!missing)
-            .item(icon::EXTERNAL, "Đưa sang cửa sổ mới", {
+            .item(icon::EXTERNAL, t!("Move to new window"), {
                 let place = path.to_owned();
                 move |this, w, cx| this.move_to_window(place.clone(), w, cx)
             })
@@ -586,12 +595,12 @@ impl Root {
             .line();
         menu = self.outside_items(menu, path, !missing);
         if let Some(branch) = branch {
-            menu = menu.item(icon::COPY, "Chép tên nhánh", copy(branch));
+            menu = menu.item(icon::COPY, t!("Copy branch name"), copy(branch));
         }
         if let Some((project, tree)) = tree.filter(|(_, w)| !w.main) {
             menu = menu
                 .line()
-                .item(icon::CLOSE, "Xoá worktree…", move |this, w, cx| {
+                .item(icon::CLOSE, t!("Delete worktree…"), move |this, w, cx| {
                     this.remove_worktree(&project, &tree, w, cx);
                 })
                 .danger();
@@ -605,7 +614,7 @@ impl Root {
             for app in launcher::editors() {
                 let place = path.to_owned();
                 menu = menu
-                    .item(icon::EXTERNAL, format!("Mở bằng {app}"), move |this, _, cx| {
+                    .item(icon::EXTERNAL, t!("Open in {app}"), move |this, _, cx| {
                         if let Err(e) = launcher::open_in(app, &place) {
                             this.say(e, cx);
                         }
@@ -617,7 +626,7 @@ impl Root {
                 .item(icon::FOLDER, reveal_label(), move |_, _, cx| cx.reveal_path(&launcher::native(&place)))
                 .enabled(exists);
         }
-        menu.item(icon::COPY, "Chép đường dẫn", copy(plain(path).display().to_string()))
+        menu.item(icon::COPY, t!("Copy path"), copy(plain(path).display().to_string()))
     }
 
     pub(crate) fn project_menu(
@@ -633,16 +642,16 @@ impl Root {
         let pinned = self.layout.pinned.contains(&p.id);
         let menu = ContextMenu::new(at, cx)
             .when(p.git, |m| {
-                m.item(icon::PLUS, "Worktree mới…", move |this, w, cx| this.new_worktree(&make, w, cx))
+                m.item(icon::PLUS, t!("New worktree…"), move |this, w, cx| this.new_worktree(&make, w, cx))
                     .hint(hint("worktree-moi"))
-                    .item(icon::DISK, "Dọn worktree…", |this, w, cx| {
+                    .item(icon::DISK, t!("Clean up worktrees…"), |this, w, cx| {
                         this.open_clean(disk::Tab::Trees, w, cx)
                     })
             })
-            .item(icon::FOLDER, "Dung lượng dự án…", move |this, w, cx| {
+            .item(icon::FOLDER, t!("Project disk usage…"), move |this, w, cx| {
                 this.open_project_use(&weigh, w, cx)
             })
-            .item(icon::PIN, if pinned { "Bỏ ghim" } else { "Ghim lên đầu" }, move |this, w, cx| {
+            .item(icon::PIN, if pinned { t!("Unpin") } else { t!("Pin to top") }, move |this, w, cx| {
                 if !this.layout.pinned.remove(&pin) {
                     this.layout.pinned.insert(pin.clone());
                 }
@@ -653,7 +662,7 @@ impl Root {
         let menu = self
             .outside_items(menu, &path, true)
             .line()
-            .item(icon::CLOSE, "Bỏ khỏi danh sách…", {
+            .item(icon::CLOSE, t!("Remove from the list…"), {
                 let path = path.clone();
                 move |this, w, cx| {
                     let (project, name, path) = (project.clone(), name.clone(), path.clone());
@@ -676,10 +685,10 @@ impl Root {
         let forks = agent.is_some_and(|a| a.kind == agents::Kind::Claude.name());
         let unseen = self.calling.contains(&id);
         let mut menu = ContextMenu::new(at, cx)
-            .item(icon::TERMINAL, "Tới terminal này", move |this, w, cx| this.go_to(id, w, cx))
+            .item(icon::TERMINAL, t!("Go to this terminal"), move |this, w, cx| this.go_to(id, w, cx))
             .item(
                 icon::EYE,
-                if unseen { "Đánh dấu đã xem" } else { "Đánh dấu chưa xem" },
+                if unseen { t!("Mark as read") } else { t!("Mark as unread") },
                 move |this, _, cx| {
                     if !this.calling.remove(&id) {
                         this.calling.insert(id);
@@ -687,7 +696,7 @@ impl Root {
                     cx.notify();
                 },
             )
-            .item(icon::PENCIL, "Đổi tên tab…", move |this, w, cx| {
+            .item(icon::PENCIL, t!("Rename tab…"), move |this, w, cx| {
                 this.go_to(id, w, cx);
                 this.start_rename(id, w, cx);
             })
@@ -696,14 +705,15 @@ impl Root {
             let fork = session.clone();
             menu = menu
                 .when(forks, |m| {
-                    m.item(icon::BRANCH, "Rẽ nhánh cuộc trò chuyện", move |this, w, cx| {
+                    m.item(icon::BRANCH, t!("Fork the conversation"), move |this, w, cx| {
                         this.fork_session(id, fork.clone(), w, cx);
                     })
                 })
-                .item(icon::COPY, "Chép mã phiên", copy(session))
+                .item(icon::COPY, t!("Copy session ID"), copy(session))
                 .line();
         }
-        let menu = menu.item(icon::CLOSE, "Dừng và đóng…", move |this, w, cx| this.close(id, w, cx)).danger();
+        let menu =
+            menu.item(icon::CLOSE, t!("Stop and close…"), move |this, w, cx| this.close(id, w, cx)).danger();
         self.show_context(menu, window, cx);
     }
 
@@ -722,21 +732,24 @@ impl Root {
         let mut menu = ContextMenu::new(code.at, cx);
         let text = code.text.clone();
         menu = menu
-            .item(icon::COPY, "Chép", copy(text.clone().unwrap_or_default()))
+            .item(icon::COPY, t!("Copy"), copy(text.clone().unwrap_or_default()))
             .hint(Some(if cfg!(target_os = "macos") { "⌘C" } else { "Ctrl+C" }.into()))
             .enabled(text.is_some());
         if let Some(spot) = spot {
             let insert = spot.clone();
             menu = menu
-                .item(icon::PENCIL, "Gửi chỗ này cho agent", move |this, w, cx| {
+                .item(icon::PENCIL, t!("Send this to an agent"), move |this, w, cx| {
                     this.insert_text(w, cx, |_| format!("{insert} "));
                 })
-                .item(icon::COPY, format!("Chép {}", spot.rsplit('/').next().unwrap_or(&spot)), copy(spot));
+                .item(icon::COPY, t!("Copy {}", spot.rsplit('/').next().unwrap_or(&spot)), copy(spot));
         }
-        menu = menu.line().item(icon::SEARCH, "Tìm…", |this, w, cx| this.open_find(w, cx)).hint(hint("tim"));
+        menu = menu
+            .line()
+            .item(icon::SEARCH, t!("Find…"), |this, w, cx| this.open_find(w, cx))
+            .hint(hint("tim"));
         if !self.layout.focused().and_then(|id| self.extras.get(&id)).is_some_and(|(v, _)| v.is_file()) {
             let view = path.to_owned();
-            menu = menu.item(icon::NOTE, "Xem cả file", move |this, w, cx| {
+            menu = menu.item(icon::NOTE, t!("View whole file"), move |this, w, cx| {
                 this.show_extra(Extra::File { path: view.clone() }, w, cx);
             });
         }
@@ -752,9 +765,9 @@ impl Root {
     ) {
         let (hash, insert) = (entry.hash.clone(), entry.hash.get(..10).unwrap_or(&entry.hash).to_owned());
         let menu = ContextMenu::new(at, cx)
-            .item(icon::COPY, "Chép mã commit", copy(hash))
-            .item(icon::COPY, "Chép lời mô tả", copy(entry.subject.clone()))
-            .item(icon::PENCIL, "Gửi mã này cho agent", move |this, w, cx| {
+            .item(icon::COPY, t!("Copy commit hash"), copy(hash))
+            .item(icon::COPY, t!("Copy commit message"), copy(entry.subject.clone()))
+            .item(icon::PENCIL, t!("Send this hash to an agent"), move |this, w, cx| {
                 this.insert_text(w, cx, |_| format!("{insert} "));
             });
         self.show_context(menu, window, cx);
@@ -778,32 +791,32 @@ impl Root {
         let here = full.clone();
         let menu = ContextMenu::new(at, cx)
             .when(!dir, |m| {
-                m.item(icon::NOTE, "Xem file", move |this, w, cx| {
+                m.item(icon::NOTE, t!("View file"), move |this, w, cx| {
                     this.show_extra(Extra::File { path: view.clone() }, w, cx);
                 })
                 .enabled(exists)
             })
             .when(dir, |m| {
-                m.item(icon::TERMINAL, "Mở terminal ở đây", move |this, w, cx| {
+                m.item(icon::TERMINAL, t!("Open a terminal here"), move |this, w, cx| {
                     let quoted = plain(&here).display().to_string().replace('\'', r"'\''");
                     // Dùng shell đang chờ sẵn rồi `cd`, nhanh hơn nhiều so với mở shell mới ở đó.
                     let name = folder_name(&here);
                     this.open_named(Slot::Tab, Some(format!("cd '{quoted}'")), Some(name), w, cx);
                 })
             })
-            .item(icon::PENCIL, "Gõ đường dẫn vào terminal", move |this, w, cx| {
+            .item(icon::PENCIL, t!("Type the path into the terminal"), move |this, w, cx| {
                 this.insert_path(&insert, w, cx);
             })
             .line();
         let mut menu = self.outside_items(menu, &full, exists).item(
             icon::COPY,
-            "Chép đường dẫn tương đối",
+            t!("Copy relative path"),
             copy(path.clone()),
         );
         let git = self.projects.iter().any(|p| p.worktrees.iter().any(|w| w.path == place));
         if git {
             let file = path.clone();
-            menu = menu.line().item(icon::CLOCK, "Các lần sửa", move |this, w, cx| {
+            menu = menu.line().item(icon::CLOCK, t!("File history"), move |this, w, cx| {
                 this.show_extra(Extra::History { file: Some(file.clone()) }, w, cx);
             });
         }
@@ -819,12 +832,12 @@ impl Root {
             let (rename, gone) = ((tree.clone(), path.clone()), (tree.clone(), path.clone()));
             menu = menu
                 .line()
-                .item(icon::NOTE, "File mới…", new(false))
-                .item(icon::FOLDER_NEW, "Thư mục mới…", new(true))
-                .item(icon::PENCIL, "Đổi tên…", move |_, w, cx| {
+                .item(icon::NOTE, t!("New file…"), new(false))
+                .item(icon::FOLDER_NEW, t!("New folder…"), new(true))
+                .item(icon::PENCIL, t!("Rename…"), move |_, w, cx| {
                     let _ = rename.0.update(cx, |t, cx| t.start_rename(rename.1.clone(), w, cx));
                 })
-                .item(icon::TRASH, "Xoá", move |_, _, cx| {
+                .item(icon::TRASH, t!("Delete"), move |_, _, cx| {
                     let _ = gone.0.update(cx, |t, cx| t.trash(gone.1.clone(), cx));
                 })
                 .danger();
@@ -832,7 +845,7 @@ impl Root {
         if let Source::Changes(Some(pane)) = from {
             menu = menu
                 .line()
-                .item(icon::UNDO, "Bỏ thay đổi…", move |this, w, cx| {
+                .item(icon::UNDO, t!("Discard changes…"), move |this, w, cx| {
                     let kind = Kind::Discard { pane: pane.clone(), paths: vec![path.clone()] };
                     this.show_dialog(kind, w, cx);
                 })

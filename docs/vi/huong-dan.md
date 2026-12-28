@@ -147,13 +147,17 @@ Agent gõ `x-agents guide` để biết cách mở agent khác, tạo worktree, 
 
 ## Máy khác
 
-Cài đặt › Máy qua SSH: đặt tên và gõ địa chỉ SSH (`toan@may-nha`, hoặc tên trong `~/.ssh/config`). Cần đăng nhập được bằng khoá, không hỏi mật khẩu. App tự chép lệnh `x-agents` sang; máy kia khác hệ thì cần file `may-khac/x-agents-<hệ>-<chip>` lúc đóng gói. Đứt mạng thì tự nối lại, terminal bên đó vẫn chạy.
+Mọi thứ về nối máy nằm ở một trang: **Kết nối máy** ở đầu cột trái, hoặc Cài đặt › Kết nối máy.
+
+Nối qua SSH: đặt tên và gõ địa chỉ SSH (`toan@may-nha`, hoặc tên trong `~/.ssh/config`). Cần đăng nhập được bằng khoá, không hỏi mật khẩu. App tự chép lệnh `x-agents` sang; máy kia khác hệ thì cần file `may-khac/x-agents-<hệ>-<chip>` lúc đóng gói. Đứt mạng thì tự nối lại, terminal bên đó vẫn chạy.
 
 Nếu máy kia là Mac, mở x-agents ở đó một lần trước: phần chạy nền sinh ra từ SSH không đọc được Keychain, nên Claude có thể báo chưa đăng nhập.
 
-Ghép với máy Windows ở nhà, không cần VPN hay SSH: trên máy đó mở x-agents › Cài đặt › **Máy này**, bấm **Bật** rồi đồng ý quyền quản trị, app hiện một mã ngắn. Trên Mac vào Cài đặt › Điều khiển từ xa, nhập mã rồi bấm Ghép. Mã dùng một lần, sống 10 phút.
+Ghép bằng mã, không cần VPN hay SSH, giữa hai máy bất kỳ chạy Mac, Windows hay Linux: trên máy muốn nối tới, bật **Cho máy khác nối vào máy này** (Windows hỏi quyền quản trị một lần), app hiện một mã ngắn. Trên máy kia mở cùng trang đó, nhập mã rồi bấm Ghép. Mã dùng một lần, sống 10 phút. Ghép là một chiều; muốn nối chiều ngược lại thì làm lại với hai máy đổi vai.
 
-Ghép xong, dự án và terminal của máy Windows hiện ngay ở cột trái như của máy này: mở terminal, chạy agent, xem diff, commit, mở web ở cổng của nó. Phần này chỉ gửi chữ nên mạng yếu vẫn mượt, không cần mở màn hình.
+Đóng app vẫn nhận kết nối, và đăng nhập lại vào máy là tự nhận tiếp; Windows thì nhận được cả ở màn hình khoá. Mac đang cắm điện thì không tự ngủ, chạy pin thì vẫn ngủ và lúc đó không nối vào được. Xem và điều khiển màn hình mới có khi máy kia là Windows.
+
+Ghép xong, dự án và terminal của máy kia hiện ngay ở cột trái như của máy này: mở terminal, chạy agent, xem diff, commit, mở web ở cổng của nó. Phần này chỉ gửi chữ nên mạng yếu vẫn mượt, không cần mở màn hình.
 
 Có từ hai máy thì cột trái chia thành từng vùng, bấm tên máy để gập, nút + thêm dự án vào đúng máy đó. Terminal thuộc về máy chứa dự án: gõ ở đây nhưng lệnh, file và agent chạy bên đó, và hàng tab ghi tên máy. Mất nối thì dự án của nó mờ đi chứ không biến mất.
 
@@ -167,7 +171,7 @@ Làm việc ở máy khác mà như ngồi ở đó: dán ảnh hoặc thả fil
 
 Nút tuỳ chỉnh trên thanh đó đổi độ phân giải, ưu tiên hình, tiếng, và gửi những phím macOS không có (Win+E, Ctrl+Alt+Del…). Mỗi máy nhớ lựa chọn riêng. Mặc định máy Windows đổi sang cỡ gần với màn hình Mac nhất, thôi xem thì về cỡ cũ.
 
-Phím, chuột, chép dán, khoá máy và loa ở nhà nằm trong Cài đặt › Điều khiển từ xa. Chép dán hai chiều: chữ và hình tự sang; file từ Mac đi khi bấm dán; file chép bên Windows thì hiện nút **Tải về**. Bộ gõ tiếng Việt phải bật ở máy Windows.
+Phím, chuột, chép dán, khoá máy và loa ở nhà nằm trong Cài đặt › Kết nối máy. Chép dán hai chiều: chữ và hình tự sang; file từ Mac đi khi bấm dán; file chép bên Windows thì hiện nút **Tải về**. Bộ gõ tiếng Việt phải bật ở máy Windows.
 
 Phần nhận kết nối chạy như một dịch vụ Windows ở `C:\Program Files\x-agents`: vào được màn hình khoá, hộp hỏi quyền quản trị và sau khi máy khởi động lại. Nó cũng tự lên bản mới khi không có ai đang điều khiển, và quay về bản cũ nếu bản mới không trụ được. Cách truyền và số đo: [man-hinh-tu-xa.md](man-hinh-tu-xa.md).
 

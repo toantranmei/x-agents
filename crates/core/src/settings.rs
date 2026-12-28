@@ -6,6 +6,7 @@ use crate::paths::write_atomic;
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
+use x_agents_lang::t;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -37,15 +38,15 @@ impl Settings {
 /// Đường dẫn đầy đủ của một shell, tìm theo `PATH` nếu chỉ có tên.
 pub fn find_shell(name: &str, path: &str) -> Result<PathBuf, String> {
     let name = name.trim();
-    let missing = || format!("Không tìm thấy shell \"{name}\" trên máy này");
+    let missing = || t!("The shell \"{name}\" was not found on this machine");
     if Path::new(name).is_absolute() {
         return Some(PathBuf::from(name)).filter(|p| os::is_runnable(p)).ok_or_else(missing);
     }
     if name.is_empty() || name.contains(['/', '\\']) {
         return Err(if cfg!(windows) {
-            "Nhập tên shell như pwsh, cmd, wsl, hoặc đường dẫn đầy đủ".into()
+            t!("Enter a shell such as pwsh, cmd or wsl, or a full path").into()
         } else {
-            "Nhập tên shell như bash, hoặc đường dẫn đầy đủ như /bin/bash".into()
+            t!("Enter a shell such as bash, or a full path such as /bin/bash").into()
         });
     }
     os::find_program(name, path).ok_or_else(missing)

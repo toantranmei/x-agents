@@ -21,6 +21,8 @@ pub use fetch::{Found, bring, look};
 pub use news::{News, Piece, Version, digest};
 pub use patch::unpack;
 pub use place::Place;
+
+x_agents_lang::watch!();
 pub use swap::{Start, fine, install, note_start, put_back};
 
 pub type Res<T> = Result<T, String>;

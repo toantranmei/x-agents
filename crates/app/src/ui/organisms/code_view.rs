@@ -12,6 +12,7 @@ use crate::ui::tokens;
 use crate::ui::tokens::{px, text_px};
 use gpui::{prelude::*, *};
 use std::ops::Range;
+use x_agents_lang::t;
 
 /// Dòng dài hơn thế này (file đã nén) chỉ hiện phần đầu; chép vẫn được cả dòng.
 const LONGEST: usize = 2000;
@@ -157,7 +158,7 @@ impl CodeView {
 
     pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.find.is_none() {
-            let input = cx.new(|cx| TextInput::new("Tìm trong file", cx).bare());
+            let input = cx.new(|cx| TextInput::new(t!("Find in file"), cx).bare());
             let changes = cx.subscribe(&input, |this, _, _: &Changed, cx| this.seek(true, cx));
             self.find = Some(Find { input, found: Vec::new(), now: 0, _changes: changes });
         }
@@ -275,7 +276,7 @@ impl CodeView {
                 )
             })
             .child(div().flex_none().pl_1().pr_4().child(body))
-            .when(cut > 0, |d| d.child(note(format!("… còn {cut} ký tự")).flex_none().pr_4()))
+            .when(cut > 0, |d| d.child(note(t!("… {cut} more characters")).flex_none().pr_4()))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, e: &MouseDownEvent, window, cx| {
@@ -302,7 +303,7 @@ impl CodeView {
     fn finder(&self, find: &Find, cx: &mut Context<Self>) -> Div {
         let count = match (find.input.read(cx).text().is_empty(), find.found.len()) {
             (true, _) => String::new(),
-            (_, 0) => "không thấy".into(),
+            (_, 0) => t!("not found").into(),
             (_, all) => format!("{}/{all}{}", find.now + 1, if all == MOST_FOUND { "+" } else { "" }),
         };
         find_bar(find.input.clone(), count)

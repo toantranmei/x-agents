@@ -7,25 +7,32 @@ use crate::ui::tokens::px;
 use x_agents_core::chat::{Mode, Progress};
 use x_agents_core::fold::fold;
 use x_agents_core::status::{self, State};
+use x_agents_lang::t;
 
-const MODES: [(Mode, &str, &str); 6] = [
-    (Mode::Own, "Theo máy", "Theo cấu hình bạn đã đặt cho agent"),
-    (Mode::Ask, "Hỏi trước", "Sửa file hay chạy lệnh đều hỏi"),
-    (Mode::Edits, "Tự sửa file", "Sửa file trong dự án không hỏi, lệnh thì vẫn hỏi"),
-    (Mode::Plan, "Lập kế hoạch", "Chỉ đọc và đề xuất, chưa đụng tới gì"),
-    (Mode::Auto, "Tự duyệt", "Một AI khác xét duyệt thay bạn"),
-    (Mode::Full, "Toàn quyền", "Không hỏi gì cả, kể cả lệnh xoá"),
-];
+fn modes() -> Vec<(Mode, &'static str, &'static str)> {
+    vec![
+        (Mode::Own, t!("System"), t!("Use the settings you gave the agent")),
+        (Mode::Ask, t!("Ask first"), t!("Ask before every edit and command")),
+        (
+            Mode::Edits,
+            t!("Edit automatically"),
+            t!("Edit project files without asking, still ask for commands"),
+        ),
+        (Mode::Plan, t!("Plan"), t!("Only read and propose, touch nothing yet")),
+        (Mode::Auto, t!("Auto-review"), t!("Another AI reviews for you")),
+        (Mode::Full, t!("Full access"), t!("Ask nothing, not even for delete commands")),
+    ]
+}
 
 fn effort_name(level: &str) -> String {
     match level {
-        "none" => "Không",
-        "minimal" => "Rất thấp",
-        "low" => "Thấp",
-        "medium" => "Vừa",
-        "high" => "Cao",
-        "xhigh" | "extra-high" => "Rất cao",
-        "max" => "Tối đa",
+        "none" => t!("None"),
+        "minimal" => t!("Very low"),
+        "low" => t!("Low"),
+        "medium" => t!("Medium"),
+        "high" => t!("High"),
+        "xhigh" | "extra-high" => t!("Very high"),
+        "max" => t!("Maximum"),
         other => other,
     }
     .to_owned()
@@ -36,9 +43,9 @@ type Line = (String, String, bool);
 
 impl ChatPane {
     /// Cursor không có AI nào duyệt thay.
-    fn modes(&self) -> impl Iterator<Item = &'static (Mode, &'static str, &'static str)> + use<> {
+    fn modes(&self) -> impl Iterator<Item = (Mode, &'static str, &'static str)> + use<> {
         let cursor = self.copy.info.kind == x_agents_core::agents::Kind::Cursor;
-        MODES.iter().filter(move |m| !cursor || m.0 != Mode::Auto)
+        modes().into_iter().filter(move |m| !cursor || m.0 != Mode::Auto)
     }
 
     // ── Bảng nhỏ ──
@@ -108,13 +115,14 @@ impl ChatPane {
                 (found.iter().map(line).collect(), *index)
             }
             Some(Popup::Model) => {
-                let own = ("Mặc định".to_owned(), "Theo cấu hình của agent".to_owned(), info.model.is_none());
+                let own =
+                    (t!("Default").to_owned(), t!("Agent's own setting").to_owned(), info.model.is_none());
                 let all = self.models().into_iter().filter(|(id, ..)| id != "default");
                 let all = all.map(|(id, name, about, _)| (name, about, chosen(&info.model, &id)));
                 (std::iter::once(own).chain(all).collect(), usize::MAX)
             }
             Some(Popup::Effort) => {
-                let own = ("Mặc định".to_owned(), String::new(), info.effort.is_none());
+                let own = (t!("Default").to_owned(), String::new(), info.effort.is_none());
                 let all = self
                     .efforts()
                     .into_iter()
@@ -122,8 +130,7 @@ impl ChatPane {
                 (std::iter::once(own).chain(all).collect(), usize::MAX)
             }
             Some(Popup::Mode) => {
-                let all =
-                    self.modes().map(|(m, name, about)| ((*name).into(), (*about).into(), *m == info.mode));
+                let all = self.modes().map(|(m, name, about)| (name.into(), about.into(), m == info.mode));
                 (all.collect(), usize::MAX)
             }
         }
@@ -205,7 +212,7 @@ impl ChatPane {
             }
             Some(Popup::Mode) => {
                 if let Some((mode, ..)) = self.modes().nth(index) {
-                    self.act(Act::SetMode(*mode), cx);
+                    self.act(Act::SetMode(mode), cx);
                 }
             }
             None => {}
@@ -219,7 +226,7 @@ impl ChatPane {
         if lines.is_empty() {
             let text = match popup {
                 Popup::Commands { .. } if self.copy.menu.commands.is_empty() => {
-                    "Đang hỏi agent có những lệnh nào…"
+                    t!("Asking the agent for its commands…")
                 }
                 _ => return None,
             };
@@ -272,7 +279,7 @@ impl ChatPane {
         let more = count.saturating_sub(from + most);
         let list =
             div().id("ds-nho").p_1().max_h(px(380.)).overflow_y_scroll().children(rows).when(more > 0, |d| {
-                d.child(note(format!("còn {more} nữa, gõ thêm để lọc")).px_2p5().py_1().text_xs())
+                d.child(note(t!("{more} more, keep typing to filter")).px_2p5().py_1().text_xs())
             });
         let sheet = sheet("bang-nho", px(if wide { 520. } else { 330. }))
             .max_w_full()
@@ -318,8 +325,9 @@ impl ChatPane {
             )
             .child(div().flex_1())
             .when(used > 0 && all > 0, |d| {
-                let hint: SharedString = format!(
-                    "Ngữ cảnh: đã dùng {} trên {} token. Đầy thì agent tự tóm tắt; gõ /compact để làm sớm.",
+                let hint: SharedString = t!(
+                    "Context: {} of {} tokens used. When full, the agent summarizes by \
+                     itself; type /compact to do it early.",
                     talk::short(used),
                     talk::short(all)
                 )
@@ -338,12 +346,12 @@ impl ChatPane {
             })
             .when(info.cost >= 0.005, |d| d.child(note(format!("${:.2}", info.cost)).flex_none()))
             .child(
-                icon_button("chep-chat", icon::COPY, "Chép cả cuộc chat dạng Markdown")
+                icon_button("chep-chat", icon::COPY, t!("Copy the whole chat as Markdown"))
                     .on_click(cx.listener(|this, _, _, cx| this.copy_everything(cx))),
             )
             .when(crate::root::chat::can_swap(info.kind), |d| {
                 d.child(
-                    icon_button("sang-terminal", icon::TERMINAL, "Mở tiếp trong terminal")
+                    icon_button("sang-terminal", icon::TERMINAL, t!("Continue in terminal"))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ToTerminal))),
                 )
             })
@@ -353,28 +361,33 @@ impl ChatPane {
         let info = &self.copy.info;
         if !self.busy() && info.shells > 0 {
             return Some(
-                note("Đang chạy lệnh của bạn")
+                note(t!("Running your command"))
                     .px_1()
                     .flex()
                     .items_center()
                     .gap_2()
                     .text_xs()
                     .child(div().flex_1())
-                    .child("Esc để dừng"),
+                    .child(t!("Esc to stop")),
             );
         }
         if !self.busy() {
             let names = info.children.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(" · ");
             return (!names.is_empty()).then(|| {
-                note(format!("Còn chạy nền: {names}")).px_1().flex().items_center().gap_2().text_xs()
+                note(t!("Still running in the background: {names}"))
+                    .px_1()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_xs()
             });
         }
         if info.phase == Phase::Waiting {
             return None;
         }
         let doing = match info.phase {
-            Phase::Starting if !info.live => "Đang bật agent".to_owned(),
-            _ if info.doing.is_empty() => "Đang làm".to_owned(),
+            Phase::Starting if !info.live => t!("Starting the agent").to_owned(),
+            _ if info.doing.is_empty() => t!("Working").to_owned(),
             _ => info.doing.clone(),
         };
         let secs = status::now().saturating_sub(info.since);
@@ -389,16 +402,16 @@ impl ChatPane {
                 .text_xs()
                 .child(state_mark(State::Running, false))
                 .child(note(doing).min_w_0().truncate())
-                .when(inside > 0, |d| d.child(note(format!("· {inside} việc song song")).flex_none()))
+                .when(inside > 0, |d| d.child(note(t!("· {inside} tasks in parallel")).flex_none()))
                 .when(secs >= 3, |d| d.child(note(talk::length(secs)).flex_none()))
                 .child(div().flex_1())
                 .child(if stopping {
-                    chip("tat-han", "Không dừng? Tắt hẳn", false)
+                    chip("tat-han", t!("Not stopping? Force quit"), false)
                         .flex_none()
                         .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
                         .into_any_element()
                 } else {
-                    note("Esc để dừng").flex_none().into_any_element()
+                    note(t!("Esc to stop")).flex_none().into_any_element()
                 }),
         )
     }
@@ -434,7 +447,7 @@ impl ChatPane {
                             glyph(if open { icon::DOWN } else { icon::CHEVRON }, tokens::ring())
                                 .size(px(11.)),
                         )
-                        .child(note(format!("{done}/{} bước", all.len())).flex_none())
+                        .child(note(t!("{done}/{} steps", all.len())).flex_none())
                         .when(!open, |d| {
                             d.children(now.map(|s| div().min_w_0().truncate().child(s.text.clone())))
                         })
@@ -475,13 +488,13 @@ impl ChatPane {
     pub(super) fn render_dock(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let info = &self.copy.info;
         let text = !self.area.read(cx).text().trim().is_empty() || !self.attached.is_empty();
-        let mode = MODES.iter().find(|m| m.0 == info.mode).map_or("", |m| m.1);
+        let mode = modes().iter().find(|m| m.0 == info.mode).map_or("", |m| m.1);
         let model = match &info.model {
-            None => "Model mặc định".to_owned(),
+            None => t!("Default model").to_owned(),
             Some(id) => self.models().into_iter().find(|m| m.0 == *id).map_or_else(|| id.clone(), |m| m.1),
         };
-        let effort = info.effort.as_deref().map_or("Nghĩ: mặc định".to_owned(), |e| {
-            format!("Nghĩ: {}", effort_name(e).to_lowercase())
+        let effort = info.effort.as_deref().map_or(t!("Thinking: default").to_owned(), |e| {
+            t!("Thinking: {}", effort_name(e).to_lowercase())
         });
         let command = self.is_command(cx);
         let words = self.words_mean().filter(|_| !command);
@@ -491,7 +504,7 @@ impl ChatPane {
                 .text_xs()
                 .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
             None if (self.busy() || info.shells > 0) && !text => round("dung", icon::STOP, true)
-                .tooltip(|_, cx| cx.new(|_| Hint("Dừng (Esc)".into())).into())
+                .tooltip(|_, cx| cx.new(|_| Hint(t!("Stop (Esc)").into())).into())
                 .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
             None => round("gui", icon::SEND, text).on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
         };
@@ -515,8 +528,8 @@ impl ChatPane {
         let has_efforts = !self.efforts().is_empty();
         let frame = composer_frame(self.area.read(cx).focus.is_focused(window))
             .when(command, |d| {
-                let about =
-                    "Chạy như ở terminal, ngay trong thư mục này. Agent biết kết quả ở câu bạn gửi tiếp.";
+                let about = t!("Runs like in a terminal, in this folder. The agent sees the \
+                     result with your next message.");
                 d.border_color(tokens::accent()).child(note(about).px_3().pt_2().text_xs())
             })
             .when(!self.attached.is_empty(), |d| {

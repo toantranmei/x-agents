@@ -16,6 +16,7 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+use x_agents_lang::t;
 use x_agents_meet::{Button, Cursor, Display, Input, Moved, Offer, Peer, Remote, Sight, Visitor, Wants};
 
 /// Trạng thái mới nhất từ luồng mạng. Cửa sổ chỉ lấy cái cuối; hình cũ chưa kịp vẽ thì bỏ.
@@ -142,7 +143,7 @@ pub fn open(peer: Peer, visitor: impl Fn() -> Visitor + 'static, cx: &mut App) -
         ..Default::default()
     };
     let make = |window: &mut Window, cx: &mut App| cx.new(|cx| DeskWindow::new(peer, visitor, window, cx));
-    let opened = cx.open_window(options, make).map_err(|e| format!("Không mở được cửa sổ: {e}"))?;
+    let opened = cx.open_window(options, make).map_err(|e| t!("Could not open the window: {e}"))?;
     OPEN.with_borrow_mut(|all| {
         all.retain(|o| o.0 != id);
         all.push((id, opened.into()));
@@ -229,12 +230,12 @@ impl DeskWindow {
     fn connect(&mut self, cx: &mut Context<Self>) {
         self.inbox = Shared::default();
         self.ended = None;
-        self.waiting = Some(format!("Đang nối tới {}…", self.peer.name));
+        self.waiting = Some(t!("Connecting to {}…", self.peer.name));
         // Một tiếng chuông là đủ: lúc nghe thấy, cửa sổ lấy hết những gì mới.
         let (bell, hear) = async_channel::bounded(1);
         let (inbox, name) = (self.inbox.clone(), self.peer.name.clone());
         let decoder = Mutex::new(Decoder::default());
-        let speaker = Speaker::new().map_err(|e| eprintln!("âm thanh: {e}")).ok().map(Mutex::new);
+        let speaker = Speaker::new().map_err(|e| eprintln!("audio: {e}")).ok().map(Mutex::new);
         let muted = self.muted.clone();
         let layer = self.layer.clone();
         (self.shared, self.leaving, self.paste_after, self.moving) = (None, None, false, None);
@@ -258,7 +259,7 @@ impl DeskWindow {
                         inbox.drawn.2 += start.elapsed();
                     }
                     Err(e) => {
-                        eprintln!("màn hình: {e}");
+                        eprintln!("screen: {e}");
                         fine = false;
                     }
                 }
@@ -273,7 +274,7 @@ impl DeskWindow {
                     Sight::Joining(why) => {
                         let why = why.map_or(String::new(), |why| format!("{why} "));
                         inbox.why = None;
-                        inbox.waiting = Some(format!("{why}Đang nối tới {name}…"));
+                        inbox.waiting = Some(t!("{why}Connecting to {name}…"));
                     }
                     Sight::Cursor(cursor) => inbox.cursor = cursor,
                     Sight::Line { trip, direct, bits } => {
@@ -281,7 +282,8 @@ impl DeskWindow {
                         let (packing, unpacking) = (packing / frames.max(1), unpacking / frames.max(1));
                         if inbox.waiting.is_some() {
                             let why = inbox.why.clone();
-                            inbox.waiting = Some(why.unwrap_or_else(|| "Đã nối, đang chờ hình…".into()));
+                            inbox.waiting =
+                                Some(why.unwrap_or_else(|| t!("Connected, waiting for the picture…").into()));
                         }
                         inbox.line = Some(Line { trip, direct, bits, frames, packing, unpacking });
                     }
@@ -381,8 +383,8 @@ impl DeskWindow {
             let _ = tx.try_send(caught);
         });
         if self.grab.is_none() && cfg!(target_os = "macos") {
-            let why =
-                "Chưa gửi được ⌘Tab: hãy bật x-agents trong Cài đặt hệ thống › Quyền riêng tư › Trợ năng.";
+            let why = t!("⌘Tab cannot be sent yet: turn on x-agents in System Settings › \
+                 Privacy & Security › Accessibility.");
             self.say(why, None, cx);
         }
         cx.spawn(async move |this, cx| {
@@ -456,8 +458,9 @@ impl DeskWindow {
             _ => return,
         }
         if self.detour == 8 {
-            let text = "Hai máy chưa nối thẳng được, đang đi vòng qua trạm nên hình mờ và chậm. \
-                        Vào Cài đặt › Điều khiển từ xa, bấm Đo để biết vì sao.";
+            let text = t!("The two machines have no direct connection and are using a relay, so the \
+             picture is blurry and slow. Go to Settings › Remote machines and choose Measure to \
+             see why.");
             self.say(text, None, cx);
         }
     }
@@ -476,7 +479,7 @@ impl DeskWindow {
                 } else {
                     offer.name.clone()
                 };
-                let text = format!("Vừa chép bên kia: {what}, {}", weight(offer.bytes));
+                let text = t!("Just copied over there: {what}, {}", weight(offer.bytes));
                 self.say(text, Some(Act::Fetch(offer)), cx);
             }
             News::Told(text) => self.say(text, None, cx),
@@ -486,7 +489,7 @@ impl DeskWindow {
                 cx.write_to_clipboard(ClipboardItem::new_image(&image));
             }
             News::Moved(Ok(Moved::Files(all))) => {
-                let text = format!("Đã lưu {} mục vào Tải về.", all.len());
+                let text = t!("Saved {} items to Downloads.", all.len());
                 self.say(text, all.into_iter().next().map(Act::Reveal), cx);
             }
             News::Moved(Ok(sent)) => {
@@ -494,7 +497,7 @@ impl DeskWindow {
                 if std::mem::take(&mut self.paste_after) {
                     self.paste();
                 } else if let Moved::FilesSent(count) = sent {
-                    self.say(format!("Đã đưa {count} mục sang máy kia, dán được rồi."), None, cx);
+                    self.say(t!("Sent {count} items to the other machine, ready to paste."), None, cx);
                 }
             }
             News::Moved(Err(why)) => {
@@ -672,7 +675,7 @@ impl DeskWindow {
                     this.panel = !this.panel;
                     cx.notify();
                 });
-                let hint = "Độ trễ và tốc độ nằm cuối bảng tuỳ chỉnh";
+                let hint = t!("Latency and speed are at the bottom of the options panel");
                 chip("tinh-trang", "", false)
                     .flex_none()
                     .flex()
@@ -725,7 +728,7 @@ impl DeskWindow {
                     })),
             )
             .child(
-                icon_button("toan-man-hinh", icon::EXPAND, "Toàn màn hình")
+                icon_button("toan-man-hinh", icon::EXPAND, t!("Full screen"))
                     .on_click(|_, window, _| window.toggle_fullscreen()),
             )
     }
@@ -734,8 +737,8 @@ impl DeskWindow {
     fn screens(&self, cx: &mut Context<Self>) -> Option<Div> {
         let (all, shown) = &self.displays;
         let one = |(i, display): (usize, &Display)| {
-            let main = if display.main { " · chính" } else { "" };
-            let hint = format!("Màn hình {}: {} × {}{main}", i + 1, display.width, display.height);
+            let main = if display.main { t!(" · main") } else { "" };
+            let hint = t!("Screen {}: {} × {}{main}", i + 1, display.width, display.height);
             chip(("chon-man-hinh", i), (i + 1).to_string(), i == *shown)
                 .flex_none()
                 .text_xs()
@@ -750,7 +753,7 @@ impl DeskWindow {
     fn cover(&self, cx: &mut Context<Self>) -> Option<Div> {
         let text = self.ended.clone().or_else(|| self.waiting.clone())?;
         let again = self.ended.is_some().then(|| {
-            button("noi-lai", "Nối lại", Some(tokens::accent()))
+            button("noi-lai", t!("Reconnect"), Some(tokens::accent()))
                 .on_click(cx.listener(|this, _, _, cx| this.connect(cx)))
         });
         let says = div()
@@ -866,12 +869,12 @@ pub(crate) fn to_png(image: Image) -> Result<Vec<u8>, String> {
         ImageFormat::Png => return Ok(image.bytes),
         ImageFormat::Jpeg => image::ImageFormat::Jpeg,
         ImageFormat::Tiff => image::ImageFormat::Tiff,
-        _ => return Err("Chưa chép được loại hình này sang máy kia.".into()),
+        _ => return Err(t!("This kind of image cannot be copied to the other machine yet.").into()),
     };
     let mut png = std::io::Cursor::new(Vec::new());
     image::load_from_memory_with_format(&image.bytes, kind)
         .and_then(|picture| picture.write_to(&mut png, image::ImageFormat::Png))
-        .map_err(|e| format!("Không đọc được hình đang chép: {e}"))?;
+        .map_err(|e| t!("Could not read the copied image: {e}"))?;
     Ok(png.into_inner())
 }
 

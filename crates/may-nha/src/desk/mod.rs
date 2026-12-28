@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::System::Power::*;
 use windows_sys::Win32::System::Threading::*;
+use x_agents_lang::t;
 use x_agents_meet::{Desk, Input, Item, Link, Picture};
 
 type Res<T> = Result<T, String>;
@@ -40,11 +41,17 @@ const PATIENCE: Duration = Duration::from_millis(2500);
 /// Màn hình đang ngủ cần chút thời gian mới báo là nó còn đó.
 const WAKING: Duration = Duration::from_millis(1500);
 
-const NO_SCREEN: &str = "Máy kia không có màn hình nào đang bật. Hãy bật màn hình lên, hoặc cài màn hình ảo \
-                         trong x-agents ở máy đó để lần sau khỏi cần.";
-const NO_PICTURE: &str = "Máy kia mãi không ra hình, có thể vì màn hình đang tắt. Đang thử cách khác…";
-const LOCKED: &str = "Máy kia đang khoá hay đang hỏi quyền quản trị. Muốn thấy cả lúc đó, hãy bật \"Dùng cả \
-                      khi máy khoá\" trong x-agents ở máy kia.";
+fn no_screen() -> &'static str {
+    t!("The other machine has no screen turned on. Turn one on, or install the virtual \
+ display in x-agents on that machine.")
+}
+fn no_picture() -> &'static str {
+    t!("The other machine sends no picture, perhaps because its screen is off. Trying another way…")
+}
+fn locked() -> &'static str {
+    t!("The other machine is locked or asking for administrator rights. To see it even then, \
+ turn on \"Use while locked\" in x-agents on that machine.")
+}
 
 pub struct Screen {
     /// Màn hình đang chiếu, để biết chuột phải bấm vào đâu.
@@ -182,7 +189,7 @@ impl Screen {
         let mut said = "";
         let mut say = |what: &'static str| {
             if std::mem::replace(&mut said, what) != what && !what.is_empty() {
-                crate::log(&format!("màn hình: {what}"));
+                crate::log(&format!("screen: {what}"));
                 link.tell(what);
             }
         };
@@ -199,7 +206,7 @@ impl Screen {
                 say("");
             }
             if follow::is_blind() {
-                say(LOCKED);
+                say(locked());
                 since = Instant::now();
                 std::thread::sleep(Duration::from_millis(300));
                 continue;
@@ -217,16 +224,18 @@ impl Screen {
             match spare::step(scene) {
                 Step::Go => {}
                 Step::Plug => {
-                    crate::log(&format!("màn hình: không có gì để chụp, bật màn hình ảo: {scene:?}"));
+                    crate::log(&format!(
+                        "screen: nothing to capture, turning on the virtual display: {scene:?}"
+                    ));
                     if let Err(e) = spare.plug(wants.size, scene.real) {
-                        crate::log(&format!("màn hình ảo: {e}"));
+                        crate::log(&format!("virtual display: {e}"));
                         // Lần nối này thôi không thử nữa.
                         ready = false;
                     }
                     (cpu, strikes, since) = (false, 0, Instant::now());
                 }
                 Step::Unplug => {
-                    crate::log("màn hình: có màn hình thật rồi, tắt màn hình ảo");
+                    crate::log("screen: a real screen is back, turning off the virtual display");
                     spare.unplug();
                     drop(spare);
                     std::thread::sleep(Duration::from_millis(500));
@@ -234,13 +243,15 @@ impl Screen {
                     continue;
                 }
                 Step::Plain => {
-                    crate::log(&format!("màn hình: mãi không có hình, thử chụp bằng CPU: {scene:?}"));
+                    crate::log(&format!(
+                        "screen: still no picture, trying to capture with the CPU: {scene:?}"
+                    ));
                     cpu = true;
                 }
             }
             match (spare.is_plugged(), scene.real) {
-                (false, false) => say(NO_SCREEN),
-                _ if scene.dark => say(NO_PICTURE),
+                (false, false) => say(no_screen()),
+                _ if scene.dark => say(no_picture()),
                 _ => {}
             }
             let all = displays::list();
@@ -267,7 +278,7 @@ impl Screen {
                 plain::Plain::open(area, widest).and_then(|mut source| pump(&mut source, link, gap, &lit))
             } else {
                 gpu::Gpu::open(area, widest).and_then(|mut source| {
-                    crate::log(&format!("màn hình: {}", source.name()));
+                    crate::log(&format!("screen: {}", source.name()));
                     pump(&mut source, link, gap, &lit)
                 })
             };
@@ -275,16 +286,16 @@ impl Screen {
                 Ok(()) => return Ok(()),
                 Err(Stop::Asked) => {}
                 Err(Stop::Again) => std::thread::sleep(Duration::from_millis(100)),
-                Err(Stop::Dark) => crate::log("màn hình: mở được mà không có hình"),
+                Err(Stop::Dark) => crate::log("screen: opened but no picture"),
                 Err(Stop::Failed(why)) if cpu => {
-                    crate::log(&format!("màn hình: {why}"));
-                    return Err(format!("Máy kia không chụp được màn hình: {why}"));
+                    crate::log(&format!("screen: {why}"));
+                    return Err(t!("The other machine cannot capture its screen: {why}"));
                 }
                 Err(Stop::Failed(why)) => {
-                    crate::log(&format!("màn hình: card đồ hoạ: {why}"));
+                    crate::log(&format!("screen: graphics card: {why}"));
                     strikes = if start.elapsed() > Duration::from_secs(5) { 1 } else { strikes + 1 };
                     if strikes >= 3 {
-                        crate::log("màn hình: chuyển sang chụp và nén bằng CPU");
+                        crate::log("screen: switching to CPU capture and encoding");
                         cpu = true;
                     } else {
                         std::thread::sleep(Duration::from_millis(200));
@@ -335,7 +346,7 @@ fn pump<S: Source>(source: &mut S, link: &Link, gap: Duration, lit: &Cell<bool>)
         // Chưa chụp được gì thì chưa phải lỗi của bộ nén.
         empty += u32::from(lit.get());
         if empty > 90 {
-            return Err(Stop::Failed("bộ nén không ra hình".into()));
+            return Err(Stop::Failed(t!("the encoder produced no picture").into()));
         }
         for mut picture in source.encode(link.rate(), whole)? {
             picture.took = start.elapsed();

@@ -4,8 +4,9 @@ use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 use std::sync::OnceLock;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
+use x_agents_lang::t;
 
-pub const TITLE: &str = "x-agents · Máy nhà";
+pub const TITLE: &str = "x-agents · Host";
 
 static FOLDER: OnceLock<PathBuf> = OnceLock::new();
 
@@ -27,7 +28,7 @@ pub fn wide(text: &str) -> Vec<u16> {
 }
 
 pub fn computer() -> String {
-    std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Máy nhà".into())
+    std::env::var("COMPUTERNAME").unwrap_or_else(|_| t!("Home PC").into())
 }
 
 pub fn alarm(text: &str) {
@@ -54,7 +55,10 @@ pub fn speak_up_on_crash(aloud: bool) {
         let file = folder().join("loi.txt");
         let _ = std::fs::write(&file, format!("{info}\n{}", std::backtrace::Backtrace::force_capture()));
         if aloud {
-            alarm(&format!("x-agents gặp lỗi và phải dừng.\n\n{info}\n\nChi tiết: {}", file.display()));
+            alarm(&t!(
+                "x-agents ran into an error and has to stop.\n\n{info}\n\nDetails: {}",
+                file.display()
+            ));
         }
     }));
 }

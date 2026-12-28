@@ -1,7 +1,8 @@
 //! Ghép với máy ở nhà bằng mã, và đo đường nối tới nó.
 
 use super::*;
-use x_agents_meet::{Book, Peer, Report, Visitor, why_detour};
+use x_agents_lang::t;
+use x_agents_meet::{Book, Peer, Report, Visitor, own_name, why_detour};
 
 /// Phần ghép máy của trang Cài đặt.
 pub(crate) struct Meet {
@@ -23,19 +24,6 @@ impl Meet {
 
 pub(crate) fn book(paths: &Paths) -> Book {
     Book::at(paths.home.join("ghep"))
-}
-
-/// Tên máy này, để bên kia nhận ra trong danh sách.
-fn own_name() -> String {
-    if let Some(name) = std::env::var("COMPUTERNAME").ok().filter(|n| cfg!(windows) && !n.is_empty()) {
-        return name;
-    }
-    let tries: &[&[&str]] = &[&["scutil", "--get", "ComputerName"], &["hostname"]];
-    let said = tries.iter().find_map(|line| {
-        let out = std::process::Command::new(line[0]).args(&line[1..]).output().ok()?;
-        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
-    });
-    said.filter(|n| !n.is_empty()).unwrap_or_else(|| "Máy không tên".into())
 }
 
 impl Root {
@@ -75,7 +63,7 @@ impl Root {
             return;
         }
         self.meet.results.remove(&peer.id);
-        self.meet.step = Some((peer.id.clone(), "Đang tìm máy kia…".into()));
+        self.meet.step = Some((peer.id.clone(), t!("Looking for the other machine…").into()));
         cx.notify();
         let (tx, rx) = async_channel::unbounded();
         let (book, id) = (book(&self.paths), peer.id.clone());
@@ -129,33 +117,38 @@ fn book_of(root: &Root) -> Book {
 
 /// Một câu cho người đọc: đi đường nào, trễ bao nhiêu, kéo được hình tới đâu.
 pub(crate) fn verdict(report: &Report) -> String {
-    let way = if report.direct.is_some() { "Nối thẳng" } else { "Phải qua trạm trung gian" };
+    let way = if report.direct.is_some() { t!("Direct connection") } else { t!("Using a relay") };
     let quiet = report.rows.iter().find_map(|r| r.mouse).map_or(0., |m| m[0]);
     // Đường chịu được mức hình nào mà vẫn đủ 50 hình một giây và gần như không khựng.
     let smooth = report.rows.iter().rev().find(|r| r.mbit > 0 && r.frames >= 50. && r.stalls <= 4);
     let picture = match smooth {
-        Some(r) => format!(
-            "hình mượt tới {} Mbit/s, bấm → thấy hình {:.0} ms",
+        Some(r) => t!(
+            "smooth video up to {} Mbit/s, click to picture {:.0} ms",
             r.mbit,
             r.picture.map_or(0., |p| p[0])
         ),
-        None => "mạng chưa đủ để truyền hình mượt".into(),
+        None => t!("the network is not good enough for smooth video").into(),
     };
     let why = match report.direct {
         Some(_) => String::new(),
         None => format!("\n{}", why_detour(&report.away, report.home.as_ref())),
     };
-    format!("{way} · chuột đi về {quiet:.0} ms · {picture}{why}")
+    t!("{way} · mouse round trip {quiet:.0} ms · {picture}{why}")
 }
 
 /// Bảng đủ số, để chép gửi đi.
 pub(crate) fn table(report: &Report) -> String {
     use std::fmt::Write;
     let mut out = verdict(report);
-    let direct = report.direct.map_or("không có".into(), |d| format!("sau {} ms", d.as_millis()));
-    let _ = write!(out, "\nNối sau {} ms, đường thẳng {direct}\n", report.connected.as_millis());
-    let _ = writeln!(out, "Máy này: {:?}\nMáy kia: {:?}", report.away, report.home);
-    out.push_str("Mbit/s | chuột giữa/95%/99% ms | bấm→hình giữa/95%/99% ms | hình/giây | khựng | rớt %\n");
+    let direct = report.direct.map_or(t!("none").into(), |d| t!("after {} ms", d.as_millis()));
+    let _ = write!(
+        out,
+        "{}",
+        t!("\nConnected after {} ms, direct path {direct}\n", report.connected.as_millis())
+    );
+    let _ = writeln!(out, "{}", t!("This machine: {:?}\nOther machine: {:?}", report.away, report.home));
+    out.push_str(t!("Mbit/s | mouse median/95%/99% ms | click→picture median/95%/99% ms | frames/s | \
+     stutters | lost %\n"));
     for r in &report.rows {
         let three = |v: Option<[f64; 3]>| v.map_or("–".into(), |[a, b, c]| format!("{a:.0}/{b:.0}/{c:.0}"));
         let _ = writeln!(
@@ -197,10 +190,12 @@ mod tests {
         };
         assert_eq!(
             verdict(&report),
-            "Nối thẳng · chuột đi về 28 ms · hình mượt tới 25 Mbit/s, bấm → thấy hình 45 ms"
+            "Direct connection · mouse round trip 28 ms · smooth video up to 25 Mbit/s, click to picture 45 ms"
         );
         assert_eq!(table(&report).lines().count(), 9);
         (report.direct, report.rows) = (None, vec![row(0, 0., 0), row(10, 12., 40)]);
-        assert!(verdict(&report).starts_with("Phải qua trạm") && verdict(&report).contains("chưa đủ"));
+        assert!(
+            verdict(&report).starts_with("Using a relay") && verdict(&report).contains("not good enough")
+        );
     }
 }

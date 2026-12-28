@@ -3,6 +3,7 @@
 use crate::os;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use x_agents_lang::t;
 
 /// Chờ chừng này cho app tự đóng. Lâu hơn thường là nó đang hỏi "có lưu không?".
 const PATIENCE: Duration = Duration::from_secs(12);
@@ -81,7 +82,7 @@ pub fn close(app: &Open) -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    Err(format!("{} chưa chịu đóng, có thể còn việc chưa lưu", app.name))
+    Err(t!("{} would not close, it may have unsaved work", app.name))
 }
 
 pub fn reopen(app: &Open) {

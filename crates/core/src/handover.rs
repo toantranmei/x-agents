@@ -11,6 +11,7 @@ use crate::status::AgentInfo;
 use alacritty_terminal::term::TermMode;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use x_agents_lang::t;
 use x_agents_pty::Kept;
 
 /// Đi sau `daemon` trên dòng lệnh, kèm đường dẫn của file bàn giao.
@@ -52,15 +53,15 @@ impl Saved {
     pub fn write(&self, paths: &Paths) -> Result<PathBuf, String> {
         let file = paths.home.join("ban-giao.json");
         let body = serde_json::to_vec(self).map_err(|e| e.to_string())?;
-        write_atomic(&file, &body).map_err(|e| format!("Không ghi được bản bàn giao: {e}"))?;
+        write_atomic(&file, &body).map_err(|e| t!("Could not write the handover: {e}"))?;
         Ok(file)
     }
 
     /// Đọc rồi xoá: trong đó có chữ trên màn hình của bạn.
     pub fn read(file: &Path) -> Result<Self, String> {
-        let body = std::fs::read(file).map_err(|e| format!("Không đọc được bản bàn giao: {e}"))?;
+        let body = std::fs::read(file).map_err(|e| t!("Could not read the handover: {e}"))?;
         let _ = std::fs::remove_file(file);
-        serde_json::from_slice(&body).map_err(|e| format!("Bản bàn giao hỏng: {e}"))
+        serde_json::from_slice(&body).map_err(|e| t!("The handover is damaged: {e}"))
     }
 }
 
@@ -92,12 +93,12 @@ pub fn unpack(term: &SavedTerm, history: usize) -> Screen {
 pub fn build_of(exe: &Path) -> Result<String, String> {
     let mut ask = std::process::Command::new(exe);
     crate::os::quiet(&mut ask);
-    let out = ask.arg("--build").output().map_err(|e| format!("Bản mới không chạy được: {e}"))?;
+    let out = ask.arg("--build").output().map_err(|e| t!("The new version does not run: {e}"))?;
     let build = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     if out.status.success() && !build.is_empty() {
         Ok(build)
     } else {
-        Err("Bản mới không chạy được".into())
+        Err(t!("The new version does not run").into())
     }
 }
 

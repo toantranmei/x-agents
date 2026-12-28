@@ -3,6 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use windows_sys::Win32::System::StationsAndDesktops::*;
+use x_agents_lang::t;
 
 struct Desktop(HDESK);
 
@@ -61,12 +62,12 @@ pub fn follow() -> bool {
         if unsafe { SetThreadDesktop(shown.0) } == 0 {
             // Hỏi lại mười lần mỗi giây, nên chỉ kể một lần.
             if !TOLD.replace(true) {
-                crate::log(&crate::place::why("không sang được mặt bàn đang hiện"));
+                crate::log(&crate::place::why(t!("could not switch to the current desktop")));
             }
             return false;
         }
         TOLD.set(false);
-        crate::log(&format!("đang ở mặt bàn {}", String::from_utf16_lossy(&title).trim_end_matches('\0')));
+        crate::log(&format!("on desktop {}", String::from_utf16_lossy(&title).trim_end_matches('\0')));
         let first = here.replace((shown, title)).is_none();
         !first
     })

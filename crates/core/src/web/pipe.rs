@@ -15,10 +15,13 @@ use std::process::{Child, Command};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
+use x_agents_lang::t;
 
 type Answer = mpsc::Sender<Result<Value, String>>;
 
-pub(super) const SILENT: &str = "Trình duyệt không trả lời";
+pub(super) fn silent() -> &'static str {
+    t!("The browser does not answer")
+}
 
 pub struct Pipe {
     out: Mutex<Box<dyn Write + Send>>,
@@ -131,7 +134,7 @@ impl Pipe {
         }
         let _ = child.kill();
         let _ = child.wait();
-        Err(std::io::Error::other("trình duyệt không trả lời"))
+        Err(std::io::Error::other(t!("the browser does not answer")))
     }
 
     #[cfg(unix)]
@@ -155,7 +158,7 @@ impl Pipe {
             next: AtomicU64::new(1),
         });
         let waiting = this.waiting.clone();
-        std::thread::Builder::new().name("đọc chrome".into()).spawn(move || {
+        std::thread::Builder::new().name("read chrome".into()).spawn(move || {
             let mut input = BufReader::with_capacity(256 * 1024, from);
             let mut body = Vec::new();
             loop {
@@ -169,7 +172,10 @@ impl Pipe {
                     let answer = lock(&waiting).as_mut().and_then(|w| w.remove(&id));
                     if let Some(answer) = answer {
                         let result = match message.get("error") {
-                            Some(e) => Err(e["message"].as_str().unwrap_or("Chrome báo lỗi").to_owned()),
+                            Some(e) => Err(e["message"]
+                                .as_str()
+                                .unwrap_or(t!("Chrome reported an error"))
+                                .to_owned()),
                             None => Ok(message["result"].clone()),
                         };
                         let _ = answer.send(result);
@@ -192,7 +198,7 @@ impl Pipe {
         }
         let mut body = message.to_string().into_bytes();
         body.push(0);
-        lock(&self.out).write_all(&body).map_err(|_| "Chrome đã đóng".into())
+        lock(&self.out).write_all(&body).map_err(|_| t!("Chrome was closed").into())
     }
 
     /// Gửi rồi thôi. Dùng được cả trong `on_event`.
@@ -214,16 +220,16 @@ impl Pipe {
     ) -> Result<Value, String> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
-        lock(&self.waiting).as_mut().ok_or("Chrome đã đóng")?.insert(id, tx);
+        lock(&self.waiting).as_mut().ok_or(t!("Chrome was closed"))?.insert(id, tx);
         self.write(session, method, params, id)?;
         match rx.recv_timeout(Duration::from_secs(seconds)) {
             Ok(result) => result,
-            Err(mpsc::RecvTimeoutError::Disconnected) => Err("Chrome đã đóng".into()),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(t!("Chrome was closed").into()),
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 if let Some(waiting) = lock(&self.waiting).as_mut() {
                     waiting.remove(&id);
                 }
-                Err(format!("{SILENT} {method}"))
+                Err(format!("{} {method}", silent()))
             }
         }
     }

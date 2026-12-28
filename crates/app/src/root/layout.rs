@@ -98,7 +98,7 @@ impl Root {
                 .map_err(Into::into)
                 .and_then(|b| write_atomic(&path, &b))
             {
-                eprintln!("Không lưu được bố cục: {e}");
+                eprintln!("Could not save the layout: {e}");
             }
         }
     }

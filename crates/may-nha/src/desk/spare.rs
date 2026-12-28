@@ -15,6 +15,7 @@ use windows_sys::Win32::Devices::Display::*;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::Registry::*;
+use x_agents_lang::t;
 
 type Res<T> = Result<T, String>;
 
@@ -114,11 +115,9 @@ pub fn install(folder: &Path) -> Res<()> {
         return Ok(());
     }
     if find().is_some() {
-        return Err(
-            "Máy này đã có sẵn Virtual Display Driver do chương trình khác cài, nên x-agents không đụng \
-                    vào. Hãy gỡ nó rồi thử lại."
-                .into(),
-        );
+        return Err(t!("This machine already has a Virtual Display Driver from another program, \
+             so x-agents leaves it alone. Remove it and try again.")
+        .into());
     }
     let done = put_in(folder);
     if done.is_err() {
@@ -128,7 +127,7 @@ pub fn install(folder: &Path) -> Res<()> {
 }
 
 fn put_in(folder: &Path) -> Res<()> {
-    let fail = |e: std::io::Error| format!("Không chép được driver màn hình ảo: {e}");
+    let fail = |e: std::io::Error| t!("Could not copy the virtual display driver: {e}");
     std::fs::create_dir_all(folder).map_err(fail)?;
     for (name, bytes) in FILES {
         std::fs::write(folder.join(name), bytes).map_err(fail)?;
@@ -152,11 +151,11 @@ fn put_in(folder: &Path) -> Res<()> {
             size,
         );
         if set != ERROR_SUCCESS {
-            return Err(format!("Không ghi được cài đặt của màn hình ảo (mã {set})."));
+            return Err(t!("Could not write the virtual display settings (code {set})."));
         }
         let all = SetupDiCreateDeviceInfoList(&GUID_DEVCLASS_DISPLAY, null_mut());
         if all == INVALID_HANDLE_VALUE as HDEVINFO {
-            return Err(why("Không thêm được thiết bị"));
+            return Err(why(t!("Could not add the device")));
         }
         let all = Devices(all);
         let mut one = blank();
@@ -179,7 +178,7 @@ fn put_in(folder: &Path) -> Res<()> {
             ) != 0
             && SetupDiCallClassInstaller(DIF_REGISTERDEVICE, all.0, &one) != 0;
         if !made {
-            return Err(why("Không thêm được thiết bị"));
+            return Err(why(t!("Could not add the device")));
         }
         let mut again = 0;
         let done = UpdateDriverForPlugAndPlayDevicesW(
@@ -190,7 +189,7 @@ fn put_in(folder: &Path) -> Res<()> {
             &mut again,
         );
         if done == 0 {
-            return Err(why("Windows không nhận driver màn hình ảo"));
+            return Err(why(t!("Windows did not accept the virtual display driver")));
         }
     }
     // Vừa cài xong là nó bật ngay; tắt đi, để dành.
@@ -208,20 +207,22 @@ pub fn remove(folder: &Path) -> Res<()> {
         if let Some((all, one)) = find()
             && DiUninstallDevice(null_mut(), all.0, &one, 0, &mut again) == 0
         {
-            return Err(why("Không gỡ được màn hình ảo"));
+            return Err(why(t!("Could not remove the virtual display")));
         }
         // Lấy driver ra khỏi kho của Windows. Không được thì nó cũng chỉ nằm đó.
         let inf = wide(&folder.join(INF).to_string_lossy());
         if DiUninstallDriverW(null_mut(), inf.as_ptr(), 0, &mut again) == 0 {
-            crate::log(&why("màn hình ảo: không lấy được driver khỏi kho"));
+            crate::log(&why(t!("virtual display: could not take the driver out of the store")));
         }
         RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, wide(KEY).as_ptr(), wide("VDDPATH").as_ptr());
     }
-    std::fs::remove_dir_all(folder).map_err(|e| format!("Không xoá được {}: {e}", folder.display()))
+    std::fs::remove_dir_all(folder).map_err(|e| t!("Could not delete {}: {e}", folder.display()))
 }
 
 fn switch(on: bool) -> Res<()> {
-    let Some((_all, one)) = find() else { return Err("Không thấy màn hình ảo trong máy.".into()) };
+    let Some((_all, one)) = find() else {
+        return Err(t!("There is no virtual display on this machine.").into());
+    };
     // SAFETY: `one` là thiết bị vừa tìm thấy.
     let done = unsafe {
         if on {
@@ -230,13 +231,9 @@ fn switch(on: bool) -> Res<()> {
             CM_Disable_DevNode(one.DevInst, CM_DISABLE_PERSIST)
         }
     };
-    let what = if on { "bật" } else { "tắt" };
-    crate::log(&format!("màn hình ảo: {what}: {done}"));
-    if done == CR_SUCCESS {
-        Ok(())
-    } else {
-        Err(format!("Không {what} được màn hình ảo (mã {done})."))
-    }
+    let what = if on { t!("turn on") } else { t!("turn off") };
+    crate::log(&format!("virtual display: {what}: {done}"));
+    if done == CR_SUCCESS { Ok(()) } else { Err(t!("Could not {what} the virtual display (code {done}).")) }
 }
 
 fn has_name(device: &Device, name: &str) -> bool {
@@ -373,14 +370,14 @@ impl Spare {
             std::thread::sleep(Duration::from_millis(100));
         }
         self.unplug();
-        Err("Đã bật màn hình ảo nhưng Windows không hiện nó ra.".into())
+        Err(t!("The virtual display is on, but Windows does not show it.").into())
     }
 
     pub fn unplug(&mut self) {
         if std::mem::take(&mut self.plugged)
             && let Err(e) = switch(false)
         {
-            crate::log(&format!("màn hình ảo: {e}"));
+            crate::log(&format!("virtual display: {e}"));
         }
         self.forced = false;
     }

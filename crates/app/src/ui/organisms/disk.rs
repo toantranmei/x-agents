@@ -16,6 +16,7 @@ use x_agents_core::disk::known::Kind;
 use x_agents_core::disk::{How, Look, Part, Place, Tidy, Where};
 use x_agents_core::scope::plain;
 use x_agents_core::status::now;
+use x_agents_lang::t;
 
 const DAY: u64 = 86400;
 
@@ -28,12 +29,12 @@ impl Root {
                 .on_click(cx.listener(move |this, _, _, cx| this.show_disk_tab(tab, cx)))
         };
         let tabs = segmented()
-            .child(tab("od-tong", "Tổng quan", Tab::Overview, cx))
-            .child(tab("od-nhe", "Dọn rác", Tab::Junk, cx))
-            .child(tab("od-app", "Ứng dụng", Tab::Apps, cx))
-            .child(tab("od-du-an", "Dự án", Tab::Projects, cx))
-            .child(tab("od-cay", "Worktree", Tab::Trees, cx))
-            .child(tab("od-lon", "File lớn", Tab::Big, cx));
+            .child(tab("od-tong", t!("Overview"), Tab::Overview, cx))
+            .child(tab("od-nhe", t!("Clean up junk"), Tab::Junk, cx))
+            .child(tab("od-app", t!("Apps"), Tab::Apps, cx))
+            .child(tab("od-du-an", t!("Projects"), Tab::Projects, cx))
+            .child(tab("od-cay", t!("Worktrees"), Tab::Trees, cx))
+            .child(tab("od-lon", t!("Large files"), Tab::Big, cx));
         let hosts: Vec<_> = self.hosts.iter().filter(|h| h.client().is_some()).collect();
         // Worktree liệt kê mọi máy cùng lúc, các mục khác xem từng máy.
         let machines = (hosts.len() > 1 && disk.tab != Tab::Trees).then(|| {
@@ -58,10 +59,10 @@ impl Root {
             .on_action(cx.listener(|this, _: &Cancel, window, cx| this.close_clean(window, cx)))
             .child(
                 self.top_bar(window, cx)
-                    .child(strong("Ổ đĩa").pl_2())
+                    .child(strong(t!("Disk")).pl_2())
                     .child(self.grip("nam-don", cx))
                     .child(
-                        chip("dong-don", "Xong", true)
+                        chip("dong-don", t!("Done"), true)
                             .px_2p5()
                             .on_click(cx.listener(|this, _, window, cx| this.close_clean(window, cx))),
                     )
@@ -109,7 +110,7 @@ impl Root {
             let page = page.children(result).child(self.project_list(disk, cx));
             return (page, disk.projects.is_some().then(|| self.file_foot(disk, cx)));
         }
-        let Some(look) = &disk.look else { return (page.child(note("Đang xem…")), None) };
+        let Some(look) = &disk.look else { return (page.child(note(t!("Loading…"))), None) };
         let tidy = disk.tidy.as_ref().filter(|_| tab == Tab::Junk);
         let page =
             page.child(self.volume_card(disk, look, cx)).children(tidy.map(|tidy| self.tidy_row(tidy, cx)));
@@ -134,16 +135,17 @@ impl Root {
         let tint = if v.is_low() { tokens::danger() } else { tokens::accent() };
         let far = disk.machine != 0;
         let state = if look.busy {
-            format!("Đang quét… {} file, {}", grouped(look.files), bytes(look.bytes))
+            t!("Scanning… {} files, {}", grouped(look.files), bytes(look.bytes))
         } else if let Some(root) = &look.root {
             let place = plain(root).display().to_string();
             // Gốc của ổ: "/" hoặc "C:/".
-            let place = if place.trim_end_matches('/').len() <= 2 { "cả máy".into() } else { place };
-            format!("Đã quét {place}: {} file, {}", grouped(look.files), bytes(look.bytes))
+            let place =
+                if place.trim_end_matches('/').len() <= 2 { t!("the whole machine").into() } else { place };
+            t!("Scanned {place}: {} files, {}", grouped(look.files), bytes(look.bytes))
         } else {
-            "Chưa quét. Quét chỉ đọc cỡ file, không đổi gì.".into()
+            t!("Not scanned yet. Scanning only reads file sizes and changes nothing.").into()
         };
-        let label = if look.root.is_some() { "Quét lại" } else { "Quét toàn máy" };
+        let label = if look.root.is_some() { t!("Scan again") } else { t!("Scan the whole machine") };
         let again = look.root.clone();
         let buttons = div()
             .flex()
@@ -154,16 +156,14 @@ impl Root {
             )
             .when(!far, |d| {
                 d.child(
-                    button_if(!look.busy, "od-khac", "Quét chỗ khác…", None)
+                    button_if(!look.busy, "od-khac", t!("Scan somewhere else…"), None)
                         .on_click(cx.listener(|this, _, w, cx| this.scan_elsewhere(w, cx))),
                 )
             });
         let refused = (look.refused > 0 && !look.busy).then(|| {
             let open = (cfg!(target_os = "macos") && !far).then(full_access);
-            let text = format!(
-                "{} thư mục hệ thống không cho đọc nên chưa được tính.",
-                grouped(look.refused as u64)
-            );
+            let text =
+                t!("{} system folders could not be read and are not counted.", grouped(look.refused as u64));
             div().flex().flex_wrap().items_center().gap_2().child(note(text).text_xs()).children(open)
         });
         let asks = (cfg!(target_os = "macos") && !far && look.root.is_none()).then(|| {
@@ -173,8 +173,9 @@ impl Root {
                 .items_center()
                 .gap_2()
                 .child(
-                    note("Bật x-agents trong Full Disk Access trước thì macOS không hỏi từng thư mục, và không sót chỗ nào.")
-                        .text_xs(),
+                    note(t!("Turn on x-agents in Full Disk Access first, so macOS does not ask \
+                     for each folder and nothing is missed."))
+                    .text_xs(),
                 )
                 .child(full_access())
         });
@@ -191,10 +192,8 @@ impl Root {
                         div()
                             .flex_1()
                             .min_w(px(220.))
-                            .child(strong(format!("Còn trống {}", bytes(v.free))).text_size(px(18.)))
-                            .child(
-                                note(format!("Đã dùng {} trên {}", bytes(used), bytes(v.total))).text_xs(),
-                            ),
+                            .child(strong(t!("{} free", bytes(v.free))).text_size(px(18.)))
+                            .child(note(t!("{} of {} used", bytes(used), bytes(v.total))).text_xs()),
                     )
                     .child(buttons),
             )
@@ -242,7 +241,7 @@ impl Root {
     ) -> Stateful<Div> {
         let (pick, open, show) = (p.path.clone(), p.path.clone(), p.path.clone());
         // Gộp các file lẻ thì không có tên riêng.
-        let crumbs = p.locked.as_deref() == Some("nhiều file nhỏ");
+        let crumbs = p.locked.as_deref() == Some(t!("many small files"));
         let sign = if p.locked.is_none() {
             check_box(("od-chon", i), disk.picked.contains(&p.path))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -264,7 +263,7 @@ impl Root {
         if !crumbs {
             about.extend(p.locked.clone());
         }
-        let name = if crumbs { "Các file nhỏ".into() } else { folder_name(&p.path) };
+        let name = if crumbs { t!("Small files").into() } else { folder_name(&p.path) };
         let share = most.map(|m| p.bytes as f32 / m as f32);
         let near = disk.machine == 0 && !crumbs;
         let sign = div()
@@ -301,10 +300,10 @@ impl Root {
     fn junk_list(&self, disk: &Disk, cx: &mut Context<Self>) -> Div {
         let heaps = disk.heaps();
         let page = div().flex().flex_col().gap_3().child(
-            note("Những thứ chọn sẵn là an toàn để dọn. Bấm vào từng nhóm để xem bên trong có gì.").text_xs(),
+            note(t!("What is preselected is safe to clean. Open a group to see what is inside.")).text_xs(),
         );
         if heaps.is_empty() {
-            return page.child("Máy sạch, không có gì đáng dọn.");
+            return page.child(t!("This machine is clean, nothing worth removing."));
         }
         let mut list = card();
         for (g, heap) in heaps.iter().enumerate() {
@@ -323,8 +322,7 @@ impl Root {
                 gap().into_any_element()
             };
             let opened = disk.open.contains(heap.key);
-            let some =
-                if on > 0 && !whole { format!("đã chọn {on} trên {total} · ") } else { String::new() };
+            let some = if on > 0 && !whole { t!("{on} of {total} selected · ") } else { String::new() };
             let key = heap.key;
             let about = note(format!("{some}{}", heap.about)).text_xs().truncate();
             list = list.child(
@@ -351,7 +349,7 @@ impl Root {
 
     /// Lịch tự dọn: tắt hay mấy ngày một lần, sẽ đụng tới gì, và lần trước ra sao.
     fn tidy_row(&self, tidy: &Tidy, cx: &mut Context<Self>) -> Div {
-        let choices = [("Tắt", 0), ("Mỗi tuần", 7), ("Mỗi tháng", 30)];
+        let choices = [(t!("Off"), 0), (t!("Every week"), 7), (t!("Every month"), 30)];
         let pick = segmented().children(choices.into_iter().enumerate().map(|(i, (name, days))| {
             chip(("od-tu-don", i), name, tidy.days == days)
                 .on_click(cx.listener(move |this, _, _, cx| this.tidy(Some(days), cx)))
@@ -359,21 +357,18 @@ impl Root {
         let mut said = Vec::new();
         if let Some((at, size, count)) = tidy.last {
             said.push(match count {
-                0 => format!("Lần gần nhất {}: không có gì phải dọn.", past(at)),
-                _ => format!("Lần gần nhất {}: lấy lại {} từ {count} mục.", past(at), bytes(size)),
+                0 => t!("Last time {}: nothing to clean.", past(at)),
+                _ => t!("Last time {}: freed {} from {count} items.", past(at), bytes(size)),
             });
         }
         if let Some(next) = tidy.next() {
             let left = next.saturating_sub(now()).div_ceil(DAY);
-            said.push(if left == 0 {
-                "Sắp dọn.".into()
-            } else {
-                format!("Lần tới sau {left} ngày.")
-            });
+            said.push(if left == 0 { t!("About to clean.").into() } else { t!("Next time in {left} days.") });
         }
-        let about = "Kho tạm, nhật ký, và thư viện của dự án nghỉ hơn 7 ngày. Không đóng app nào, không đụng tới Thùng \
-                     rác hay thứ có ghi chú. Kho tải về của công cụ lập trình chỉ dọn khi ổ sắp đầy. Chạy lúc x-agents \
-                     đang mở và không agent nào đang làm.";
+        let about = t!("Caches, logs, and dependencies of projects idle for more than 7 days. It \
+         closes no apps and never touches the Trash or anything with a note. Developer tool \
+         downloads are only cleaned when the disk is nearly full. Runs while x-agents is open \
+         and no agent is working.");
         card().child(
             div()
                 .px_3()
@@ -381,7 +376,14 @@ impl Root {
                 .flex()
                 .flex_col()
                 .gap_1p5()
-                .child(div().flex().items_center().gap_3().child(div().flex_1().child("Tự dọn")).child(pick))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(div().flex_1().child(t!("Clean automatically")))
+                        .child(pick),
+                )
                 .child(note(about).text_xs())
                 .when(!said.is_empty(), |d| d.child(note(said.join(" ")).text_xs())),
         )
@@ -414,16 +416,17 @@ impl Root {
             about.push(changed(item.touched));
         }
         let (paths, show) = (item.paths.to_vec(), item.path.to_owned());
-        let about =
-            div()
-                .flex()
-                .flex_col()
-                .text_xs()
-                .when(!about.is_empty(), |d| d.child(note(about.join(" · ")).truncate()))
-                .children(item.open.then(|| {
-                    div().text_color(tokens::calling()).child("đang mở: sẽ đóng app, dọn xong mở lại")
-                }))
-                .children(item.note.map(|n| div().text_color(tokens::calling()).child(n.to_owned())));
+        let about = div()
+            .flex()
+            .flex_col()
+            .text_xs()
+            .when(!about.is_empty(), |d| d.child(note(about.join(" · ")).truncate()))
+            .children(item.open.then(|| {
+                div()
+                    .text_color(tokens::calling())
+                    .child(t!("open: the app will close and reopen afterwards"))
+            }))
+            .children(item.note.map(|n| div().text_color(tokens::calling()).child(n.to_owned())));
         size_row(("od-thu-hang", id), sign, item.name.clone(), about, None, bytes(item.bytes))
             .pl(px(38.))
             .group("od-thu")
@@ -440,17 +443,17 @@ impl Root {
     fn junk_foot(&self, disk: &Disk, cx: &mut Context<Self>) -> Div {
         let (count, size) = (disk.picked.len(), disk.picked_bytes());
         let action = match (disk.removing, disk.sure) {
-            (true, _) => "Đang dọn…".into(),
-            (_, true) => format!("Bấm lần nữa để {}dọn {}", closing(disk), bytes(size)),
-            _ => "Dọn".to_owned(),
+            (true, _) => t!("Cleaning…").into(),
+            (_, true) => t!("Press again to {}clean {}", closing(disk), bytes(size)),
+            _ => t!("Clean").to_owned(),
         };
         foot()
             .child(
-                button_if(disk.ready_bytes() > 0, "od-nghi", "Chọn những thứ nên dọn", None)
+                button_if(disk.ready_bytes() > 0, "od-nghi", t!("Select what should go"), None)
                     .on_click(cx.listener(|this, _, _, cx| this.pick_ready(cx))),
             )
             .child(div().flex_1())
-            .when(size > 0, |d| d.child(note(format!("Lấy lại tối đa {}", bytes(size)))))
+            .when(size > 0, |d| d.child(note(t!("Frees up to {}", bytes(size)))))
             .child(
                 button_if(count > 0 && !disk.removing, "od-don", action, Some(tokens::danger()))
                     .on_click(cx.listener(|this, _, w, cx| this.remove_disk(How::Clean, w, cx))),
@@ -461,7 +464,7 @@ impl Root {
     fn project_list(&self, disk: &Disk, cx: &mut Context<Self>) -> Div {
         let page = div().flex().flex_col().gap_3();
         let Some(projects) = &disk.projects else {
-            return page.child(note("Đang tính từng dự án…"));
+            return page.child(note(t!("Adding up each project…")));
         };
         let sum = |all: &mut dyn Iterator<Item = &Place>| all.map(|p| p.bytes).sum::<u64>();
         let total = sum(&mut projects.iter().flat_map(|p| &p.places));
@@ -476,14 +479,18 @@ impl Root {
                 div()
                     .flex_1()
                     .min_w(px(220.))
-                    .child(strong(format!("Tổng cộng {}", bytes(total))).text_size(px(18.)))
-                    .child(note(format!("Trong đó {} là do các agent AI ghi lại", bytes(talk))).text_xs()),
+                    .child(strong(t!("Total {}", bytes(total))).text_size(px(18.)))
+                    .child(note(t!("{} of it was written by AI agents", bytes(talk))).text_xs()),
             )
             .child(
                 button_if(
                     !disk.measuring.contains(&Tab::Projects),
                     "od-tinh",
-                    if disk.measuring.contains(&Tab::Projects) { "Đang tính…" } else { "Tính lại" },
+                    if disk.measuring.contains(&Tab::Projects) {
+                        t!("Calculating…")
+                    } else {
+                        t!("Recalculate")
+                    },
                     None,
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.measure_tab(Tab::Projects, true, cx))),
@@ -492,7 +499,7 @@ impl Root {
                 button_if(
                     projects.iter().flat_map(|p| &p.places).any(|p| p.old),
                     "od-cu",
-                    "Chọn phiên AI cũ hơn 30 ngày",
+                    t!("Select AI sessions older than 30 days"),
                     None,
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.pick_old_talks(cx))),
@@ -507,10 +514,10 @@ impl Root {
             let mut about: Vec<String> = Vec::new();
             for (kinds, word) in [
                 (&[Where::Agent][..], "AI"),
-                (&[Where::Library, Where::Build], "thư viện và build"),
+                (&[Where::Library, Where::Build], t!("dependencies and builds")),
                 (&[Where::Tree], "worktree"),
                 (&[Where::Git], "git"),
-                (&[Where::Code], "mã và file"),
+                (&[Where::Code], t!("code and files")),
             ] {
                 let size = sum(&mut one.places.iter().filter(|p| kinds.contains(&p.kind)));
                 if size >= 1_000_000 {
@@ -518,9 +525,9 @@ impl Root {
                 }
             }
             let about =
-                if about.is_empty() { "chưa có gì đáng kể".into() } else { about.join(" · ") };
+                if about.is_empty() { t!("nothing worth mentioning").into() } else { about.join(" · ") };
             let name = match (&one.project, &one.path) {
-                (None, Some(_)) => format!("{} (chưa thêm vào x-agents)", one.name),
+                (None, Some(_)) => t!("{} (not added to x-agents)", one.name),
                 _ => one.name.clone(),
             };
             let share = Some(one.bytes as f32 / most as f32);
@@ -543,7 +550,7 @@ impl Root {
                     let item = Item {
                         name: p.name.clone(),
                         about: if p.count > 0 {
-                            format!("{} phiên", grouped(p.count.into()))
+                            t!("{} sessions", grouped(p.count.into()))
                         } else {
                             String::new()
                         },
@@ -556,7 +563,7 @@ impl Root {
                         ready: false,
                     };
                     let row = self.item_row(disk, (g, i), &item, cx).when(p.kind == Where::Tree, |d| {
-                        d.child(chip(("od-toi-cay", g * 10_000 + i), "Xem", true).text_xs().on_click(
+                        d.child(chip(("od-toi-cay", g * 10_000 + i), t!("View"), true).text_xs().on_click(
                             cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.show_disk_tab(Tab::Trees, cx);
@@ -568,10 +575,9 @@ impl Root {
             }
         }
         page.child(head).child(list).child(
-            note(
-                "Xoá phiên AI thì không mở lại (resume) được cuộc trò chuyện đó nữa. Phiên đang mở và những điều Claude \
-                 ghi nhớ về dự án luôn được giữ. Muốn xoá mã nguồn thì làm trong trình quản lý file.",
-            )
+            note(t!("A deleted AI session cannot be resumed. Open sessions and what Claude \
+                 remembers about the project are always kept. To delete source code, use your \
+                 file manager."))
             .text_xs(),
         )
     }
@@ -579,17 +585,17 @@ impl Root {
     /// Các app đang cài; mở ra là từng chỗ nó để file.
     fn app_list(&self, disk: &Disk, cx: &mut Context<Self>) -> Div {
         let page = div().flex().flex_col().gap_3();
-        let Some(apps) = &disk.apps else { return page.child(note("Đang xem từng app…")) };
+        let Some(apps) = &disk.apps else { return page.child(note(t!("Looking at each app…"))) };
         if apps.is_empty() {
             return page
-                .child("Không thấy app nào gỡ được từ đây. Trên Linux hãy gỡ bằng trình quản lý gói.");
+                .child(t!("No apps can be uninstalled from here. On Linux, use your package manager."));
         }
         let gone = apps.iter().any(|a| a.path.is_none());
         let filters = [
-            ("Tất cả", 0, true),
-            ("Không mở hơn 3 tháng", 90 * DAY, apps.iter().any(|a| a.used > 0)),
-            ("Không mở hơn 1 năm", 365 * DAY, apps.iter().any(|a| a.used > 0)),
-            ("File sót của app đã gỡ", u64::MAX, gone),
+            (t!("All"), 0, true),
+            (t!("Not opened for 3 months"), 90 * DAY, apps.iter().any(|a| a.used > 0)),
+            (t!("Not opened for a year"), 365 * DAY, apps.iter().any(|a| a.used > 0)),
+            (t!("Leftovers of removed apps"), u64::MAX, gone),
         ];
         let filter = segmented().children(filters.into_iter().enumerate().filter(|(_, f)| f.2).map(
             |(i, (name, value, _))| {
@@ -615,20 +621,20 @@ impl Root {
             }));
             let mut about = Vec::new();
             if app.path.is_none() {
-                about.push("app không còn trên máy".to_owned());
+                about.push(t!("the app is no longer on this machine").to_owned());
             }
             about.extend(app.note.clone());
             if app.open {
-                about.push("đang mở".into());
+                about.push(t!("open").into());
             } else if app.used > 0 {
-                about.push(format!("mở lần cuối {}", past(app.used)));
+                about.push(t!("last opened {}", past(app.used)));
             }
             if !app.version.is_empty() {
-                about.push(format!("bản {}", app.version));
+                about.push(t!("version {}", app.version));
             }
             let extra: u64 = app.pieces.iter().map(|p| p.bytes).sum();
             if app.path.is_some() && extra >= 1_000_000 {
-                about.push(format!("dữ liệu {}", bytes(extra)));
+                about.push(t!("{} of data", bytes(extra)));
             }
             let sign = div().flex().items_center().gap_2().child(fold(sign, opened)).child(
                 match app.path.as_ref().and_then(|p| disk.faces.get(p)) {
@@ -652,7 +658,7 @@ impl Root {
                     let item = Item {
                         name: match path {
                             _ if Some(path) == app.path.as_ref() => "App".into(),
-                            _ if path.iter().any(|p| p == "Caskroom") => "Ghi chép của Homebrew".into(),
+                            _ if path.iter().any(|p| p == "Caskroom") => t!("Homebrew record").into(),
                             _ => folder_name(path),
                         },
                         about: String::new(),
@@ -660,7 +666,7 @@ impl Root {
                         paths: std::slice::from_ref(path),
                         bytes: size,
                         touched: 0,
-                        note: admin.then_some("máy sẽ hỏi mật khẩu"),
+                        note: admin.then_some(t!("the system will ask for your password")),
                         open: false,
                         ready: false,
                     };
@@ -669,12 +675,11 @@ impl Root {
             }
         }
         page.child(div().flex().flex_wrap().items_center().gap_2().child(filter))
-            .child(if shown.is_empty() { div().child("Không có app nào khớp.") } else { list })
+            .child(if shown.is_empty() { div().child(t!("No matching apps.")) } else { list })
             .child(
-                note(
-                    "Chọn cả hàng là gỡ app cùng mọi dữ liệu của nó. Mở ra, bỏ chọn \"App\" thì chỉ xoá dữ liệu, app như mới \
-                     cài. Thư mục dùng chung của cả một hãng thì không được kể ở đây.",
-                )
+                note(t!("Select a whole row to uninstall the app with all its data. Open \
+                     it and clear \"App\" to delete only the data, as if freshly installed. \
+                     Folders shared by one vendor's apps are not listed here."))
                 .text_xs(),
             )
     }
@@ -683,18 +688,27 @@ impl Root {
         let size = disk.picked_bytes();
         let ready = !disk.picked.is_empty() && !disk.removing;
         let action = match (disk.removing, disk.sure) {
-            (true, _) => "Đang gỡ…".into(),
-            (_, true) => format!("Bấm lần nữa để {}gỡ {}", closing(disk), bytes(size)),
-            _ => "Gỡ".to_owned(),
+            (true, _) => t!("Uninstalling…").into(),
+            (_, true) => t!("Press again to {}uninstall {}", closing(disk), bytes(size)),
+            _ => t!("Uninstall").to_owned(),
         };
         let busy = disk.measuring.contains(&Tab::Apps);
         foot()
             .child(
-                button_if(!busy, "od-app-lai", if busy { "Đang xem lại…" } else { "Xem lại" }, None)
-                    .on_click(cx.listener(|this, _, _, cx| this.measure_tab(Tab::Apps, true, cx))),
+                button_if(
+                    !busy,
+                    "od-app-lai",
+                    if busy { t!("Checking again…") } else { t!("Check again") },
+                    None,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.measure_tab(Tab::Apps, true, cx))),
             )
             .child(div().flex_1())
-            .child(note(if disk.picked.is_empty() { "Chọn app muốn gỡ".into() } else { bytes(size) }))
+            .child(note(if disk.picked.is_empty() {
+                t!("Select apps to uninstall").into()
+            } else {
+                bytes(size)
+            }))
             .child(
                 button_if(ready, "od-go", action, Some(tokens::danger()))
                     .on_click(cx.listener(|this, _, w, cx| this.remove_apps(w, cx))),
@@ -703,16 +717,16 @@ impl Root {
 
     fn big_list(&self, disk: &Disk, cx: &mut Context<Self>) -> Div {
         let sizes = [
-            ("từ 50 MB", 0),
-            ("từ 500 MB", 500_000_000),
-            ("từ 1 GB", 1_000_000_000),
-            ("từ 5 GB", 5_000_000_000),
+            (t!("from 50 MB"), 0),
+            (t!("from 500 MB"), 500_000_000),
+            (t!("from 1 GB"), 1_000_000_000),
+            (t!("from 5 GB"), 5_000_000_000),
         ];
         let ages = [
-            ("mọi lúc", 0),
-            ("cũ hơn 1 tháng", 30 * DAY),
-            ("cũ hơn 6 tháng", 180 * DAY),
-            ("cũ hơn 1 năm", 365 * DAY),
+            (t!("any age"), 0),
+            (t!("older than 1 month"), 30 * DAY),
+            (t!("older than 6 months"), 180 * DAY),
+            (t!("older than 1 year"), 365 * DAY),
         ];
         let (least, idle) = (disk.least, disk.idle);
         let by_size = segmented().children(sizes.into_iter().enumerate().map(|(i, (name, size))| {
@@ -729,12 +743,11 @@ impl Root {
         }));
         let shown: Vec<&Part> = disk.big().collect();
         let total: u64 = shown.iter().map(|p| p.bytes).sum();
-        let mut count = format!("{} file, {}", shown.len(), bytes(total));
+        let mut count = t!("{} files, {}", shown.len(), bytes(total));
         let hidden = disk.finds.big.iter().filter(|b| b.locked.is_some());
         let (more, weight) = hidden.fold((0, 0), |(n, w), b| (n + 1, w + b.bytes));
         if more > 0 {
-            count +=
-                &format!(" · không kể {more} file ({}) của hệ thống và của các chương trình", bytes(weight));
+            count += &t!(" · not counting {more} files ({}) of the system and programs", bytes(weight));
         }
         let rows: Vec<_> =
             shown.iter().take(400).enumerate().map(|(i, p)| self.part_row(disk, i, p, None, cx)).collect();
@@ -746,7 +759,7 @@ impl Root {
             .child(note(count).text_xs())
             .map(|d| {
                 if rows.is_empty() {
-                    d.child("Không có file nào khớp.")
+                    d.child(t!("No matching files."))
                 } else {
                     d.child(card().children(rows))
                 }
@@ -757,11 +770,12 @@ impl Root {
     fn file_foot(&self, disk: &Disk, cx: &mut Context<Self>) -> Div {
         let ready = !disk.picked.is_empty() && !disk.removing;
         let size = disk.picked_bytes();
-        let forever = if disk.sure { "Bấm lần nữa, không lấy lại được" } else { "Xoá hẳn" };
+        let forever =
+            if disk.sure { t!("Press again, this cannot be undone") } else { t!("Delete for good") };
         let said = match (disk.removing, disk.picked.len()) {
-            (true, _) => "Đang xoá…".into(),
-            (_, 0) => "Chọn thứ muốn xoá".into(),
-            (_, n) => format!("Đã chọn {n} mục, {}", bytes(size)),
+            (true, _) => t!("Deleting…").into(),
+            (_, 0) => t!("Select what to delete").into(),
+            (_, n) => t!("{n} items selected, {}", bytes(size)),
         };
         foot()
             .child(note(said))
@@ -771,7 +785,7 @@ impl Root {
                     .on_click(cx.listener(|this, _, w, cx| this.remove_disk(How::Forever, w, cx))),
             )
             .child(
-                button_if(ready, "od-rac", "Vào Thùng rác", Some(tokens::accent()))
+                button_if(ready, "od-rac", t!("Move to Trash"), Some(tokens::accent()))
                     .on_click(cx.listener(|this, _, w, cx| this.remove_disk(How::Trash, w, cx))),
             )
     }
@@ -782,8 +796,8 @@ fn closing(disk: &Disk) -> String {
     let names = disk.to_close();
     match names.len() {
         0 => String::new(),
-        1..=2 => format!("đóng {} rồi ", names.join(", ")),
-        n => format!("đóng {n} app rồi "),
+        1..=2 => t!("close {} and ", names.join(", ")),
+        n => t!("close {n} apps and "),
     }
 }
 
@@ -802,14 +816,15 @@ fn ready_card(disk: &Disk, cx: &mut Context<Root>) -> Option<Div> {
                     div()
                         .flex_1()
                         .min_w(px(220.))
-                        .child(strong(format!("Dọn được ngay {}", bytes(ready))))
+                        .child(strong(t!("{} can be cleaned now", bytes(ready))))
                         .child(
-                        note("Kho tạm, nhật ký và thư viện của dự án đã nghỉ. Không đụng tới file của bạn.")
+                            note(t!("Caches, logs and dependencies of idle projects. Your own \
+                         files are not touched."))
                             .text_xs(),
-                    ),
+                        ),
                 )
                 .child(
-                    button("od-xem-rac", "Xem và dọn", Some(tokens::accent()))
+                    button("od-xem-rac", t!("View and clean"), Some(tokens::accent()))
                         .on_click(cx.listener(|this, _, _, cx| this.show_disk_tab(Tab::Junk, cx))),
                 ),
         )
@@ -817,7 +832,7 @@ fn ready_card(disk: &Disk, cx: &mut Context<Root>) -> Option<Div> {
 }
 
 fn full_access() -> Stateful<Div> {
-    chip("od-quyen", "Mở cài đặt quyền", true).text_xs().on_click(|_, _, cx| {
+    chip("od-quyen", t!("Open permission settings"), true).text_xs().on_click(|_, _, cx| {
         cx.open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles");
     })
 }
@@ -835,7 +850,7 @@ fn fold(sign: impl IntoElement, opened: bool) -> Div {
 
 /// Nút mở trình quản lý file, chỉ hiện khi rê chuột vào hàng.
 fn reveal(id: String, group: &'static str, path: PathBuf) -> impl IntoElement {
-    icon_button(id, icon::EXTERNAL, "Hiện trong trình quản lý file")
+    icon_button(id, icon::EXTERNAL, t!("Show in file manager"))
         .invisible()
         .group_hover(group, |s| s.visible())
         .on_click(move |_, _, cx| {
@@ -846,11 +861,11 @@ fn reveal(id: String, group: &'static str, path: PathBuf) -> impl IntoElement {
 
 /// "3 ngày trước", "vừa xong".
 fn past(at: u64) -> String {
-    format!("{} trước", ago(at)).replace("vừa xong trước", "vừa xong")
+    t!("{} ago", ago(at)).replace(t!("just now"), t!("just now"))
 }
 
 fn changed(at: u64) -> String {
-    format!("đổi {}", past(at))
+    t!("changed {}", past(at))
 }
 
 /// Đường dẫn viết gọn, thư mục nhà thành `~`.
@@ -864,8 +879,8 @@ fn short(path: &Path) -> String {
 
 fn word(kind: Kind) -> &'static str {
     match kind {
-        Kind::Library => "thư viện",
-        Kind::Build => "bản build",
+        Kind::Library => t!("dependencies"),
+        Kind::Build => t!("build output"),
         Kind::Cache => "cache",
     }
 }

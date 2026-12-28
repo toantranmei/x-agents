@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use x_agents_core::proto::{Project, TermId, Worktree};
 use x_agents_core::scope::{machine_of_path, machine_of_project, machine_of_term};
 use x_agents_core::status::State;
+use x_agents_lang::t;
 
 struct DragProject(String);
 
@@ -29,7 +30,7 @@ fn machine_key(id: u16) -> String {
 
 impl Root {
     pub(crate) fn sidebar_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        icon_button("an-cot", icon::SIDEBAR, "Ẩn hoặc hiện cột dự án").on_click(cx.listener(
+        icon_button("an-cot", icon::SIDEBAR, t!("Show or hide the project sidebar")).on_click(cx.listener(
             |this, _, window, cx| {
                 this.toggle_sidebar(window, cx);
             },
@@ -77,13 +78,16 @@ impl Root {
                     .children(rows)
                     .children(self.render_rest(host.id, &wanted, cx))
                     .when(empty, |d| {
-                        d.child(note("Chưa có dự án nào. Bấm + để thêm.").px_2().py_1().text_xs())
+                        d.child(note(t!("No projects yet. Press + to add one.")).px_2().py_1().text_xs())
                     }),
             );
         }
         let peers = &self.meet.peers;
-        let peers: Vec<_> =
-            peers.iter().filter(|p| x_agents_core::fold::fold(&p.name).contains(&wanted)).cloned().collect();
+        let peers: Vec<_> = peers
+            .iter()
+            .filter(|p| p.desk && x_agents_core::fold::fold(&p.name).contains(&wanted))
+            .cloned()
+            .collect();
         // Đứng yên dưới đáy cột: nhiều dự án tới đâu cũng thấy.
         let remote = (!peers.is_empty()).then(|| {
             let rows = peers.into_iter().map(|peer| {
@@ -97,7 +101,7 @@ impl Root {
                 .pb_2()
                 .border_t_1()
                 .border_color(tokens::line())
-                .child(section("Điều khiển từ xa"))
+                .child(section(t!("Remote control")))
                 .children(rows)
         });
         div()
@@ -131,9 +135,9 @@ impl Root {
             )
             .child(self.plugin_row(cx))
             .child(
-                section("Dự án")
+                section(t!("Projects"))
                     .px_4()
-                    .child(icon_button("don", icon::DISK, "Ổ đĩa: xem và dọn").on_click(
+                    .child(icon_button("don", icon::DISK, t!("Disk: view and clean")).on_click(
                         cx.listener(|this, _, window, cx| this.open_clean(Tab::Overview, window, cx)),
                     ))
                     // Nhiều máy thì mỗi máy có nút riêng, khỏi thêm nhầm chỗ.
@@ -153,7 +157,7 @@ impl Root {
         (!rest.is_empty() && wanted.is_empty()).then(|| {
             let rows: Vec<_> =
                 rest.into_iter().map(|p| self.render_place(p.clone(), folder_name(&p), None, cx)).collect();
-            div().flex().flex_col().child(section("Nơi khác")).children(rows)
+            div().flex().flex_col().child(section(t!("Elsewhere"))).children(rows)
         })
     }
 
@@ -170,8 +174,8 @@ impl Root {
                     .tooltip(move |_, cx| cx.new(|_| Hint(about.clone().into())).into())
                     .into_any_element()
             }
-            Link::Connecting => note("đang nối…").truncate().into_any_element(),
-            Link::Lost(_) => note("mất kết nối").truncate().into_any_element(),
+            Link::Connecting => note(t!("connecting…")).truncate().into_any_element(),
+            Link::Lost(_) => note(t!("connection lost")).truncate().into_any_element(),
         };
         let sign = if id == 0 { icon::LAPTOP } else { icon::SCREEN };
         // Gập lại thì vẫn phải biết bên trong có gì cần mình.
@@ -185,7 +189,7 @@ impl Root {
                 },
             ))
         } else {
-            icon_button(format!("noi-lai-{id}"), icon::RELOAD, "Nối lại ngay").on_click(cx.listener(
+            icon_button(format!("noi-lai-{id}"), icon::RELOAD, t!("Reconnect now")).on_click(cx.listener(
                 move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.retry(id, window, cx);
@@ -249,7 +253,7 @@ impl Root {
                 icon_button(
                     format!("ghim-{}", p.id),
                     icon::PIN,
-                    if pinned { "Bỏ ghim" } else { "Ghim lên đầu" },
+                    if pinned { t!("Unpin") } else { t!("Pin to top") },
                 )
                 .when(!pinned, |d| d.invisible().group_hover(group.clone(), |s| s.visible()))
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -262,7 +266,7 @@ impl Root {
                 })),
             )
             .child(
-                icon_button(format!("quen-{}", p.id), icon::CLOSE, "Bỏ khỏi danh sách")
+                icon_button(format!("quen-{}", p.id), icon::CLOSE, t!("Remove from the list"))
                     .invisible()
                     .group_hover(group.clone(), |s| s.visible())
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -273,7 +277,7 @@ impl Root {
             )
             .when(p.git, |d| {
                 d.child(
-                    icon_button(format!("wt-{}", p.id), icon::PLUS, "Worktree mới")
+                    icon_button(format!("wt-{}", p.id), icon::PLUS, t!("New worktree"))
                         .invisible()
                         .group_hover(group, |s| s.visible())
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -293,7 +297,7 @@ impl Root {
             return out;
         }
         if !p.git {
-            return out.child(self.render_place(p.path.clone(), "thư mục".into(), None, cx));
+            return out.child(self.render_place(p.path.clone(), t!("folder").into(), None, cx));
         }
         out.children(trees.iter().map(|w| {
             let remove = (!w.main).then(|| (p.id.clone(), (*w).clone()));
@@ -327,7 +331,7 @@ impl Root {
             .gap_1()
             .when_some(remove, |d, (project, tree)| {
                 d.child(
-                    icon_button(format!("xoa-{key}"), icon::CLOSE, "Xoá worktree")
+                    icon_button(format!("xoa-{key}"), icon::CLOSE, t!("Delete worktree"))
                         .invisible()
                         .group_hover(group.clone(), |s| s.visible())
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -396,17 +400,17 @@ impl Root {
         let doing = match note {
             // Từng agent con đã có dòng riêng ngay bên dưới, kể lại tên chúng chỉ thêm rối.
             Some(_) if state == State::Monitoring && !children.is_empty() => {
-                format!("chờ {} agent con", children.len())
+                t!("waiting for {} subagents", children.len())
             }
             Some(note) => note,
-            None if info.resting => "xem tới là chạy tiếp".into(),
+            None if info.resting => t!("resumes when you open it").into(),
             // Chưa có tin nào từ hook: nó còn đang mở, hoặc đang hỏi điều gì trước khi bắt đầu.
             None if state == State::Ready
                 && kind == x_agents_core::agents::Kind::Claude
                 && info.chat.is_none()
                 && !agent.is_some_and(|a| a.hooked) =>
             {
-                "đang mở".into()
+                t!("open").into()
             }
             None => state_word(state).into(),
         };

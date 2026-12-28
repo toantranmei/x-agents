@@ -11,6 +11,7 @@ name = "x-agents"
 path = "src/main.rs"
 
 [dependencies]
+x-agents-lang.workspace = true
 x-agents-core.workspace = true
 x-agents-link.workspace = true
 x-agents-update.workspace = true

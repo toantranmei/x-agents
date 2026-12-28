@@ -49,7 +49,7 @@ module.exports = ({ home, changed }) => {
       else if (p.do === 'shape') { t.shape = p.shape; tell(t, { shape: p.shape }); changed() }
       else if (p.do === 'undo') tell(t, { undo: true })
       else if (p.do === 'note') { const m = (t.marks || []).find((m) => m.n === p.n); if (m) m.note = p.text; changed() }
-      else if (p.do === 'drawing') { const file = await shot(t); add(t, { label: 'hình vẽ trên trang', text: '', shot: file }); set(t, 'chon') }
+      else if (p.do === 'drawing') { const file = await shot(t); add(t, { label: 'drawing on the page', text: '', shot: file }); set(t, 'chon') }
       else if (p.do === 'drop' || p.do === 'clear') { t.marks = p.do === 'clear' ? [] : (t.marks || []).filter((m) => m.n !== p.n); tell(t, { left: t.marks.map((m) => m.n) }); changed() }
       else if (p.do === 'mine') { t.mine = !!p.on; changed() }
     },

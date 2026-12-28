@@ -3,13 +3,14 @@
 use crate::place::{self, why, wide};
 use serde::{Deserialize, Serialize};
 use std::ptr::null_mut;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Security::Authorization::*;
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Storage::FileSystem::*;
 use windows_sys::Win32::System::Pipes::*;
-use x_agents_meet::{Host, Peer, View};
+use x_agents_lang::t;
+use x_agents_meet::{Host, Seen, View};
 
 const NAME: &str = r"\\.\pipe\x-agents-may-nha";
 const LONGEST: usize = 64 * 1024;
@@ -19,45 +20,6 @@ pub enum Ask {
     Look,
     Renew,
     Forget(String),
-}
-
-/// Như `View`, nhưng gửi được sang tiến trình khác.
-#[derive(Clone, Default, Serialize, Deserialize)]
-pub struct Seen {
-    online: bool,
-    /// Mã và số giây còn lại.
-    code: Option<(String, u64)>,
-    peers: Vec<Peer>,
-    guest: Option<String>,
-    driven: bool,
-    error: Option<String>,
-    pub build: String,
-}
-
-impl Seen {
-    fn of(view: View) -> Self {
-        let left = |until: Instant| until.saturating_duration_since(Instant::now()).as_secs();
-        Self {
-            online: view.online,
-            code: view.code.map(|(code, until)| (code, left(until))),
-            peers: view.peers,
-            guest: view.guest,
-            driven: view.driven,
-            error: view.error,
-            build: place::build().to_owned(),
-        }
-    }
-
-    pub fn view(self) -> View {
-        View {
-            online: self.online,
-            code: self.code.map(|(code, left)| (code, Instant::now() + Duration::from_secs(left))),
-            peers: self.peers,
-            guest: self.guest,
-            driven: self.driven,
-            error: self.error,
-        }
-    }
 }
 
 pub fn ask(ask: &Ask) -> Result<Seen, String> {
@@ -77,7 +39,7 @@ pub fn ask(ask: &Ask) -> Result<Seen, String> {
         )
     };
     if done == 0 {
-        return Err(why("Dịch vụ chưa trả lời"));
+        return Err(why(t!("The service does not answer yet")));
     }
     serde_json::from_slice(&answer[..length as usize]).map_err(|e| e.to_string())
 }
@@ -92,7 +54,7 @@ pub fn serve(host: &Result<Host, String>, owner: &str) -> String {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(rule.as_ptr(), 1, &mut lock, null_mut())
     };
     if made == 0 {
-        return why("Không khoá được đường ống");
+        return why(t!("Could not secure the pipe"));
     }
     let safe = SECURITY_ATTRIBUTES {
         nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
@@ -113,7 +75,7 @@ pub fn serve(host: &Result<Host, String>, owner: &str) -> String {
             &safe,
         );
         if pipe == INVALID_HANDLE_VALUE {
-            return why("Không mở được đường ống");
+            return why(t!("Could not open the pipe"));
         }
         let mut said = vec![0u8; LONGEST];
         loop {
@@ -130,11 +92,9 @@ pub fn serve(host: &Result<Host, String>, owner: &str) -> String {
                             Ok(Ask::Forget(id)) => host.forget(&id),
                             _ => {}
                         }
-                        Seen::of(host.view())
+                        Seen::of(host.view(), place::build())
                     }
-                    Err(e) => {
-                        Seen { error: Some(e.clone()), build: place::build().into(), ..Seen::default() }
-                    }
+                    Err(e) => Seen::of(View { error: Some(e.clone()), ..View::default() }, place::build()),
                 };
                 let answer = serde_json::to_vec(&seen).unwrap_or_default();
                 WriteFile(pipe, answer.as_ptr(), answer.len() as u32, null_mut(), null_mut());

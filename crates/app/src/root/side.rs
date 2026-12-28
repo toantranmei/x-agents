@@ -4,8 +4,10 @@ use super::*;
 use crate::layout::Extra;
 use crate::theme;
 use crate::ui::organisms::past_pane::{PastEvent, PastPane};
+use crate::ui::organisms::settings::Section;
 use crate::ui::organisms::tree_pane::{TreeEvent, TreePane};
 use x_agents_core::usage::Account;
+use x_agents_lang::t;
 
 pub(crate) struct Tree {
     place: PathBuf,
@@ -119,7 +121,7 @@ impl Root {
         recent.extend(&all);
         let agent = recent.iter().find(|&&id| self.agent_in(id).is_some());
         let Some(id) = near.or_else(|| agent.or(recent.first()).copied()) else {
-            return self.say("Chỗ này chưa có terminal nào để gõ vào.", cx);
+            return self.say(t!("There is no terminal here to type into."), cx);
         };
         let text = text(self.agent_in(id).is_some());
         self.layout.reveal(id);
@@ -174,6 +176,23 @@ impl Root {
             .unwrap_or_else(|| kind.map_or(account.kind.clone(), |k| k.label().into()))
     }
 
+    /// `None` là theo hệ điều hành.
+    pub(crate) fn use_language(&mut self, code: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Err(e) = x_agents_lang::choose(&self.paths.home, code) {
+            self.say(t!("Could not save the settings: {e}"), cx);
+        }
+        // Những chữ đã đặt sẵn từ trước thì phải đặt lại; menu của hệ điều hành cũng vậy.
+        crate::bind_all(cx);
+        self.search.update(cx, |s, _| s.set_placeholder(t!("Search")));
+        if let Some(own) = self.hosts.iter_mut().find(|h| h.id == 0) {
+            own.name = t!("This machine").into();
+        }
+        if self.settings.is_some() {
+            self.open_settings_at(Section::Look, window, cx);
+        }
+        cx.refresh_windows();
+    }
+
     pub(crate) fn use_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let light = matches!(window.appearance(), WindowAppearance::Light | WindowAppearance::VibrantLight);
         theme::choose(&self.layout.theme, light);
@@ -192,10 +211,10 @@ impl Root {
 pub(crate) fn until(at: u64) -> String {
     let minutes = at.saturating_sub(x_agents_core::status::now()).div_ceil(60);
     match (minutes / 1440, minutes / 60 % 24, minutes % 60) {
-        (0, 0, m) => format!("{m} phút"),
-        (0, h, 0) => format!("{h} giờ"),
-        (0, h, m) => format!("{h} giờ {m} phút"),
-        (d, 0, _) => format!("{d} ngày"),
-        (d, h, _) => format!("{d} ngày {h} giờ"),
+        (0, 0, m) => t!("{m} min"),
+        (0, h, 0) => t!("{h} h"),
+        (0, h, m) => t!("{h} h {m} min"),
+        (d, 0, _) => t!("{d} d"),
+        (d, h, _) => t!("{d} d {h} h"),
     }
 }

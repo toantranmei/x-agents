@@ -16,6 +16,8 @@ mod window;
 
 use place::log;
 
+x_agents_lang::watch!();
+
 /// Máy ngủ thì không ai nối vào được. Màn hình vẫn tắt như thường.
 fn stay_awake() {
     use windows_sys::Win32::System::Power::*;
@@ -25,6 +27,10 @@ fn stay_awake() {
 
 /// Chạy theo lời gọi trên dòng lệnh. Không có lời nào thì hiện cửa sổ.
 pub fn run(words: &[String]) {
+    // Dịch vụ chạy bằng tài khoản hệ thống nên không thấy lựa chọn của người dùng, chỉ thấy ngôn ngữ của máy.
+    x_agents_lang::load(
+        &x_agents_core::os::home().map_or_else(Default::default, |user| x_agents_core::paths::home_in(&user)),
+    );
     match words.first().map(String::as_str) {
         // Bộ cập nhật chạy thử file mới bằng lời này: tới được đây là chạy được.
         Some("--build") => println!("{}", place::build()),

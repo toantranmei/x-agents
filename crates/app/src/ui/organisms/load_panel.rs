@@ -12,6 +12,7 @@ use gpui::{prelude::*, *};
 use x_agents_core::load::{Cost, Load};
 use x_agents_core::proto::{Project, TermId};
 use x_agents_core::scope::machine_of_term;
+use x_agents_lang::t;
 
 type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -37,7 +38,7 @@ impl Root {
         let load = self.loads.get(&machine);
         let left = load.map_or(0, |l| lone(l).len());
         let terms = self.terms_on(machine).len();
-        let mut about = vec![format!("Tài nguyên · {terms} terminal")];
+        let mut about = vec![t!("Resources · {terms} terminals")];
         if let Some(load) = load {
             let here = self.layout.selected.as_ref();
             let project = self.selected_project();
@@ -46,11 +47,11 @@ impl Root {
                     || project.is_some_and(|own| own.worktrees.iter().any(|w| w.path == p.path))
             });
             let (cpu, memory) = mine.fold((0., 0), |sum, p| (sum.0 + p.cpu, sum.1 + p.memory));
-            about.push(format!("Dự án này: CPU {}, RAM {}", percent(cpu), bytes(memory)));
-            about.push(format!("Tất cả: RAM {} / {}", bytes(owners(load).iter().sum()), bytes(load.memory)));
+            about.push(t!("This project: CPU {}, RAM {}", percent(cpu), bytes(memory)));
+            about.push(t!("Everything: RAM {} / {}", bytes(owners(load).iter().sum()), bytes(load.memory)));
         }
         if left > 0 {
-            about.push(format!("{left} chương trình không ai trông"));
+            about.push(t!("{left} orphaned programs"));
         }
         let open = self.load_panel.is_some();
         chip("tai", "", open)
@@ -77,7 +78,7 @@ impl Root {
                 .gap_1()
                 .child(glyph(icon::PLUG, tokens::dim()).size(px(13.)))
                 .child(ports.len().to_string())
-                .tooltip(hint(format!("Cổng đang mở: {}", list.join(" "))))
+                .tooltip(hint(t!("Open ports: {}", list.join(" "))))
                 .on_click(cx.listener(|this, _, w, cx| this.open_loads(Page::Ports, w, cx)))
         })
     }
@@ -98,7 +99,7 @@ impl Root {
             .flex_col();
         let body = match (load, panel.page) {
             (_, Page::Terms) => list.children(self.term_rows(panel, cx)).into_any_element(),
-            (None, _) => list.child(note("Đang đo…").text_xs().p_3()).into_any_element(),
+            (None, _) => list.child(note(t!("Measuring…")).text_xs().p_3()).into_any_element(),
             (Some(load), Page::Load) => self.load_page(load, panel, list, cx).into_any_element(),
             (Some(load), Page::Ports) => list.children(self.port_rows(load, panel, cx)).into_any_element(),
             (Some(load), Page::Clean) => list.child(self.clean_page(load, panel, cx)).into_any_element(),
@@ -127,10 +128,10 @@ impl Root {
         let left = load.map_or(0, |l| lone(l).len());
         let ports = load.map_or(0, |l| l.places.iter().map(|p| p.ports().len()).sum());
         let tabs = [
-            ("tai-nguyen", Some(icon::PULSE), "Tài nguyên", 0, Page::Load),
+            ("tai-nguyen", Some(icon::PULSE), t!("Resources"), 0, Page::Load),
             ("tai-terminal", None, "Terminal", self.terms_on(machine).len(), Page::Terms),
-            ("tai-cong", None, "Cổng", ports, Page::Ports),
-            ("tai-don", None, "Dọn dẹp", left, Page::Clean),
+            ("tai-cong", None, t!("Ports"), ports, Page::Ports),
+            ("tai-don", None, t!("Clean up"), left, Page::Clean),
         ];
         let tabs = tabs.map(|(id, sign, name, count, page)| {
             page_tab(id, sign, name, count, panel.page == page).on_click(cx.listener(
@@ -156,17 +157,17 @@ impl Root {
             .children(tabs)
             .child(div().flex_1())
             .child(
-                icon_button("tai-lai", icon::RELOAD, "Đo lại")
+                icon_button("tai-lai", icon::RELOAD, t!("Measure again"))
                     .on_click(cx.listener(|this, _, w, cx| this.watch_loads(w, cx))),
             )
             .child(quiet_icon_button("tai-them", icon::MORE).on_click(cx.listener(
                 move |this, e: &ClickEvent, w, cx| {
                     let menu = ContextMenu::new(e.position(), cx)
-                        .item(icon::RELOAD, "Khởi động lại phần chạy nền", move |this, w, cx| {
+                        .item(icon::RELOAD, t!("Restart the background process"), move |this, w, cx| {
                             this.close_loads(w, cx);
                             this.restart_daemon(machine, w, cx);
                         })
-                        .item(icon::CLOSE, "Đóng mọi terminal đang rảnh", move |this, w, cx| {
+                        .item(icon::CLOSE, t!("Close all idle terminals"), move |this, w, cx| {
                             let all = this.terms_on(machine);
                             this.close_idle(all, w, cx);
                         })
@@ -202,9 +203,9 @@ impl Root {
         let total: u64 = parts.iter().sum();
         // Phần dùng chung giữa các chương trình được đếm nhiều lần, nên tổng có thể vượt RAM thật.
         let whole = load.memory.max(total).max(1) as f32;
-        let mut names = ["x-agents", "Trình duyệt", "Agent", "Chương trình của bạn"].into_iter().zip(parts);
+        let mut names = ["x-agents", t!("Browser"), "Agent", t!("Your programs")].into_iter().zip(parts);
         let parts = std::array::from_fn(|_| {
-            let (name, size) = names.next().expect("đủ bốn phần");
+            let (name, size) = names.next().expect("all four parts");
             (name, bytes(size), size as f32 / whole)
         });
         let head = |id, label, by, column| {
@@ -216,7 +217,7 @@ impl Root {
             }))
         };
         let heads = [
-            head("xep-ten", "Tên", By::Name, 0),
+            head("xep-ten", t!("Name"), By::Name, 0),
             head("xep-cpu", "CPU", By::Cpu, 1),
             head("xep-ram", "RAM", By::Memory, 2),
         ];
@@ -228,17 +229,16 @@ impl Root {
             .flex_col()
             .child(memory_bar(bytes(total), bytes(load.memory), parts))
             .when(!left.is_empty(), |d| {
-                let card =
-                    clean_card(format!("{} chương trình không ai trông", left.len()), String::new(), true)
-                        .child(self.stop_lone(load, panel, cx))
-                        .child(chip("sang-don", "Dọn dẹp ›", false).text_xs().on_click(cx.listener(
-                            |this, _, _, cx| {
-                                if let Some(panel) = &mut this.load_panel {
-                                    (panel.page, panel.arming) = (Page::Clean, None);
-                                }
-                                cx.notify();
-                            },
-                        )));
+                let card = clean_card(t!("{} orphaned programs", left.len()), String::new(), true)
+                    .child(self.stop_lone(load, panel, cx))
+                    .child(chip("sang-don", t!("Clean up ›"), false).text_xs().on_click(cx.listener(
+                        |this, _, _, cx| {
+                            if let Some(panel) = &mut this.load_panel {
+                                (panel.page, panel.arming) = (Page::Clean, None);
+                            }
+                            cx.notify();
+                        },
+                    )));
                 d.child(div().flex_none().px_3().pt_2().child(card))
             })
             .child(
@@ -273,7 +273,7 @@ impl Root {
         let all = groups(load, &self.projects, panel.by, &|id| self.jump_name(id, cx));
         let mut rows = Vec::new();
         if all.is_empty() {
-            rows.push(note("Chưa có dự án nào đang chạy gì.").text_xs().p_3().into_any_element());
+            rows.push(note(t!("No project is running anything.")).text_xs().p_3().into_any_element());
         }
         // Một dự án duy nhất thì khỏi thêm một bậc chỉ để ghi tên nó.
         let headed = all.len() > 1;
@@ -319,7 +319,7 @@ impl Root {
         let tree = project.and_then(|p| Some((p.id.clone(), p.worktrees.iter().find(|w| w.path == path)?)));
         let gone = tree.filter(|(_, w)| !w.main && !here).map(|(project, tree)| {
             let tree = tree.clone();
-            let button = icon_button(format!("tai-xoa-{key}"), icon::TRASH, "Xoá worktree");
+            let button = icon_button(format!("tai-xoa-{key}"), icon::TRASH, t!("Delete worktree"));
             let button = button.on_click(cx.listener(move |this, _, w, cx| {
                 cx.stop_propagation();
                 this.close_loads(w, cx);
@@ -371,9 +371,9 @@ impl Root {
         let sure = panel.arming == Some(Arm::Program(pid));
         let term = s.term;
         let label = match term {
-            Some(_) => "Đóng",
-            None if sure => "Bấm lần nữa để dừng",
-            None => "Dừng",
+            Some(_) => t!("Close"),
+            None if sure => t!("Press again to stop"),
+            None => t!("Stop"),
         };
         let stop =
             icon_button(format!("tai-dung-{pid}"), if sure { icon::CHECK } else { icon::CLOSE }, label)
@@ -386,7 +386,7 @@ impl Root {
                 }));
         let ports = s.ports.iter().take(3).map(|&port| {
             port_chip(SharedString::from(format!("cong-{pid}-{port}")), port)
-                .tooltip(hint(format!("Mở localhost:{port}")))
+                .tooltip(hint(t!("Open localhost:{port}")))
                 .on_click(cx.listener(move |this, _, w, cx| {
                     cx.stop_propagation();
                     this.close_loads(w, cx);
@@ -407,7 +407,7 @@ impl Root {
         let line = if s.lead.line.is_empty() { &s.lead.name } else { &s.lead.line };
         load_row(row.clone(), level)
             .group(row.clone())
-            .tooltip(hint(format!("{line}\nsố {pid}")))
+            .tooltip(hint(t!("{line}\nnumber {pid}")))
             .child(div().w(px(12.)).flex().justify_center().child(mark.size(px(6.))))
             .child(note(name).flex_1().min_w_0().truncate())
             .children(ports)
@@ -439,7 +439,8 @@ impl Root {
             .child(cells(whole, None))
             .on_click(self.folds("x-agents".into(), cx));
         let mut rows = vec![head.into_any_element()];
-        let parts = [("Cửa sổ", own.app), ("Phần chạy nền", own.daemon), ("Trình duyệt", own.web)];
+        let parts =
+            [(t!("Window"), own.app), (t!("Background process"), own.daemon), (t!("Browser"), own.web)];
         for (name, cost) in parts.into_iter().filter(|(_, c)| !folded && c.memory > 0) {
             let row = load_row(SharedString::from(format!("tai-{name}")), 1);
             rows.push(row.child(note(name).flex_1().pl_4()).child(cells(cost, None)).into_any_element());

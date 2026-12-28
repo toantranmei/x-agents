@@ -11,6 +11,7 @@ name = "x-agents-app"
 path = "src/main.rs"
 
 [dependencies]
+x-agents-lang.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 x-agents-core.workspace = true
 x-agents-link.workspace = true

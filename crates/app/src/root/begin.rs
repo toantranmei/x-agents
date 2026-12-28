@@ -5,6 +5,7 @@ use x_agents_core::accounts::Account;
 use x_agents_core::agents::Kind as Agent;
 use x_agents_core::scope::{Scope, plain};
 use x_agents_core::sessions::Session;
+use x_agents_lang::t;
 
 /// Một việc làm được khi vùng làm việc đang trống.
 #[derive(Clone, Debug, PartialEq)]
@@ -217,9 +218,11 @@ impl Root {
             Start::Worktree(project) => self.new_worktree(&project, window, cx),
             Start::Git(project) => {
                 self.ask(Request::ProjectGit { project }, window, cx, |this, result, _, cx| match result {
-                    Ok(_) => {
-                        this.say("Git đã theo dõi thư mục này. Commit lần đầu là tách được worktree.", cx)
-                    }
+                    Ok(_) => this.say(
+                        t!("Git now tracks this folder. After the first commit you can \
+                         create worktrees."),
+                        cx,
+                    ),
                     Err(e) => this.say(e, cx),
                 });
             }
@@ -244,7 +247,7 @@ impl Root {
     /// Chạy lệnh cài trong một terminal để bạn thấy nó làm gì và trả lời nếu nó hỏi.
     pub(crate) fn install_agent(&mut self, kind: Agent, window: &mut Window, cx: &mut Context<Self>) {
         let windows = self.layout.selected.as_ref().map_or(cfg!(windows), |p| far::is_windows(p));
-        let name = Some(format!("Cài {}", kind.label()));
+        let name = Some(t!("Install {}", kind.label()));
         let line = install_line(kind, windows).to_owned();
         self.open_named(Slot::Tab, Some(line), name, window, cx);
     }
@@ -276,10 +279,10 @@ impl Root {
             move |this: &mut Self, w: &mut Window, cx: &mut Context<Self>| this.start(start.clone(), w, cx)
         };
         let menu = ContextMenu::new(at, cx)
-            .item(icon::FOLDER, "Mở thư mục có sẵn…", go(Start::Folder(machine)))
+            .item(icon::FOLDER, t!("Open a folder…"), go(Start::Folder(machine)))
             .hint((machine == 0).then(|| crate::shortcuts::hint("them-du-an")).flatten())
-            .item(icon::CLOUD, "Tải về từ Git…", go(Start::Clone(machine)))
-            .item(icon::FOLDER_NEW, "Tạo dự án mới…", go(Start::Create(machine)));
+            .item(icon::CLOUD, t!("Clone from Git…"), go(Start::Clone(machine)))
+            .item(icon::FOLDER_NEW, t!("Create a new project…"), go(Start::Create(machine)));
         self.show_context(menu, window, cx);
     }
 
@@ -306,7 +309,7 @@ impl Root {
     }
 
     pub(crate) fn clone_project(&mut self, machine: u16, window: &mut Window, cx: &mut Context<Self>) {
-        let url = cx.new(|cx| TextInput::new("https://github.com/chủ/kho hoặc chủ/kho", cx));
+        let url = cx.new(|cx| TextInput::new(t!("https://github.com/owner/repo or owner/repo"), cx));
         // Vừa chép địa chỉ ở trình duyệt thì điền sẵn.
         let copied = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
         let copied = copied.trim();
@@ -324,7 +327,7 @@ impl Root {
     }
 
     pub(crate) fn create_project(&mut self, machine: u16, window: &mut Window, cx: &mut Context<Self>) {
-        let title = cx.new(|cx| TextInput::new("ten-du-an", cx));
+        let title = cx.new(|cx| TextInput::new(t!("project-name"), cx));
         let into = self.folder_input(machine, cx);
         let changes = [&title, &into].map(|i| cx.subscribe(i, |_, _, _: &Changed, cx| cx.notify()));
         let first = title.read(cx).focus.clone();
@@ -345,7 +348,7 @@ impl Root {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Chọn".into()),
+            prompt: Some(t!("Choose").into()),
         });
         cx.spawn_in(window, async move |_, cx| {
             if let Ok(Ok(Some(paths))) = picked.await

@@ -10,6 +10,7 @@ use gpui::{prelude::*, *};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
+use x_agents_lang::t;
 
 /// Mỗi khối ngoài cùng có tối đa ngần này đoạn chữ được đánh số riêng.
 const PARTS: usize = 1 << 16;
@@ -145,7 +146,7 @@ impl<'a> Prose<'a> {
                 };
                 let (group, whole) = (SharedString::from(format!("ma-{}", self.next)), code.clone());
                 let on_copy = self.on_touch.clone();
-                let copy = icon_button(format!("chep-{}", self.next), icon::COPY, "Chép đoạn mã")
+                let copy = icon_button(format!("chep-{}", self.next), icon::COPY, t!("Copy code"))
                     .on_click(move |_, window, cx| on_copy(Touch::Copy(whole.clone()), window, cx));
                 div()
                     .group(group.clone())
@@ -207,9 +208,7 @@ impl<'a> Prose<'a> {
             }
             Block::Image(path, alt) => match self.images.get(path) {
                 Some(image) => img(image.clone()).max_w_full().into_any_element(),
-                None => {
-                    note(format!("[ảnh: {}]", if alt.is_empty() { path } else { alt })).into_any_element()
-                }
+                None => note(t!("[image: {}]", if alt.is_empty() { path } else { alt })).into_any_element(),
             },
             Block::Rule => div().h(px(1.)).my_1().bg(tokens::line()).into_any_element(),
         }

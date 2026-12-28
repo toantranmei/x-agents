@@ -5,6 +5,7 @@ use crate::ask::ask;
 use crate::layout::Extra;
 use crate::shortcuts::{self, Shortcut};
 use x_agents_core::status::State;
+use x_agents_lang::t;
 
 #[derive(Clone)]
 pub(crate) enum Goal {
@@ -55,16 +56,16 @@ const MOST: usize = 50;
 
 impl Root {
     pub(crate) fn open_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_palette("Tới agent, worktree, tab, file, hoặc gõ tên một việc…", None, window, cx);
+        self.open_palette(t!("Go to an agent, worktree, tab or file, or type a command…"), None, window, cx);
     }
 
     /// Mở bảng để chọn nhánh cho chỗ đang xem.
     pub(crate) fn open_branches(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self.selected_project().filter(|p| p.git).map(|p| p.id.clone()) else {
-            return self.say("Chỗ này không dùng git nên không có nhánh.", cx);
+            return self.say(t!("This place does not use git, so it has no branches."), cx);
         };
         self.open_palette(
-            "Đổi sang nhánh nào? Gõ tên mới để tạo nhánh",
+            t!("Switch to which branch? Type a new name to create one"),
             Some(Branches::default()),
             window,
             cx,
@@ -168,13 +169,13 @@ impl Root {
             let trees = p.worktrees.iter().map(|w| w.path.clone());
             for path in trees.chain((!p.git).then(|| p.path.clone())) {
                 let name = self.place_name(&path);
-                all.push(Target { goal: Goal::Place(path), name, side: "chỗ làm việc".into() });
+                all.push(Target { goal: Goal::Place(path), name, side: t!("workspace").into() });
             }
         }
         let words: Vec<&str> = typed.split_whitespace().collect();
         let deeds = shortcuts::ALL.iter().filter(|s| s.id != "nhay").map(|s| Target {
             goal: Goal::Do(s),
-            name: s.label.into(),
+            name: (s.label)().into(),
             side: shortcuts::hint(s.id).unwrap_or_default(),
         });
         all.extend(deeds);
@@ -208,11 +209,11 @@ impl Root {
         let trees = || self.selected_project().into_iter().flat_map(|p| &p.worktrees);
         let near = branches.near.iter().filter(fits).map(|name| {
             let side = match trees().find(|w| w.branch.as_ref() == Some(name)) {
-                Some(w) if Some(&w.path) == here => "đang ở đây".into(),
+                Some(w) if Some(&w.path) == here => t!("you are here").into(),
                 // Mỗi nhánh chỉ mở được ở một chỗ, nên chọn nó là tới chỗ đó.
                 Some(w) => {
                     let goal = Goal::Place(w.path.clone());
-                    let side = format!("đang mở ở {}", folder_name(&w.path));
+                    let side = t!("open in {}", folder_name(&w.path));
                     return Target { goal, name: name.clone(), side };
                 }
                 None => String::new(),
@@ -222,7 +223,7 @@ impl Root {
         let far = branches.far.iter().filter(fits).map(|name| Target {
             goal: Goal::Switch { branch: name.clone(), create: false },
             name: name.clone(),
-            side: "trên mạng".into(),
+            side: t!("remote").into(),
         });
         let mut all: Vec<Target> = near.chain(far).take(MOST).collect();
         // Gõ đúng hẳn tên thì nó đứng đầu.
@@ -230,8 +231,8 @@ impl Root {
         if branches.loaded && !typed.is_empty() && !branches.near.iter().any(|b| b == typed) {
             all.push(Target {
                 goal: Goal::Switch { branch: typed.to_owned(), create: true },
-                name: format!("Tạo nhánh {typed}"),
-                side: "tách từ chỗ đang đứng".into(),
+                name: t!("Create branch {typed}"),
+                side: t!("from the current commit").into(),
             });
         }
         all

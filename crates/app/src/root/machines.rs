@@ -5,6 +5,7 @@ use crate::launcher::Web;
 use x_agents_core::os;
 use x_agents_core::remote;
 use x_agents_core::scope::Scope;
+use x_agents_lang::t;
 use x_agents_meet::Visitor;
 
 /// Cổng của máy khác đang đưa về máy này, qua SSH hoặc qua đường đã ghép.
@@ -43,7 +44,7 @@ fn visitor(paths: &Paths) -> Visitor {
 
 fn peer(paths: &Paths, key: &str) -> Result<x_agents_meet::Peer, String> {
     let known = meet::book(paths).peers().into_iter().find(|p| p.id == key);
-    known.ok_or_else(|| "Máy này không còn trong danh sách đã ghép.".into())
+    known.ok_or_else(|| t!("This machine is no longer in the paired list.").into())
 }
 
 /// File chạy phần nền. Trên Windows app không có cửa sổ lệnh, nên phần nền là file riêng nằm cạnh nó.
@@ -62,7 +63,7 @@ fn renew(paths: &Paths, remote: Option<&Machine>, old: &Client) -> bool {
         Some(_) => old.call(Request::Upgrade { exe: PathBuf::new() }).map(drop),
     };
     if let Err(why) = &done {
-        eprintln!("đổi phần chạy nền: {why}");
+        eprintln!("replacing the background process: {why}");
     }
     // Bản quá cũ chưa biết cách đổi: không giữ terminal nào thì tắt để mở lại.
     done.is_ok() || old.call(Request::Shutdown { force: false }).is_ok()
@@ -89,10 +90,10 @@ impl Root {
                         let (client, fast) =
                             open_link(&paths, remote.as_ref(), move |m| drop(tx.send_blocking(m)))?;
                         let Reply::Terms { terms } = client.call(Request::TermList)? else {
-                            return Err("Daemon trả lời lạ".into());
+                            return Err(t!("Unexpected reply from the daemon").into());
                         };
                         let Reply::Projects { projects } = client.call(Request::ProjectList)? else {
-                            return Err("Daemon trả lời lạ".into());
+                            return Err(t!("Unexpected reply from the daemon").into());
                         };
                         Ok::<_, String>((client, fast, terms, projects))
                     })
@@ -158,13 +159,15 @@ impl Root {
         // Tất cả còn nằm im nghĩa là phần chạy nền vừa mới bật, chưa ai xem cái nào.
         if machine == 0 && resting > 0 && resting == own().count() {
             self.say(
-                format!(
-                    "Đã giữ lại {resting} terminal từ trước khi tắt. Xem tới cái nào thì cái đó chạy tiếp."
-                ),
+                t!("Kept {resting} terminals from before the shutdown. Each one \
+                     resumes when you open it."),
                 cx,
             );
         } else if machine == 0 && before.iter().any(|id| !self.terms.contains_key(id)) {
-            self.say("Phần chạy nền vừa khởi động lại, có terminal không giữ lại được.", cx);
+            self.say(
+                t!("The background process has just restarted and some terminals could not be kept."),
+                cx,
+            );
         }
         self.views.retain(|id, _| !theirs(id));
         self.chats.retain(|id, _| !theirs(id));
@@ -305,7 +308,7 @@ impl Root {
         if all != before
             && let Err(e) = settings::save_json(&self.paths.machines(), &all)
         {
-            eprintln!("Không lưu được danh sách máy: {e}");
+            eprintln!("Could not save the machine list: {e}");
         }
         all
     }
@@ -374,7 +377,10 @@ impl Root {
                     let local = forward.local();
                     this.forwards.insert(key, forward);
                     if local != port {
-                        this.say(format!("Cổng {port} của {name} mở ở localhost:{local} trên máy này."), cx);
+                        this.say(
+                            t!("Port {port} on {name} is open at localhost:{local} on this machine."),
+                            cx,
+                        );
                     }
                     this.open_browser(Some(format!("{scheme}://localhost:{local}{rest}")), window, cx);
                 }

@@ -157,7 +157,10 @@ jobs:
   mac:
     name: macOS
     needs: windows
-    runs-on: macos-15
+    # GitHub often has no free Apple silicon machine and cancels the job after 15 minutes, so this builds on Intel.
+    runs-on: macos-15-intel
+    env:
+      X_AGENTS_DICH: aarch64-apple-darwin
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -165,16 +168,16 @@ jobs:
           name: cay-windows
           path: cay
       - run: |
-          rustup toolchain install stable --profile minimal
+          rustup toolchain install stable --profile minimal --target "$X_AGENTS_DICH"
           rustup default stable
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: mac
+          shared-key: mac-cross
       - name: Install the signing tool
         run: |
           v=0.29.0
-          curl -fsSL --retry 5 -o r.tgz "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F$v/apple-codesign-$v-aarch64-apple-darwin.tar.gz"
-          echo "d1a532150adaf90048260d76359261aa716abafc45c53c5dc18845029184334a  r.tgz" | shasum -a 256 -c
+          curl -fsSL --retry 5 -o r.tgz "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F$v/apple-codesign-$v-x86_64-apple-darwin.tar.gz"
+          echo "14ef11bedd51a8d95eafd767939ae96d5900e5a61511bef75bb21db6e7c74140  r.tgz" | shasum -a 256 -c
           mkdir -p "$RUNNER_TEMP/ky" && tar -xzf r.tgz --strip-components 1 -C "$RUNNER_TEMP/ky"
           echo "$RUNNER_TEMP/ky" >> "$GITHUB_PATH"
       - name: Build and sign the app
@@ -187,9 +190,8 @@ jobs:
           X_AGENTS_KY="$RUNNER_TEMP/ky.pem" ./scripts/dong-goi-mac.sh
           rm "$RUNNER_TEMP/ky.pem"
           codesign -d -r- target/x-agents.app
-          # Start it here: macOS refuses a badly signed app, and nobody should receive one.
-          target/x-agents.app/Contents/MacOS/x-agents --build
-          target/x-agents.app/Contents/MacOS/x-agents-app --build
+          # An Intel machine cannot start it; the next job does that on Apple silicon.
+          lipo -archs target/x-agents.app/Contents/MacOS/x-agents-app | grep -qx arm64
           tar -czf x-agents-mac-arm64.tar.gz -C target x-agents.app
           mkdir dmg && cp -R target/x-agents.app dmg/ && ln -s /Applications dmg/Applications
           hdiutil create -volname x-agents -srcfolder dmg -ov -format UDZO x-agents-mac-arm64.dmg
@@ -200,9 +202,39 @@ jobs:
             x-agents-mac-arm64.tar.gz
             x-agents-mac-arm64.dmg
 
+  # macOS refuses a badly signed app, and nobody should receive one. When GitHub has no Apple silicon machine to spare it
+  # cancels this job, and the release goes on without it. A real failure stops the release.
+  start_mac:
+    name: Start the Mac app
+    needs: mac
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: mac
+      - run: |
+          tar -xzf x-agents-mac-arm64.tar.gz
+          codesign --verify --deep --strict x-agents.app
+          x-agents.app/Contents/MacOS/x-agents --build
+          x-agents.app/Contents/MacOS/x-agents-app --build
+          # The part that lets other machines connect: it has to come up and show a pairing code.
+          export X_AGENTS_HOME="$RUNNER_TEMP/h"
+          mkdir -p "$X_AGENTS_HOME/nha" && touch "$X_AGENTS_HOME/nha/bat"
+          x-agents.app/Contents/MacOS/x-agents-app giu-cua &
+          for _ in $(seq 20); do
+            sleep 1
+            said=$(printf '"Look"\n' | nc -U "$X_AGENTS_HOME/nha/cua.sock" || true)
+            case "$said" in *'"code":["'*) echo "$said"; exit 0;; esac
+          done
+          echo "No pairing code: $said"; exit 1
+
   phat:
     name: Sign and publish
-    needs: [windows, start, mac]
+    needs: [windows, start, mac, start_mac]
+    if: >-
+      ${{ always() && needs.windows.result == 'success' && needs.start.result == 'success'
+      && needs.mac.result == 'success' && needs.start_mac.result != 'failure' }}
     runs-on: ubuntu-24.04
     env:
       GH_TOKEN: ${{ github.token }}
@@ -280,6 +312,7 @@ jobs:
   try:
     name: Try the installers
     needs: phat
+    if: ${{ always() && needs.phat.result == 'success' }}
     permissions:
       contents: read
     uses: ./.github/workflows/installers.yml

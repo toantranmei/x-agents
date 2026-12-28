@@ -155,7 +155,7 @@ impl Choices {
             std::fs::rename(&draft, &self.file).map_err(|e| e.to_string())
         });
         if let Err(e) = done {
-            eprintln!("không lưu được lựa chọn điều khiển từ xa: {e}");
+            eprintln!("could not save the remote control choices: {e}");
         }
     }
 }

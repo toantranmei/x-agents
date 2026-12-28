@@ -16,6 +16,7 @@ use x_agents_core::client::Client;
 use x_agents_core::fold::fold;
 use x_agents_core::proto::{Reply, Request};
 use x_agents_core::sessions::Session;
+use x_agents_lang::t;
 
 pub enum PastEvent {
     /// Mở tiếp; `true` là bằng chat.
@@ -39,7 +40,7 @@ impl EventEmitter<PastEvent> for PastPane {}
 impl PastPane {
     /// `every`: bao lâu hỏi lại một lần. Máy ở xa thì thưa hơn, vì danh sách nặng hơn một lần gõ phím nhiều.
     pub fn new(request: Request, every: Duration, client: Arc<Client>, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| TextInput::new("Tìm phiên cũ", cx));
+        let search = cx.new(|cx| TextInput::new(t!("Search old sessions"), cx));
         let typed = cx.subscribe(&search, |this, _, _: &Changed, cx| this.sift(cx));
         let watch = cx.spawn(async move |this, cx| {
             loop {
@@ -111,7 +112,7 @@ impl PastPane {
             )
             .when(can_swap(session.kind), |d| {
                 d.child(
-                    icon_button(format!("phien-chat-{i}"), icon::CHAT, "Mở bằng chat")
+                    icon_button(format!("phien-chat-{i}"), icon::CHAT, t!("Open in chat"))
                         .invisible()
                         .group_hover(group, |s| s.visible())
                         .on_click(cx.listener(move |_, _, _, cx| {
@@ -132,9 +133,9 @@ impl PastPane {
 impl Render for PastPane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let empty = match &self.all {
-            None => Some("Đang tìm…"),
-            Some(all) if all.is_empty() => Some("Chưa có cuộc trò chuyện nào ở đây."),
-            Some(_) if self.shown.is_empty() => Some("Không có phiên nào khớp."),
+            None => Some(t!("Searching…")),
+            Some(all) if all.is_empty() => Some(t!("No conversations here yet.")),
+            Some(_) if self.shown.is_empty() => Some(t!("No matching sessions.")),
             Some(_) => None,
         };
         let list = uniform_list(
@@ -156,7 +157,7 @@ impl Render for PastPane {
                     .pr_2()
                     .flex()
                     .items_center()
-                    .child(note("Phiên cũ").flex_1().text_xs()),
+                    .child(note(t!("Old sessions")).flex_1().text_xs()),
             )
             .child(div().flex_none().px_2().pb_2().child(self.search.clone()))
             .children(empty.map(|text| note(text).px_3().py_2().text_xs()))

@@ -15,6 +15,7 @@ name = "may-nha"
 path = "src/main.rs"
 
 [dependencies]
+x-agents-lang.workspace = true
 x-agents-core.workspace = true
 x-agents-meet.workspace = true
 x-agents-update = { workspace = true }

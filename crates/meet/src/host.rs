@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
+use x_agents_lang::t;
 
 /// Mã sống chừng này rồi tự đổi.
 const LIFE: Duration = Duration::from_secs(600);
@@ -31,6 +32,45 @@ pub struct View {
     pub error: Option<String>,
 }
 
+/// Như `View`, nhưng gửi được sang tiến trình khác.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Seen {
+    online: bool,
+    /// Mã và số giây còn lại.
+    code: Option<(String, u64)>,
+    peers: Vec<Peer>,
+    guest: Option<String>,
+    driven: bool,
+    error: Option<String>,
+    pub build: String,
+}
+
+impl Seen {
+    pub fn of(view: View, build: &str) -> Self {
+        let left = |until: Instant| until.saturating_duration_since(Instant::now()).as_secs();
+        Self {
+            online: view.online,
+            code: view.code.map(|(code, until)| (code, left(until))),
+            peers: view.peers,
+            guest: view.guest,
+            driven: view.driven,
+            error: view.error,
+            build: build.to_owned(),
+        }
+    }
+
+    pub fn view(self) -> View {
+        View {
+            online: self.online,
+            code: self.code.map(|(code, left)| (code, Instant::now() + Duration::from_secs(left))),
+            peers: self.peers,
+            guest: self.guest,
+            driven: self.driven,
+            error: self.error,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Ask {
     pub name: String,
@@ -42,6 +82,9 @@ pub(crate) struct Welcome {
     /// Khoá lâu dài của máy này.
     pub id: String,
     pub name: String,
+    /// Cho xem và điều khiển màn hình. Bản cũ không nói thì là máy Windows, có.
+    #[serde(default = "crate::book::yes")]
+    pub desk: bool,
 }
 
 struct Shared {
@@ -307,14 +350,14 @@ async fn admit(shared: &Shared, connection: &Connection, secret: &Secret, own: &
     if !secret.check(guest, &ask.proof) {
         return Err(Wrong::Proof);
     }
-    let welcome = Welcome { id: own.to_owned(), name: shared.name.clone() };
+    let welcome = Welcome { id: own.to_owned(), name: shared.name.clone(), desk: shared.desk.is_some() };
     out.write_all(&serde_json::to_vec(&welcome).map_err(|_| Wrong::Talk)?).await.map_err(talk)?;
     out.finish().map_err(|_| Wrong::Talk)?;
-    Ok(Peer { id: guest.to_string(), name: short(&ask.name) })
+    Ok(Peer { id: guest.to_string(), name: short(&ask.name), desk: false })
 }
 
 /// Tên do máy kia tự khai: chỉ giữ một dòng ngắn.
 pub(crate) fn short(name: &str) -> String {
     let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
-    if name.trim().is_empty() { "Máy không tên".into() } else { name.trim().to_owned() }
+    if name.trim().is_empty() { t!("Unnamed machine").into() } else { name.trim().to_owned() }
 }

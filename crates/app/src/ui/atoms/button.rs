@@ -2,6 +2,7 @@ use super::icon::glyph;
 use crate::ui::tokens;
 use crate::ui::tokens::px;
 use gpui::{prelude::*, *};
+use x_agents_lang::t;
 
 /// Nút có chữ. `main` là màu nền khi đây là hành động chính.
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, main: Option<Hsla>) -> Stateful<Div> {
@@ -89,7 +90,7 @@ pub fn toggle_button(
     what: &'static str,
     open: bool,
 ) -> Stateful<Div> {
-    let hint = if open { format!("Đóng {}", lower_first(what)) } else { what.into() };
+    let hint = if open { t!("Close {}", lower_first(what)) } else { what.into() };
     icon_button(id, name, hint).when(open, |d| d.bg(tokens::chosen()))
 }
 

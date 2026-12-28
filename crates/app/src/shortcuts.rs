@@ -5,21 +5,22 @@ use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, Keystroke, Opera
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::RwLock;
+use x_agents_lang::t;
 
 pub struct Shortcut {
     /// Tên lưu trong file.
     pub id: &'static str,
-    pub label: &'static str,
+    pub label: fn() -> &'static str,
     mac: &'static str,
     other: &'static str,
     pub action: fn() -> Box<dyn Action>,
 }
 
 macro_rules! shortcuts {
-    ($($action:ident, $id:literal, $label:literal, $mac:literal, $other:literal;)*) => {
+    ($($action:ident, $id:literal, $label:expr, $mac:literal, $other:literal;)*) => {
         pub const ALL: &[Shortcut] = &[$(Shortcut {
             id: $id,
-            label: $label,
+            label: || $label,
             mac: $mac,
             other: $other,
             action: || Box::new($action),
@@ -28,50 +29,50 @@ macro_rules! shortcuts {
 }
 
 shortcuts! {
-    Jump, "nhay", "Nhảy nhanh", "cmd-j", "ctrl-p";
-    NewTab, "tab-moi", "Tab mới", "cmd-t", "ctrl-t";
-    NewAgent, "agent-moi", "Mở agent", "cmd-alt-t", "ctrl-shift-a";
-    NewWorktree, "worktree-moi", "Worktree mới", "cmd-n", "ctrl-n";
-    AddProject, "them-du-an", "Thêm dự án", "cmd-o", "ctrl-shift-o";
-    CloseTerminal, "dong", "Đóng ô đang chọn", "cmd-w", "ctrl-w";
-    ReopenTab, "mo-lai", "Mở lại tab vừa đóng", "cmd-shift-t", "ctrl-shift-t";
-    RenameTab, "doi-ten", "Đổi tên tab", "f2", "f2";
-    SplitRight, "chia-phai", "Chia sang phải", "cmd-d", "ctrl-shift-d";
-    SplitDown, "chia-duoi", "Chia xuống dưới", "cmd-shift-d", "alt-shift-d";
-    ZoomPane, "phong-o", "Phóng to ô đang chọn", "cmd-shift-enter", "ctrl-shift-enter";
-    EvenPanes, "chia-deu", "Chia đều các ô và khung", "", "";
-    TabLeft, "dua-tab-trai", "Đưa tab sang trái", "", "";
-    TabRight, "dua-tab-phai", "Đưa tab sang phải", "", "";
-    NextTab, "tab-sau", "Tab sau", "cmd-shift-]", "ctrl-pagedown";
-    PreviousTab, "tab-truoc", "Tab trước", "cmd-shift-[", "ctrl-pageup";
-    RecentTab, "tab-vua-dung", "Tab vừa dùng (giữ phím để chọn)", "ctrl-tab", "ctrl-tab";
-    RecentTabBack, "tab-vua-dung-nguoc", "Tab vừa dùng, đi ngược", "ctrl-shift-tab", "ctrl-shift-tab";
-    PopOut, "tach-cua-so", "Đưa tab ra cửa sổ mới", "", "";
-    ShowPast, "phien-cu", "Phiên cũ của agent", "cmd-shift-y", "ctrl-shift-y";
-    PlaceBack, "lui", "Về chỗ vừa xem", "cmd-alt-left", "ctrl-alt-left";
-    PlaceForward, "tien", "Tới lại chỗ vừa rời", "cmd-alt-right", "ctrl-alt-right";
-    NextPlace, "cho-sau", "Worktree sau", "cmd-alt-down", "ctrl-shift-down";
-    PreviousPlace, "cho-truoc", "Worktree trước", "cmd-alt-up", "ctrl-shift-up";
-    ToggleTree, "cay", "Cây thư mục", "cmd-shift-e", "ctrl-shift-e";
-    ShowChanges, "thay-doi", "Thay đổi và commit", "cmd-shift-g", "ctrl-shift-g";
-    FindInFiles, "tim-ca-du-an", "Tìm chữ trong cả dự án", "cmd-shift-f", "ctrl-shift-f";
-    ShowHistory, "lich-su", "Lịch sử commit", "cmd-shift-h", "ctrl-shift-h";
-    SwitchBranch, "doi-nhanh", "Đổi nhánh", "", "";
-    PinTab, "ghim-tab", "Ghim hoặc bỏ ghim tab", "", "";
-    ShowWeb, "web", "Trình duyệt", "cmd-shift-b", "ctrl-shift-u";
-    CleanUp, "don", "Xem và dọn ổ đĩa", "", "";
-    FindText, "tim", "Tìm trong terminal hoặc file", "cmd-f", "ctrl-f";
-    ClearTerminal, "xoa-man", "Xoá màn hình terminal", "cmd-k", "ctrl-shift-k";
-    ToggleSidebar, "cot-trai", "Ẩn hoặc hiện cột dự án", "cmd-b", "ctrl-shift-b";
-    NewWindow, "cua-so-moi", "Đưa worktree sang cửa sổ mới", "cmd-shift-n", "ctrl-shift-n";
-    ScaleUp, "phong-giao-dien", "Phóng to cả app", "cmd-=", "ctrl-=";
-    ScaleDown, "thu-giao-dien", "Thu nhỏ cả app", "cmd--", "ctrl--";
-    ScaleReset, "giao-dien-goc", "Cả app về cỡ gốc", "cmd-0", "ctrl-0";
-    ZoomIn, "chu-to", "Chữ trong terminal to hơn", "cmd-alt-=", "ctrl-alt-=";
-    ZoomOut, "chu-nho", "Chữ trong terminal nhỏ lại", "cmd-alt--", "ctrl-alt--";
-    ZoomReset, "chu-goc", "Chữ trong terminal cỡ gốc", "cmd-alt-0", "ctrl-alt-0";
-    FullScreen, "toan-man-hinh", "Toàn màn hình", "ctrl-cmd-f", "f11";
-    OpenSettings, "cai-dat", "Cài đặt", "cmd-,", "ctrl-,";
+    Jump, "nhay", t!("Jump to anything"), "cmd-j", "ctrl-p";
+    NewTab, "tab-moi", t!("New tab"), "cmd-t", "ctrl-t";
+    NewAgent, "agent-moi", t!("Open agent"), "cmd-alt-t", "ctrl-shift-a";
+    NewWorktree, "worktree-moi", t!("New worktree"), "cmd-n", "ctrl-n";
+    AddProject, "them-du-an", t!("Add project"), "cmd-o", "ctrl-shift-o";
+    CloseTerminal, "dong", t!("Close the selected pane"), "cmd-w", "ctrl-w";
+    ReopenTab, "mo-lai", t!("Reopen closed tab"), "cmd-shift-t", "ctrl-shift-t";
+    RenameTab, "doi-ten", t!("Rename tab"), "f2", "f2";
+    SplitRight, "chia-phai", t!("Split right"), "cmd-d", "ctrl-shift-d";
+    SplitDown, "chia-duoi", t!("Split down"), "cmd-shift-d", "alt-shift-d";
+    ZoomPane, "phong-o", t!("Zoom the selected pane"), "cmd-shift-enter", "ctrl-shift-enter";
+    EvenPanes, "chia-deu", t!("Make all panes equal"), "", "";
+    TabLeft, "dua-tab-trai", t!("Move tab left"), "", "";
+    TabRight, "dua-tab-phai", t!("Move tab right"), "", "";
+    NextTab, "tab-sau", t!("Next tab"), "cmd-shift-]", "ctrl-pagedown";
+    PreviousTab, "tab-truoc", t!("Previous tab"), "cmd-shift-[", "ctrl-pageup";
+    RecentTab, "tab-vua-dung", t!("Recent tab (hold to choose)"), "ctrl-tab", "ctrl-tab";
+    RecentTabBack, "tab-vua-dung-nguoc", t!("Recent tab, backwards"), "ctrl-shift-tab", "ctrl-shift-tab";
+    PopOut, "tach-cua-so", t!("Move tab to a new window"), "", "";
+    ShowPast, "phien-cu", t!("Old agent sessions"), "cmd-shift-y", "ctrl-shift-y";
+    PlaceBack, "lui", t!("Back to the last place"), "cmd-alt-left", "ctrl-alt-left";
+    PlaceForward, "tien", t!("Forward to the next place"), "cmd-alt-right", "ctrl-alt-right";
+    NextPlace, "cho-sau", t!("Next worktree"), "cmd-alt-down", "ctrl-shift-down";
+    PreviousPlace, "cho-truoc", t!("Previous worktree"), "cmd-alt-up", "ctrl-shift-up";
+    ToggleTree, "cay", t!("File tree"), "cmd-shift-e", "ctrl-shift-e";
+    ShowChanges, "thay-doi", t!("Changes and commit"), "cmd-shift-g", "ctrl-shift-g";
+    FindInFiles, "tim-ca-du-an", t!("Search the project"), "cmd-shift-f", "ctrl-shift-f";
+    ShowHistory, "lich-su", t!("Commit history"), "cmd-shift-h", "ctrl-shift-h";
+    SwitchBranch, "doi-nhanh", t!("Switch branch"), "", "";
+    PinTab, "ghim-tab", t!("Pin or unpin tab"), "", "";
+    ShowWeb, "web", t!("Browser"), "cmd-shift-b", "ctrl-shift-u";
+    CleanUp, "don", t!("View and clean the disk"), "", "";
+    FindText, "tim", t!("Find in the terminal or file"), "cmd-f", "ctrl-f";
+    ClearTerminal, "xoa-man", t!("Clear terminal"), "cmd-k", "ctrl-shift-k";
+    ToggleSidebar, "cot-trai", t!("Show or hide the project sidebar"), "cmd-b", "ctrl-shift-b";
+    NewWindow, "cua-so-moi", t!("Move worktree to a new window"), "cmd-shift-n", "ctrl-shift-n";
+    ScaleUp, "phong-giao-dien", t!("Zoom in the app"), "cmd-=", "ctrl-=";
+    ScaleDown, "thu-giao-dien", t!("Zoom out the app"), "cmd--", "ctrl--";
+    ScaleReset, "giao-dien-goc", t!("Reset app zoom"), "cmd-0", "ctrl-0";
+    ZoomIn, "chu-to", t!("Larger terminal text"), "cmd-alt-=", "ctrl-alt-=";
+    ZoomOut, "chu-nho", t!("Smaller terminal text"), "cmd-alt--", "ctrl-alt--";
+    ZoomReset, "chu-goc", t!("Reset terminal text size"), "cmd-alt-0", "ctrl-alt-0";
+    FullScreen, "toan-man-hinh", t!("Full screen"), "ctrl-cmd-f", "f11";
+    OpenSettings, "cai-dat", t!("Settings"), "cmd-,", "ctrl-,";
 }
 
 /// Phím phụ ngoài Mac: phím cũ của app, và Ctrl+chữ mà terminal hay agent bên trong cần thì chỉ nhận khi con trỏ ở
@@ -138,18 +139,18 @@ pub fn record(id: &str, stroke: &Keystroke) -> Result<String, String> {
     let m = &stroke.modifiers;
     let function = stroke.key.strip_prefix('f').is_some_and(|n| n.parse::<u8>().is_ok());
     if !(m.control || m.alt || m.platform || function) {
-        let which = if cfg!(target_os = "macos") { "⌘, ⌃ hoặc ⌥" } else { "Ctrl hoặc Alt" };
-        return Err(format!("Cần kèm {which}, để không trùng với chữ bạn gõ."));
+        let which = if cfg!(target_os = "macos") { t!("⌘, ⌃ or ⌥") } else { t!("Ctrl or Alt") };
+        return Err(t!("Add {which} so it does not clash with typing."));
     }
     // Thiếu mấy phím này thì không dừng được lệnh, không chép dán được.
     let vital = ["c", "d", "v", "x", "z", "["].contains(&stroke.key.as_str());
     if m.control && !m.alt && !m.platform && !m.shift && vital {
-        return Err(format!("{} cần cho terminal và chép dán.", show(&stroke.unparse(os()))));
+        return Err(t!("{} is needed by the terminal and the clipboard.", show(&stroke.unparse(os()))));
     }
     let keys = stroke.unparse(os());
     match ALL.iter().find(|s| s.id != id && s.keys() == keys) {
-        Some(other) => Err(format!("{} đang dùng cho \"{}\".", show(&keys), other.label)),
-        None if !parses(&keys) => Err("Không dùng được phím này.".into()),
+        Some(other) => Err(t!("{} is already used for \"{}\".", show(&keys), (other.label)())),
+        None if !parses(&keys) => Err(t!("This key cannot be used.").into()),
         None => Ok(keys),
     }
 }
@@ -229,7 +230,7 @@ mod tests {
         assert_eq!(record("nhay", &stroke("ctrl-alt-j")).unwrap(), "ctrl-alt-j");
         assert_eq!(record("nhay", &stroke("ctrl-k")).unwrap(), "ctrl-k");
         assert_eq!(record("doi-ten", &stroke("f2")).unwrap(), "f2");
-        assert!(record("nhay", &stroke("f2")).unwrap_err().contains("Đổi tên tab"));
+        assert!(record("nhay", &stroke("f2")).unwrap_err().contains("Rename tab"));
         #[cfg(not(target_os = "macos"))]
         {
             assert_eq!(show("ctrl-shift-t"), "Ctrl+Shift+T");

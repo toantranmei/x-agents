@@ -15,6 +15,7 @@ use x_agents_core::paths::Paths;
 use x_agents_core::proto::{self, Frame};
 use x_agents_core::remote::{self, Machine};
 use x_agents_core::scope::Scope;
+use x_agents_lang::t;
 
 /// Nối tới `machine`. `true` ở kết quả là đang đi đường nhanh.
 pub fn connect(
@@ -48,7 +49,7 @@ fn open(machine: &Machine) -> Option<Stream> {
     let (ours, theirs) = Stream::pair().ok()?;
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
-        .name("đường nhanh".into())
+        .name("fast link".into())
         .spawn(move || {
             let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
                 return;
@@ -181,7 +182,7 @@ impl ServerCertVerifier for Pinned {
         if ring::digest::digest(&ring::digest::SHA256, cert).as_ref() == self.0 {
             Ok(ServerCertVerified::assertion())
         } else {
-            Err(Error::General("chứng chỉ lạ".into()))
+            Err(Error::General(t!("unknown certificate").into()))
         }
     }
 
@@ -191,7 +192,7 @@ impl ServerCertVerifier for Pinned {
         _: &CertificateDer<'_>,
         _: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, Error> {
-        Err(Error::General("QUIC chỉ dùng TLS 1.3".into()))
+        Err(Error::General(t!("QUIC only uses TLS 1.3").into()))
     }
 
     fn verify_tls13_signature(

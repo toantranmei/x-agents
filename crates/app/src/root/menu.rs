@@ -5,14 +5,15 @@ use crate::layout::Extra;
 use crate::ui::organisms::settings::Section;
 use x_agents_core::accounts::Account;
 use x_agents_core::sessions::Session;
+use x_agents_lang::t;
 
 impl Root {
     pub(crate) fn open_tab_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         // Vừa thêm tài khoản trong cấu hình shell thì lần mở menu này đã thấy.
         let machine = self.layout.selected.as_ref().map_or(0, |p| machine_of_path(p));
         self.find_agents(machine, window, cx);
-        let search = cx.new(|cx| TextInput::new("Tìm tab, gõ địa chỉ hoặc lệnh…", cx).bare());
-        let prompt = cx.new(|cx| TextInput::new("Lời nhắc (không bắt buộc)", cx));
+        let search = cx.new(|cx| TextInput::new(t!("Find a tab, type an address or a command…"), cx).bare());
+        let prompt = cx.new(|cx| TextInput::new(t!("Prompt (optional)"), cx));
         let changes = [&search, &prompt].map(|input| {
             cx.subscribe(input, |this, _, _: &Changed, cx| {
                 if let Some(menu) = this.menu.as_mut().filter(|m| m.side.is_none()) {
@@ -305,12 +306,12 @@ impl Root {
         self.close_tab_menu(window, cx);
         let Some(place) = self.layout.selected.clone() else { return };
         if machine_of_path(&place) != 0 {
-            return self.say("Ghi chú chưa tạo được trên máy khác.", cx);
+            return self.say(t!("Notes cannot be created on another machine yet."), cx);
         }
         match launcher::new_note(&place) {
             Ok(path) => {
                 cx.open_with_system(&launcher::native(&path));
-                self.say(format!("Đã tạo {}", path.display()), cx);
+                self.say(t!("Created {}", path.display()), cx);
             }
             Err(e) => self.say(e, cx),
         }

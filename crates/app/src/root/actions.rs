@@ -1,6 +1,7 @@
 //! Việc người dùng làm: mở, đóng, chia terminal; thêm dự án; worktree.
 
 use super::*;
+use x_agents_lang::t;
 
 impl Root {
     pub(crate) fn open(
@@ -35,7 +36,7 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         let Some(place) = self.layout.selected.clone() else {
-            return self.say("Thêm một dự án trước đã.", cx);
+            return self.say(t!("Add a project first."), cx);
         };
         // Lấy cỡ của ô đang xem cho gần đúng ngay từ đầu; vẽ xong app sẽ xin đúng cỡ.
         let near = self.layout.focused().and_then(|id| self.terms.get(&id));
@@ -96,7 +97,7 @@ impl Root {
             files: false,
             directories: true,
             multiple: true,
-            prompt: Some("Thêm dự án".into()),
+            prompt: Some(t!("Add project").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let paths = match picked.await {
@@ -104,7 +105,8 @@ impl Root {
                 Ok(Err(e)) => {
                     let _ = this.update(cx, |this, cx| {
                         this.say(
-                            format!("Không mở được hộp chọn thư mục: {e}. Dùng tạm: x-agents add <thư mục>"),
+                            t!("Could not open the folder picker: {e}. For now, use: \
+                             x-agents add <folder>"),
                             cx,
                         );
                     });
@@ -135,7 +137,7 @@ impl Root {
     /// Hộp chọn thư mục chỉ thấy máy này, nên máy khác thì gõ đường dẫn.
     pub(crate) fn add_remote(&mut self, machine: u16, window: &mut Window, cx: &mut Context<Self>) {
         let Some(name) = self.host(machine).map(|h| h.name.clone()) else { return };
-        let path = cx.new(|cx| TextInput::new("~/du-an/web hoặc D:\\du-an\\web", cx));
+        let path = cx.new(|cx| TextInput::new(t!("~/projects/web or D:\\projects\\web"), cx));
         let first = path.read(cx).focus.clone();
         self.show_dialog(Kind::AddRemote { machine, name, path: path.clone() }, window, cx);
         self.browse(machine, path, None, window, cx);
@@ -158,12 +160,12 @@ impl Root {
     pub(crate) fn new_worktree(&mut self, project: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self.projects.iter().find(|p| p.id == project) else { return };
         if !project.git {
-            return self.say(format!("{} không dùng git nên không tạo được worktree.", project.name), cx);
+            return self.say(t!("{} does not use git, so it cannot have worktrees.", project.name), cx);
         }
         let (id, project_name) = (project.id.clone(), project.name.clone());
-        let branch = cx.new(|cx| TextInput::new("tên-nhánh", cx));
-        let base = cx.new(|cx| TextInput::new("nhánh mặc định", cx));
-        let setup = cx.new(|cx| TextInput::new("ví dụ: pnpm install", cx));
+        let branch = cx.new(|cx| TextInput::new(t!("branch-name"), cx));
+        let base = cx.new(|cx| TextInput::new(t!("default branch"), cx));
+        let setup = cx.new(|cx| TextInput::new(t!("for example: pnpm install"), cx));
         setup.update(cx, |i, cx| i.set(&project.setup, cx));
         let changes = [&branch, &base].map(|input| cx.subscribe(input, |_, _, _: &Changed, cx| cx.notify()));
         let first = branch.read(cx).focus.clone();

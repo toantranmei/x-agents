@@ -6,6 +6,7 @@ use crate::root::*;
 use crate::ui::atoms::*;
 use crate::ui::molecules::*;
 use gpui::{prelude::*, *};
+use x_agents_lang::t;
 
 impl Root {
     /// Vài lựa chọn loại trừ nhau của một thói quen.
@@ -33,15 +34,15 @@ impl Root {
         let command = self.habit(
             habits.command,
             &[
-                ("phim-ca-hai", "⌘ và ⌃ là Ctrl", Command::Both),
-                ("phim-doi", "⌘ là Ctrl, ⌃ là Windows", Command::Swapped),
-                ("phim-thang", "⌘ là Windows, ⌃ là Ctrl", Command::Straight),
+                ("phim-ca-hai", t!("⌘ and ⌃ are Ctrl"), Command::Both),
+                ("phim-doi", t!("⌘ is Ctrl, ⌃ is Windows"), Command::Swapped),
+                ("phim-thang", t!("⌘ is Windows, ⌃ is Ctrl"), Command::Straight),
             ],
             |h, v| h.command = v,
             cx,
         );
-        let grabs =
-            [("lay-phim", "Gửi sang", true), ("de-phim", "Để cho Mac", false)].map(|(id, name, on)| {
+        let grabs = [("lay-phim", t!("Send over"), true), ("de-phim", t!("Leave to the Mac"), false)].map(
+            |(id, name, on)| {
                 chip(id, name, habits.grab == on).px_2p5().on_click(cx.listener(move |_, _, _, cx| {
                     choice::change(cx, |all| all.habits.grab = on);
                     if on {
@@ -49,7 +50,8 @@ impl Root {
                     }
                     cx.notify();
                 }))
-            });
+            },
+        );
         let refused = habits.grab && !grab::allowed();
         let speed = |sign: &'static str, by: i32, cx: &mut Context<Self>| {
             chip(sign, sign, false).px_2p5().on_click(cx.listener(move |_, _, _, cx| {
@@ -66,30 +68,38 @@ impl Root {
         let flip = self.habit(
             habits.flip,
             &[
-                ("cuon-mac", if cfg!(target_os = "macos") { "Như trên Mac" } else { "Như máy này" }, false),
-                ("cuon-nguoc", "Ngược lại", true),
+                (
+                    "cuon-mac",
+                    if cfg!(target_os = "macos") {
+                        t!("Same as the Mac")
+                    } else {
+                        t!("Same as this machine")
+                    },
+                    false,
+                ),
+                ("cuon-nguoc", t!("Reversed"), true),
             ],
             |h, v| h.flip = v,
             cx,
         );
         let scroll = [
-            setting_line("Tốc độ cuộn", "", div().flex().child(wheel)).into_any_element(),
-            setting_line("Chiều cuộn", "", flip).into_any_element(),
+            setting_line(t!("Scroll speed"), "", div().flex().child(wheel)).into_any_element(),
+            setting_line(t!("Scroll direction"), "", flip).into_any_element(),
         ];
         if !cfg!(target_os = "macos") {
             // Hai máy cùng kiểu bàn phím, phím nào sang phím đó.
             return scroll.into();
         }
         let mut all = vec![
-            titled("Phím bổ trợ. ⌥ luôn là Alt.", command).into_any_element(),
+            titled(t!("Modifier keys. ⌥ is always Alt."), command).into_any_element(),
             setting_line(
-                "⌘Tab, ⌘Space và ⌃ mũi tên",
-                "Chỉ khi toàn màn hình. macOS sẽ hỏi quyền Trợ năng.",
+                t!("⌘Tab, ⌘Space and ⌃ arrows"),
+                t!("Only in full screen. macOS will ask for Accessibility permission."),
                 div().flex().child(segmented().children(grabs)),
             )
             .when(refused, |d| {
-                let why = "Chưa có quyền. Bật x-agents trong Cài đặt hệ thống › Quyền riêng tư › Trợ năng. \
-                           Mỗi lần build bản mới, macOS có thể bắt bật lại.";
+                let why = t!("Not allowed yet. Turn on x-agents in System Settings › Privacy & \
+                 Security › Accessibility. After an update, macOS may need it turned on again.");
                 d.child(error(why).text_xs().w_full())
             })
             .into_any_element(),
@@ -101,10 +111,10 @@ impl Root {
     pub(super) fn copy_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let now = cx.global::<Choices>().habits.copying;
         let all = [
-            ("chep-hai", "Hai chiều", Copying::Both),
-            ("chep-di", "Chỉ gửi sang", Copying::There),
-            ("chep-ve", "Chỉ nhận về", Copying::Here),
-            ("chep-khong", "Tắt", Copying::Off),
+            ("chep-hai", t!("Both ways"), Copying::Both),
+            ("chep-di", t!("Only send"), Copying::There),
+            ("chep-ve", t!("Only receive"), Copying::Here),
+            ("chep-khong", t!("Off"), Copying::Off),
         ];
         vec![self.habit(now, &all, |h, v| h.copying = v, cx).into_any_element()]
     }
@@ -113,29 +123,35 @@ impl Root {
         let habits = cx.global::<Choices>().habits.clone();
         let lock = self.habit(
             habits.lock,
-            &[("de-mo", "Để nguyên", false), ("khoa-lai", "Khoá máy", true)],
+            &[("de-mo", t!("Leave as it is"), false), ("khoa-lai", t!("Lock the machine"), true)],
             |h, v| h.lock = v,
             cx,
         );
         let quiet = self.habit(
             habits.quiet,
-            &[("loa-keu", "Vẫn kêu", false), ("loa-tat", "Tắt", true)],
+            &[("loa-keu", t!("Keep playing"), false), ("loa-tat", t!("Off"), true)],
             |h, v| h.quiet = v,
             cx,
         );
         let direct = self.habit(
             habits.direct,
-            &[("ve-thuong", "Thường", false), ("ve-thang", "Nhanh", true)],
+            &[("ve-thuong", t!("Normal"), false), ("ve-thang", t!("Fast"), true)],
             |h, v| h.direct = v,
             cx,
         );
         vec![
-            setting_line("Khi thôi xem", "Rớt mạng thì chờ 30 giây rồi mới tính là thôi.", lock)
-                .into_any_element(),
-            setting_line("Loa ở nhà", "Tiếng vẫn tới máy này.", quiet).into_any_element(),
             setting_line(
-                "Cách hiện hình (thử nghiệm)",
-                "Nhanh: hình lên thẳng màn hình, không chờ giao diện vẽ. Thấy lỗi thì chọn lại Thường.",
+                t!("When you stop watching"),
+                t!("After a network drop, it waits 30 seconds before counting as stopped."),
+                lock,
+            )
+            .into_any_element(),
+            setting_line(t!("Speakers over there"), t!("Sound still reaches this machine."), quiet)
+                .into_any_element(),
+            setting_line(
+                t!("How the picture is drawn (experimental)"),
+                t!("Fast: pictures go straight to the screen without waiting for the \
+                 interface. If something looks wrong, choose Normal again."),
                 direct,
             )
             .into_any_element(),

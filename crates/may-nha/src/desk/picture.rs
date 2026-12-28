@@ -1,6 +1,7 @@
 //! Hình trong clipboard của Windows (DIB) và PNG.
 
 use super::Res;
+use x_agents_lang::t;
 
 const MOST: u64 = 100_000_000;
 
@@ -63,15 +64,15 @@ pub fn to_png(dib: &[u8]) -> Option<Vec<u8>> {
 }
 
 pub fn to_dib(png: &[u8]) -> Res<Vec<u8>> {
-    let odd = |e: png::DecodingError| format!("Hình không đọc được: {e}");
+    let odd = |e: png::DecodingError| t!("The picture could not be read: {e}");
     let mut reader = png::Decoder::new(std::io::Cursor::new(png));
     reader.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = reader.read_info().map_err(odd)?;
     let (w, h) = reader.info().size();
     if u64::from(w) * u64::from(h) > MOST {
-        return Err("Hình to quá.".into());
+        return Err(t!("The picture is too large.").into());
     }
-    let mut pixels = vec![0; reader.output_buffer_size().ok_or("Hình to quá.")?];
+    let mut pixels = vec![0; reader.output_buffer_size().ok_or(t!("The picture is too large."))?];
     let frame = reader.next_frame(&mut pixels).map_err(odd)?;
     let step = frame.color_type.samples();
     let mut out = Vec::with_capacity(40 + w as usize * h as usize * 4);

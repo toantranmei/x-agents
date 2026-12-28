@@ -10,16 +10,25 @@ use crate::ui::tokens;
 use crate::ui::tokens::px;
 use gpui::{prelude::*, *};
 use x_agents_core::agents::KINDS;
+use x_agents_lang::t;
 
 fn words(step: Step) -> (&'static str, &'static str) {
     match step {
         Step::Agent => (
-            "Bạn hay làm việc với agent nào?",
-            "Agent bạn chọn đứng đầu mọi danh sách và mở được bằng phím tắt.",
+            t!("Which agent do you use most?"),
+            t!("The one you choose comes first in every list and has its own shortcut."),
         ),
-        Step::Look => ("Chọn màu dễ nhìn với bạn", "Áp dụng ngay, bấm thử thoải mái."),
-        Step::Notice => ("Khi agent cần bạn", "Agent thường chạy lâu, nên bạn không phải ngồi canh."),
-        Step::Project => ("Mở dự án đầu tiên", "Thêm bao nhiêu dự án cũng được, bằng dấu + ở cột trái."),
+        Step::Look => (
+            t!("Choose colors that are easy on your eyes"),
+            t!("Applies right away, so feel free to try them."),
+        ),
+        Step::Notice => (
+            t!("When an agent needs you"),
+            t!("Agents often run for a long time, so you do not have to sit and watch."),
+        ),
+        Step::Project => {
+            (t!("Open your first project"), t!("Add as many projects as you like with the + on the left."))
+        }
     }
 }
 
@@ -66,7 +75,7 @@ impl Root {
                     .items_center()
                     .child(self.grip("nam-chao", cx))
                     .child(
-                        chip("bo-qua", "Bỏ qua", false)
+                        chip("bo-qua", t!("Skip"), false)
                             .on_click(cx.listener(|this, _, w, cx| this.leave_welcome(w, cx))),
                     )
                     .when(own_frame(window), |d| d.child(window_buttons())),
@@ -104,15 +113,15 @@ impl Root {
                     .border_t_1()
                     .border_color(tokens::soft_line())
                     .child(div().flex_1().flex().children((step.index() > 0).then(|| {
-                        button("lui", "Quay lại", None)
+                        button("lui", t!("Back to app"), None)
                             .on_click(cx.listener(|this, _, w, cx| this.welcome_step(-1, w, cx)))
                     })))
                     .child(div().flex().gap_2().children(dots))
                     .child(div().flex_1().flex().justify_end().child(if last {
-                        button("de-sau", "Để sau", None)
+                        button("de-sau", t!("Later"), None)
                             .on_click(cx.listener(|this, _, w, cx| this.leave_welcome(w, cx)))
                     } else {
-                        button("tiep", "Tiếp tục", Some(tokens::accent()))
+                        button("tiep", t!("Continue"), Some(tokens::accent()))
                             .on_click(cx.listener(|this, _, w, cx| this.welcome_step(1, w, cx)))
                     })),
             )
@@ -124,12 +133,12 @@ impl Root {
         let chosen = self.layout.agent.or(first);
         let cards = KINDS.into_iter().map(|kind| {
             let state = match found {
-                None => note("Đang tìm trên máy…"),
+                None => note(t!("Looking on this machine…")),
                 Some(f) if f.agents.contains(&kind) => {
                     let ready = dot(tokens::good()).size(px(6.));
-                    div().flex().items_center().gap_1p5().child(ready).child("Có trên máy")
+                    div().flex().items_center().gap_1p5().child(ready).child(t!("Installed"))
                 }
-                Some(_) => div().child("Chưa thấy trên máy"),
+                Some(_) => div().child(t!("Not found on this machine")),
             };
             option_card(kind.name(), agent_mark(kind, 20.), kind.label(), state, chosen == Some(kind))
                 .on_click(cx.listener(move |this, _, w, cx| {
@@ -151,18 +160,22 @@ impl Root {
         let mut rows = Vec::new();
         if let Some(kind) = lacking {
             let command = install_line(kind, cfg!(windows));
-            let copy =
-                button("chep-lenh", "Chép lệnh cài", None).on_click(cx.listener(move |this, _, _, cx| {
+            let copy = button("chep-lenh", t!("Copy install command"), None).on_click(cx.listener(
+                move |this, _, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(command.into()));
-                    this.say("Đã chép. Dán vào terminal để cài, hoặc vào app rồi bấm Cài.", cx);
-                }));
-            rows.push(line(format!("{} chưa có trên máy này.", kind.label()), copy));
+                    this.say(
+                        t!("Copied. Paste it into a terminal, or enter the app and choose Install."),
+                        cx,
+                    );
+                },
+            ));
+            rows.push(line(t!("{} is not on this machine yet.", kind.label()), copy));
         }
         if found.is_some_and(|f| !f.git) {
             let url = "https://git-scm.com/downloads";
-            let get = button("tai-git", "Tải git", None).on_click(move |_, _, cx| cx.open_url(url));
+            let get = button("tai-git", t!("Download git"), None).on_click(move |_, _, cx| cx.open_url(url));
             rows.push(line(
-                "Máy chưa có git. Thiếu nó thì không tách worktree và xem thay đổi được.".into(),
+                t!("Git is not installed. Without it you cannot create worktrees or see changes.").into(),
                 get,
             ));
         }
@@ -174,8 +187,8 @@ impl Root {
                 }),
             )
         };
-        let terminal = "Đúng như bạn gõ lệnh, có đủ mọi tính năng của agent.";
-        let chat = "Dễ đọc, bấm nút để cho phép, xem thay đổi ngay trong câu trả lời.";
+        let terminal = t!("Just like typing the command yourself, with every feature of the agent.");
+        let chat = t!("Easy to read, buttons to allow actions, and changes shown inside the answer.");
         div()
             .flex()
             .flex_col()
@@ -183,7 +196,7 @@ impl Root {
             .child(div().flex().flex_wrap().gap_3().children(cards))
             .when(!rows.is_empty(), |d| d.child(setting_group(None, "", rows)))
             .child(
-                div().flex().flex_col().gap_2().child(strong("Mở agent bằng").px_1()).child(
+                div().flex().flex_col().gap_2().child(strong(t!("Open agents in")).px_1()).child(
                     div()
                         .flex()
                         .flex_wrap()
@@ -206,27 +219,24 @@ impl Root {
                 .px_2p5()
                 .on_click(cx.listener(move |this, _, w, cx| this.welcome_awake(on, w, cx)))
         };
-        let tell = segmented().child(tell("chao-bao", "Báo qua hệ thống", true, cx)).child(tell(
-            "chao-im",
-            "Chỉ trong app",
-            false,
-            cx,
-        ));
-        let keep = segmented().child(keep("chao-thuc", "Giữ máy thức", true, cx)).child(keep(
+        let tell = segmented()
+            .child(tell("chao-bao", t!("Notify through the system"), true, cx))
+            .child(tell("chao-im", t!("Only in the app"), false, cx));
+        let keep = segmented().child(keep("chao-thuc", t!("Keep awake"), true, cx)).child(keep(
             "chao-ngu",
-            "Để máy ngủ",
+            t!("Allow sleep"),
             false,
             cx,
         ));
         let rows = [
             setting_line(
-                "Thông báo",
-                "Khi agent làm xong hoặc cần bạn trả lời mà bạn đang không nhìn nó.",
+                t!("Notifications"),
+                t!("When an agent finishes or needs an answer while you are not looking at it."),
                 tell,
             ),
             setting_line(
-                "Trong lúc agent làm việc",
-                "Màn hình vẫn tắt như thường. Gập máy lại thì máy vẫn ngủ.",
+                t!("While agents are working"),
+                t!("The screen still turns off as usual. Closing the lid still sleeps."),
                 keep,
             ),
         ];

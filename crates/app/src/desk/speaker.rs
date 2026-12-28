@@ -81,6 +81,7 @@ mod real {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use std::sync::mpsc::{Receiver, Sender, channel};
     use std::sync::{Arc, Mutex};
+    use x_agents_lang::t;
     use x_agents_meet::voice::Listen;
 
     pub struct Speaker {
@@ -97,7 +98,7 @@ mod real {
             let own = queue.clone();
             std::thread::spawn(move || {
                 if let Err(e) = play(&own, &stopped) {
-                    eprintln!("âm thanh: {e}");
+                    eprintln!("audio: {e}");
                 }
             });
             Ok(Self { queue, listen: Listen::new()?, _stop: stop })
@@ -111,7 +112,7 @@ mod real {
     }
 
     fn play(queue: &Arc<Mutex<Queue>>, stopped: &Receiver<()>) -> Result<(), Box<dyn std::error::Error>> {
-        let device = cpal::default_host().default_output_device().ok_or("máy này không có loa")?;
+        let device = cpal::default_host().default_output_device().ok_or(t!("this machine has no speaker"))?;
         let config = device.default_output_config()?.config();
         let (mut pour, channels) = (Pour::new(config.sample_rate), usize::from(config.channels));
         let queue = queue.clone();
@@ -120,7 +121,7 @@ mod real {
             move |out: &mut [f32], _| {
                 pour.fill(out, channels, &mut queue.lock().unwrap_or_else(|e| e.into_inner()));
             },
-            |e| eprintln!("âm thanh: {e}"),
+            |e| eprintln!("audio: {e}"),
             None,
         )?;
         stream.play()?;

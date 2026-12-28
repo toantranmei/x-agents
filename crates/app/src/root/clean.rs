@@ -5,6 +5,7 @@ use super::*;
 use crate::ask::ask;
 use x_agents_core::git::Weight;
 use x_agents_core::proto::RemovalCheck;
+use x_agents_lang::t;
 
 pub(crate) struct Candidate {
     pub project: String,
@@ -144,7 +145,7 @@ fn look(client: Arc<Client>, mine: Vec<(String, PathBuf)>, cx: &mut Context<Root
             let request = Request::WorktreeCheck { project: project.clone(), path: path.clone() };
             let check = match ask(&client, request).await {
                 Ok(Reply::Removal { check }) => Ok(check),
-                Ok(_) => Err("Daemon trả lời lạ".into()),
+                Ok(_) => Err(t!("Unexpected reply from the daemon").into()),
                 Err(e) => Err(e),
             };
             let done = this.update(cx, |this, cx| {
@@ -179,6 +180,6 @@ pub(crate) fn bytes(n: u64) -> String {
     match n {
         ..1e6 => format!("{:.0} KB", n / 1e3),
         ..1e9 => format!("{:.0} MB", n / 1e6),
-        _ => format!("{:.1} GB", n / 1e9).replace('.', ","),
+        _ => format!("{:.1} GB", n / 1e9).replace('.', t!(".")),
     }
 }

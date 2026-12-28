@@ -2,7 +2,6 @@
 
 mod about;
 mod groups;
-#[cfg(windows)]
 mod home;
 mod remote;
 
@@ -14,48 +13,32 @@ use crate::ui::tokens;
 use crate::ui::tokens::px;
 use gpui::{prelude::*, *};
 use x_agents_core::fold::fold;
+use x_agents_lang::t;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     Look,
     Terminal,
     Agent,
+    Remote,
     Notify,
     Keys,
-    /// Chỉ máy Windows cho máy khác nối vào được.
-    #[cfg(windows)]
-    Home,
-    Remote,
-    Machines,
     About,
 }
 
 impl Section {
-    const ALL: &[Section] = &[
-        Self::Look,
-        Self::Terminal,
-        Self::Agent,
-        Self::Notify,
-        Self::Keys,
-        #[cfg(windows)]
-        Self::Home,
-        Self::Remote,
-        Self::Machines,
-        Self::About,
-    ];
+    const ALL: &[Section] =
+        &[Self::Look, Self::Terminal, Self::Agent, Self::Remote, Self::Notify, Self::Keys, Self::About];
 
     fn name(self) -> &'static str {
         match self {
-            Self::Look => "Giao diện",
+            Self::Look => t!("Appearance"),
             Self::Terminal => "Terminal",
-            Self::Agent => "Agent",
-            Self::Notify => "Thông báo",
-            Self::Keys => "Phím tắt",
-            #[cfg(windows)]
-            Self::Home => "Máy này",
-            Self::Remote => "Điều khiển từ xa",
-            Self::Machines => "Máy qua SSH",
-            Self::About => "Phiên bản",
+            Self::Agent => t!("Agents"),
+            Self::Notify => t!("Notifications"),
+            Self::Keys => t!("Shortcuts"),
+            Self::Remote => t!("Remote machines"),
+            Self::About => t!("Version"),
         }
     }
 
@@ -66,10 +49,7 @@ impl Section {
             Self::Agent => icon::BOLT,
             Self::Notify => icon::BELL,
             Self::Keys => icon::KEYBOARD,
-            #[cfg(windows)]
-            Self::Home => icon::HOME,
             Self::Remote => icon::SCREEN,
-            Self::Machines => icon::LINK,
             Self::About => icon::RELOAD,
         }
     }
@@ -95,9 +75,8 @@ pub struct SettingsPage {
     pub system_shell: String,
     pub quick: Vec<PairRow>,
     pub machines: Vec<PairRow>,
-    /// Mã ghép với máy ở nhà.
+    /// Mã đang hiện trên máy muốn nối tới.
     pub code: Entity<TextInput>,
-    #[cfg(windows)]
     pub home: crate::root::home::Home,
     pub error: Option<String>,
     /// `None` khi chưa biết.
@@ -177,7 +156,7 @@ impl Root {
             )
             .child(
                 div().px_2().child(
-                    nav_row("Quay lại", icon::BACK, false, slim)
+                    nav_row(t!("Back to app"), icon::BACK, false, slim)
                         .text_color(tokens::dim())
                         .on_click(cx.listener(|this, _, window, cx| this.close_settings(window, cx))),
                 ),
@@ -203,7 +182,7 @@ impl Root {
         };
         let groups: Vec<Group> = self.setting_groups(page, &wanted, cx).into_iter().filter(shown).collect();
         let empty = groups.is_empty();
-        let title = if searching { "Kết quả tìm" } else { page.section.name() };
+        let title = if searching { t!("Search results") } else { page.section.name() };
         let body = div()
             .w_full()
             .max_w(px(640.))
@@ -211,7 +190,7 @@ impl Root {
             .flex_col()
             .gap_6()
             .child(div().px_1().text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).child(title))
-            .when(empty, |d| d.child(note("Không có cài đặt nào khớp.").px_1()))
+            .when(empty, |d| d.child(note(t!("No matching settings.")).px_1()))
             .children(groups.into_iter().map(|g| {
                 // Trùng tên mục thì khỏi nhắc lại ngay bên dưới.
                 setting_group(Some(g.title).filter(|t| *t != title), g.about, g.rows)

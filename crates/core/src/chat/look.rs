@@ -2,6 +2,7 @@
 
 use super::{Does, Tool, text};
 use serde_json::Value;
+use x_agents_lang::t;
 
 /// Đường dẫn trong dự án thì bỏ phần đầu cho gọn.
 pub fn near(path: &str, cwd: &str) -> String {
@@ -15,25 +16,21 @@ pub fn claude(name: &str, input: &Value, cwd: &str) -> Tool {
     let path = |key: &str| near(&get(key), cwd);
     let (kind, title, about) = match name {
         "Bash" | "PowerShell" => (Does::Run, get("command"), get("description")),
-        "BashOutput" | "TaskOutput" => (Does::Read, "Kết quả việc chạy nền".into(), String::new()),
+        "BashOutput" | "TaskOutput" => (Does::Read, t!("Background task result").into(), String::new()),
         "Monitor" => (Does::Run, get("command"), get("description")),
         "Read" => {
             let from = input["offset"].as_u64();
             let lines = input["limit"].as_u64().map(|n| match from {
-                Some(from) => format!("dòng {from}–{}", from + n.saturating_sub(1)),
-                None => format!("{n} dòng đầu"),
+                Some(from) => t!("lines {from}–{}", from + n.saturating_sub(1)),
+                None => t!("first {n} lines"),
             });
-            (
-                Does::Read,
-                path("file_path"),
-                lines.or(from.map(|f| format!("từ dòng {f}"))).unwrap_or_default(),
-            )
+            (Does::Read, path("file_path"), lines.or(from.map(|f| t!("from line {f}"))).unwrap_or_default())
         }
         "Write" | "Edit" | "MultiEdit" => (Does::Edit, path("file_path"), String::new()),
         "NotebookEdit" => (Does::Edit, path("notebook_path"), String::new()),
         "Grep" => (Does::Find, get("pattern"), path("path")),
         "Glob" => (Does::Find, get("pattern"), path("path")),
-        "ToolSearch" => (Does::Find, get("query"), "tìm công cụ".into()),
+        "ToolSearch" => (Does::Find, get("query"), t!("search tools").into()),
         "WebFetch" => (Does::Web, get("url"), String::new()),
         "WebSearch" => (Does::Web, get("query"), String::new()),
         "Task" | "Agent" => (Does::Agent, get("description"), get("subagent_type")),
@@ -147,26 +144,26 @@ pub fn doing(tool: &Tool) -> String {
     let title = super::first_line(&tool.title);
     let verb = match tool.kind {
         Does::Run if !tool.about.is_empty() => return super::first_line(&tool.about),
-        Does::Run => "Chạy",
-        Does::Read => "Đọc",
-        Does::Edit => "Sửa",
-        Does::Find => "Tìm",
-        Does::Web => "Xem web",
-        Does::Agent => "Giao việc",
-        Does::Other => "Dùng",
+        Does::Run => t!("Run"),
+        Does::Read => t!("Read"),
+        Does::Edit => t!("Edit"),
+        Does::Find => t!("Search"),
+        Does::Web => t!("Read the web"),
+        Does::Agent => t!("Delegate"),
+        Does::Other => t!("Use"),
     };
     format!("{verb} {title}")
 }
 
 pub fn verb(kind: Does) -> &'static str {
     match kind {
-        Does::Run => "Chạy lệnh",
-        Does::Read => "Đọc",
-        Does::Edit => "Sửa file",
-        Does::Find => "Tìm",
-        Does::Web => "Vào web",
-        Does::Agent => "Giao việc cho agent con",
-        Does::Other => "Dùng công cụ",
+        Does::Run => t!("Run a command"),
+        Does::Read => t!("Read"),
+        Does::Edit => t!("Edit files"),
+        Does::Find => t!("Search"),
+        Does::Web => t!("Use the web"),
+        Does::Agent => t!("Give work to a subagent"),
+        Does::Other => t!("Use a tool"),
     }
 }
 
@@ -198,7 +195,7 @@ mod tests {
         );
         assert_eq!((edit.kind, edit.title.as_str()), (Does::Edit, "src/a.rs"));
         let far = claude("Read", &json!({"file_path": "/khac/b.rs", "offset": 10, "limit": 5}), "/du/an");
-        assert_eq!((far.title.as_str(), far.about.as_str()), ("/khac/b.rs", "dòng 10–14"));
+        assert_eq!((far.title.as_str(), far.about.as_str()), ("/khac/b.rs", "lines 10–14"));
         assert_eq!(claude("mcp__my_db__run_query", &json!({}), "/").title, "my db · run query");
     }
 }

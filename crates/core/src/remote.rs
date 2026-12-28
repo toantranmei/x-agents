@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use x_agents_lang::t;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Machine {
@@ -45,7 +46,7 @@ impl Machine {
 fn checked(host: &str) -> Result<&str, String> {
     let host = host.trim();
     if host.is_empty() || host.starts_with('-') || host.contains(char::is_whitespace) {
-        return Err(format!("\"{host}\" không phải địa chỉ SSH. Ví dụ: toan@may-nha"));
+        return Err(t!("\"{host}\" is not an SSH address. Example: me@home-pc"));
     }
     Ok(host)
 }
@@ -72,7 +73,7 @@ pub fn run(host: &str, command: &str) -> Result<String, String> {
         crate::BUILD
     );
     let out = ssh().args(["-T", "--", checked(host)?, &script]).stdin(Stdio::null()).output();
-    let out = out.map_err(|e| format!("Không chạy được ssh: {e}"))?;
+    let out = out.map_err(|e| t!("Could not run ssh: {e}"))?;
     if out.status.success() {
         return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
     }
@@ -101,9 +102,9 @@ fn open(host: &str) -> Result<Opened, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("Không chạy được ssh: {e}"))?;
+        .map_err(|e| t!("Could not run ssh: {e}"))?;
     let errors = Arc::new(Mutex::new(String::new()));
-    let (mut stderr, log) = (child.stderr.take().ok_or("Không đọc được ssh")?, errors.clone());
+    let (mut stderr, log) = (child.stderr.take().ok_or(t!("Could not read from ssh"))?, errors.clone());
     let reading = std::thread::spawn(move || {
         let mut buf = [0u8; 1024];
         while let Ok(n @ 1..) = stderr.read(&mut buf) {
@@ -116,7 +117,8 @@ fn open(host: &str) -> Result<Opened, String> {
             }
         }
     });
-    let mut reader = BufReader::with_capacity(64 * 1024, child.stdout.take().ok_or("Không đọc được ssh")?);
+    let mut reader =
+        BufReader::with_capacity(64 * 1024, child.stdout.take().ok_or(t!("Could not read from ssh"))?);
     loop {
         let mut line = Vec::new();
         // Cấu hình shell bên kia có thể in vài dòng trước.
@@ -137,19 +139,22 @@ fn open(host: &str) -> Result<Opened, String> {
 
 /// Lỗi của `ssh` thành lời người dùng làm theo được.
 fn explain(errors: &str, host: &str) -> String {
-    let last = errors.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("không rõ vì sao").trim();
+    let last =
+        errors.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or(t!("for an unknown reason")).trim();
     if errors.contains("Permission denied") {
-        format!("{host} không nhận khoá SSH của máy này. Chạy một lần trong terminal: ssh-copy-id {host}")
+        t!("{host} does not accept this machine's SSH key. Run once in a terminal: \
+         ssh-copy-id {host}")
     } else if errors.contains("Host key verification failed") {
-        format!("Chưa từng nối tới {host}. Chạy một lần trong terminal: ssh {host}, rồi gõ yes")
+        t!("Never connected to {host} before. Run once in a terminal: ssh {host}, then type yes")
     } else if errors.contains("Could not resolve") {
-        format!("Không tìm thấy máy {host}. Kiểm tra lại tên, hoặc bật Tailscale")
+        t!("The machine {host} was not found. Check the name, or turn on Tailscale")
     } else if errors.contains("timed out") || errors.contains("No route") || errors.contains("unreachable") {
-        format!("{host} không trả lời. Máy có thể đang tắt hoặc ngủ")
+        t!("{host} does not answer. The machine may be off or asleep")
     } else if errors.contains("refused") {
-        format!("{host} chưa bật SSH. Trên Mac: Cài đặt hệ thống › Chung › Chia sẻ › Đăng nhập từ xa")
+        t!("SSH is not turned on at {host}. On a Mac: System Settings › General › Sharing \
+         › Remote Login")
     } else {
-        format!("SSH tới {host}: {last}")
+        t!("SSH to {host}: {last}")
     }
 }
 
@@ -174,22 +179,20 @@ fn tool_for(system: &str, paths: &Paths) -> Result<PathBuf, String> {
         return [exe.with_file_name(crate::os::tool_name()), paths.tool()]
             .into_iter()
             .find(|p| p.is_file())
-            .ok_or_else(|| "Không thấy lệnh x-agents đi kèm app".into());
+            .ok_or_else(|| t!("The x-agents command that ships with the app was not found").into());
     }
     let name = format!("x-agents-{}", system.to_lowercase().replace(' ', "-"));
     // Bản cho hệ máy khác nằm cạnh app (trong gói .app là thư mục Resources).
     let near = [exe.with_file_name(&name), exe.with_file_name("../Resources").join(&name)];
     near.into_iter().find(|p| p.is_file()).ok_or_else(|| {
-        format!(
-            "Máy đó chạy {system}, app chưa có sẵn bản cho hệ này. Chép mã nguồn sang đó rồi chạy: \
-             cargo build --release -p x-agents-cli && mkdir -p ~/.x-agents/bin && cp target/release/x-agents ~/.x-agents/bin/"
-        )
+        t!("That machine runs {system}, and the app has no build for it. Copy the \
+             source code there and run: cargo build --release -p x-agents-cli && mkdir -p \
+             ~/.x-agents/bin && cp target/release/x-agents ~/.x-agents/bin/")
     })
 }
 
 fn install(host: &str, tool: &Path) -> Result<(), String> {
-    let mut file =
-        std::fs::File::open(tool).map_err(|e| format!("Không đọc được {}: {e}", tool.display()))?;
+    let mut file = std::fs::File::open(tool).map_err(|e| t!("Could not read {}: {e}", tool.display()))?;
     // Ghi ra tên khác rồi đổi tên: daemon đang chạy bản cũ không bị ảnh hưởng.
     let script = r#"exec sh -c 'd="$HOME/.x-agents/bin"; mkdir -p "$d" && chmod 700 "$HOME/.x-agents" && cat > "$d/x-agents.new" && chmod 755 "$d/x-agents.new" && mv -f "$d/x-agents.new" "$d/x-agents"'"#;
     let mut child = ssh()
@@ -198,14 +201,14 @@ fn install(host: &str, tool: &Path) -> Result<(), String> {
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("Không chạy được ssh: {e}"))?;
-    let mut to = child.stdin.take().ok_or("Không ghi được vào ssh")?;
+        .map_err(|e| t!("Could not run ssh: {e}"))?;
+    let mut to = child.stdin.take().ok_or(t!("Could not write to ssh"))?;
     let copied = std::io::copy(&mut file, &mut to).and_then(|_| to.flush());
     drop(to);
     let done = child.wait_with_output().map_err(|e| e.to_string())?;
     if copied.is_err() || !done.status.success() {
-        return Err(format!(
-            "Không chép được sang máy đó. {}",
+        return Err(t!(
+            "Could not copy to that machine. {}",
             explain(&String::from_utf8_lossy(&done.stderr), host)
         ));
     }
@@ -228,7 +231,7 @@ pub fn connect(
                 install(&machine.host, &tool)?;
                 there = open(&machine.host)?;
                 if there.build == "none" {
-                    return Err("Đã chép x-agents sang nhưng máy đó không chạy được nó".into());
+                    return Err(t!("Copied x-agents over, but that machine cannot run it").into());
                 }
             }
             // Bản khác nhưng vẫn nói cùng giao thức: dùng tạm, app sẽ nhắc là bản cũ.
@@ -236,7 +239,7 @@ pub fn connect(
             Err(e) => return Err(e),
         }
     }
-    let writer = there.child.stdin.take().ok_or("Không ghi được vào ssh")?;
+    let writer = there.child.stdin.take().ok_or(t!("Could not write to ssh"))?;
     let child = Mutex::new(there.child);
     let close = move || {
         let mut child = child.lock().unwrap_or_else(|e| e.into_inner());
@@ -282,7 +285,7 @@ pub fn forward(machine: &Machine, port: u16) -> Result<Forward, String> {
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("Không chạy được ssh: {e}"))?;
+        .map_err(|e| t!("Could not run ssh: {e}"))?;
     let start = Instant::now();
     loop {
         if std::net::TcpStream::connect(("127.0.0.1", local)).is_ok() {
@@ -298,7 +301,7 @@ pub fn forward(machine: &Machine, port: u16) -> Result<Forward, String> {
         if start.elapsed() > Duration::from_secs(12) {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(format!("{} không trả lời", machine.name));
+            return Err(t!("{} does not answer", machine.name));
         }
         std::thread::sleep(Duration::from_millis(30));
     }
@@ -320,7 +323,8 @@ mod tests {
     fn errors_say_what_to_do() {
         assert!(explain("toan@nha: Permission denied (publickey).", "nha").contains("ssh-copy-id nha"));
         assert!(
-            explain("ssh: connect to host nha port 22: Connection refused", "nha").contains("chưa bật SSH")
+            explain("ssh: connect to host nha port 22: Connection refused", "nha")
+                .contains("SSH is not turned on")
         );
         assert!(explain("lạ\n", "nha").ends_with("lạ"));
     }

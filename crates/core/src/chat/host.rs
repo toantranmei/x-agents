@@ -10,6 +10,7 @@ use std::process::{Child as Process, Stdio};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
+use x_agents_lang::t;
 
 /// Gộp chữ chảy về trong khoảng này thành một tin: 60 hình/giây cũng chỉ cần ngần ấy.
 const GATHER: Duration = Duration::from_millis(25);
@@ -150,8 +151,7 @@ impl Chats {
     }
 
     pub fn start(&self, id: TermId, opening: Opening) -> Result<TermInfo, String> {
-        let cwd =
-            os::real(&opening.cwd).map_err(|e| format!("Không mở được {}: {e}", opening.cwd.display()))?;
+        let cwd = os::real(&opening.cwd).map_err(|e| t!("Could not open {}: {e}", opening.cwd.display()))?;
         let old = opening.session.as_ref().and_then(|s| {
             let all: Vec<_> = lock(&self.all).values().cloned().collect();
             all.into_iter().find(|c| lock(&c.inner).talk.info.session.as_ref() == Some(s))
@@ -172,9 +172,9 @@ impl Chats {
         });
         if let (Kind::Claude, Some(session)) = (opening.kind, &talk.info.session) {
             let file = os::home().and_then(|user| import::find(&user, session));
-            let file = file.ok_or("Không thấy phiên này trên đĩa nữa")?;
+            let file = file.ok_or(t!("This session is no longer on disk"))?;
             let size = import::claude(&file, &cwd.to_string_lossy(), &mut talk)
-                .map_err(|e| format!("Không đọc được phiên: {e}"))?;
+                .map_err(|e| t!("Could not read the session: {e}"))?;
             if let Some(warning) = codex::heavy(size) {
                 talk.note(Tone::Warn, warning, None);
             }
@@ -198,7 +198,7 @@ impl Chats {
     }
 
     pub fn act(&self, id: TermId, act: Act, viewer: &Arc<dyn Watcher>) -> Result<Done, String> {
-        let chat = self.get(id).ok_or("Cuộc chat này đã đóng")?;
+        let chat = self.get(id).ok_or(t!("This chat is closed"))?;
         chat.act(act, viewer)
     }
 
@@ -281,7 +281,7 @@ impl Chat {
     pub fn busy(&self) -> Option<String> {
         let info = &lock(&self.inner).talk.info;
         if info.rests() && info.shells > 0 {
-            return Some("Lệnh bạn tự chạy".into());
+            return Some(t!("Command you ran yourself").into());
         }
         (!info.rests()).then(|| info.kind.label().to_owned())
     }
@@ -310,7 +310,8 @@ impl Chat {
         if !std::mem::replace(&mut inner.loaded, true) {
             keep::load_items(&self.dir, &mut inner.talk);
             if std::mem::take(&mut inner.cut) {
-                let text = "x-agents hoặc máy đã tắt lúc agent đang làm dở. Bấm Thử lại để gửi lại câu cuối.";
+                let text = t!("x-agents or the machine was turned off while the agent was working. \
+                 Choose Try again to resend the last message.");
                 inner.talk.note(Tone::Warn, text, Some(Fix::Retry));
             }
             if inner.talk.menu == Menu::default()
@@ -328,7 +329,7 @@ impl Chat {
             return;
         }
         if let Err(e) = keep::save(&self.dir, &self.cwd, &inner.talk, &changes) {
-            eprintln!("Không lưu được cuộc chat {}: {e}", self.id);
+            eprintln!("Could not save the chat {}: {e}", self.id);
         }
         for change in &changes {
             if let Change::Menu(menu) = change {
@@ -411,10 +412,13 @@ impl Chat {
                 }
                 self.with(inner, |b, t| b.stop(t));
                 inner.talk.phase(Phase::Stopping);
-                inner.talk.doing("Đang dừng");
+                inner.talk.doing(t!("Stopping"));
             }
             Act::Answer { item, answer } => {
-                let live = inner.live.as_mut().ok_or("Agent đã tắt, không còn chờ câu này")?;
+                let live = inner
+                    .live
+                    .as_mut()
+                    .ok_or(t!("The agent has stopped and is no longer waiting for this"))?;
                 let out = live.brain.answer(item, answer, &mut inner.talk)?;
                 live.write(&out);
             }
@@ -444,16 +448,16 @@ impl Chat {
                 let plain = !name.is_empty()
                     && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
                 if !plain || name.starts_with('.') {
-                    return Err("Tên ảnh không hợp lệ".into());
+                    return Err(t!("The image name is not valid").into());
                 }
                 let bytes =
-                    std::fs::read(self.dir.join(name)).map_err(|e| format!("Không đọc được ảnh: {e}"))?;
+                    std::fs::read(self.dir.join(name)).map_err(|e| t!("Could not read the image: {e}"))?;
                 return Ok(Done::Bytes(bytes));
             }
             Act::Rewind { item, files } => self.rewind(inner, item, files)?,
             Act::Release => {
                 if inner.talk.info.phase != Phase::Idle {
-                    return Err("Agent đang làm dở, hãy dừng nó trước".into());
+                    return Err(t!("The agent is still working, stop it first").into());
                 }
                 self.sleep(inner, true);
             }
@@ -472,31 +476,31 @@ impl Chat {
     fn send(&self, inner: &mut Inner, said: String, images: &[Picture]) -> Result<(), String> {
         let said = said.trim().to_owned();
         if said.is_empty() && images.is_empty() {
-            return Err("Chưa có gì để gửi".into());
+            return Err(t!("There is nothing to send yet").into());
         }
         if let Some(line) = said.strip_prefix('!').map(str::trim).filter(|_| images.is_empty()) {
             return if line.is_empty() {
-                Err("Gõ lệnh sau dấu !".into())
+                Err(t!("Type a command after !").into())
             } else {
                 self.shell(inner, line)
             };
         }
         if inner.back.is_some() {
-            return Err("Đang quay ngược, đợi một chút".into());
+            return Err(t!("Going back, one moment").into());
         }
         let mut kept = Vec::new();
         for picture in images {
             use base64::Engine;
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(&picture.data)
-                .map_err(|_| "Ảnh gửi kèm bị hỏng".to_owned())?;
+                .map_err(|_| t!("The attached image is damaged").to_owned())?;
             let format = ["png", "jpeg", "gif", "webp"].into_iter().find(|f| *f == picture.format);
-            let format = format.ok_or("Chỉ gửi được ảnh PNG, JPEG, GIF và WebP")?;
+            let format = format.ok_or(t!("Only PNG, JPEG, GIF and WebP images can be sent"))?;
             let name = format!("anh-{}.{format}", &new_key()[..8]);
             let file = self.dir.join(&name);
             std::fs::create_dir_all(&self.dir)
                 .and_then(|()| std::fs::write(&file, bytes))
-                .map_err(|e| format!("Không lưu được ảnh: {e}"))?;
+                .map_err(|e| t!("Could not save the image: {e}"))?;
             kept.push((name, file.to_string_lossy().into_owned()));
         }
         if inner.talk.info.title.is_empty() && !said.starts_with('/') {
@@ -528,7 +532,7 @@ impl Chat {
         }
         if inner.talk.info.phase == Phase::Idle {
             inner.talk.phase(Phase::Starting);
-            inner.talk.doing("Đang gửi");
+            inner.talk.doing(t!("Sending"));
         }
         let mut said = said.to_owned();
         if !said.starts_with('/') {
@@ -544,9 +548,9 @@ impl Chat {
     fn shell(&self, inner: &mut Inner, line: &str) -> Result<(), String> {
         let mut run = os::talk_to(&os::shell_line(line), &[], crate::daemon::plain_env());
         run.current_dir(&self.cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = run.spawn().map_err(|e| format!("Không chạy được lệnh: {e}"))?;
+        let mut child = run.spawn().map_err(|e| t!("Could not run the command: {e}"))?;
         let (Some(output), Some(errors)) = (child.stdout.take(), child.stderr.take()) else {
-            return Err("Không nối được với lệnh".into());
+            return Err(t!("Could not talk to the command").into());
         };
         inner.talk.info(|i| {
             i.draft.clear();
@@ -585,7 +589,7 @@ impl Chat {
                         out = lock(&noise).trim().lines().last().unwrap_or_default().to_owned();
                     }
                     if let Some(code) = code.filter(|c| *c != 0 && !stopped) {
-                        out += &format!("{}[mã thoát {code}]", if out.is_empty() { "" } else { "\n" });
+                        out += &t!("{}[exit code {code}]", if out.is_empty() { "" } else { "\n" });
                     }
                     tool.output = clip(&out);
                     tool.secs = start.elapsed().as_secs_f32();
@@ -606,13 +610,13 @@ impl Chat {
     fn rewind(&self, inner: &mut Inner, item: ItemId, files: bool) -> Result<(), String> {
         let kind = inner.talk.info.kind;
         if kind == Kind::Cursor {
-            return Err("Cursor chưa cho app khác quay ngược cuộc trò chuyện".into());
+            return Err(t!("Cursor does not let other apps rewind a conversation yet").into());
         }
         if inner.talk.info.phase != Phase::Idle || !inner.talk.info.children.is_empty() {
-            return Err("Agent đang làm dở, hãy dừng nó trước".into());
+            return Err(t!("The agent is still working, stop it first").into());
         }
         if inner.back.is_some() {
-            return Err("Đang quay ngược rồi".into());
+            return Err(t!("Already going back").into());
         }
         let key = match inner.talk.get(item) {
             Some(Part::User { key, state: Sent::Seen, .. }) => key.clone(),
@@ -621,7 +625,7 @@ impl Chat {
                 inner.talk.cut(item);
                 return Ok(());
             }
-            _ => return Err("Không thấy câu này nữa".into()),
+            _ => return Err(t!("This message can no longer be found").into()),
         };
         let mut back = Back { item, files, point: None };
         if kind == Kind::Claude {
@@ -631,7 +635,7 @@ impl Chat {
             let old = inner.talk.info.back.clone().map(|b| b.0);
             let found =
                 [Some(session), old].into_iter().flatten().find_map(|s| Some((import::find(&user, &s)?, s)));
-            let (file, session) = found.ok_or("Không thấy phiên này trên đĩa nữa")?;
+            let (file, session) = found.ok_or(t!("This session is no longer on disk"))?;
             back.point = import::before(&file, &key)?.map(|point| (session, point));
             if !files {
                 inner.back = Some(back);
@@ -639,7 +643,7 @@ impl Chat {
                 return Ok(());
             }
         } else if files {
-            return Err("Codex không giữ bản cũ của file, hãy bỏ thay đổi bằng Git".into());
+            return Err(t!("Codex keeps no old copies of files; discard the changes with Git").into());
         }
         self.wake(inner)?;
         inner.back = Some(back);
@@ -669,7 +673,7 @@ impl Chat {
         let touched =
             |i: &Item| matches!(&i.part, Part::Tool(t) if t.kind == Does::Edit && t.state == Ran::Done);
         if !back.files && gone.iter().any(touched) {
-            note = "Đã quay lại. Các file agent sửa sau đó vẫn giữ nguyên như bây giờ.".into();
+            note = t!("Went back. Files the agent changed after that stay as they are now.").into();
         }
         if !note.is_empty() {
             inner.talk.note(Tone::Info, note, None);
@@ -688,12 +692,12 @@ impl Chat {
             }
             _ => None,
         });
-        let (old, said, names, state) = found.ok_or("Không thấy câu cần gửi lại")?;
+        let (old, said, names, state) = found.ok_or(t!("The message to resend could not be found"))?;
         let mut images = Vec::new();
         for name in names.iter().filter(|n| !n.is_empty()) {
             use base64::Engine;
             let file = self.dir.join(name);
-            let bytes = std::fs::read(&file).map_err(|e| format!("Không đọc lại được ảnh: {e}"))?;
+            let bytes = std::fs::read(&file).map_err(|e| t!("Could not read the image again: {e}"))?;
             let format = name.rsplit('.').next().unwrap_or_default().to_owned();
             let data = base64::engine::general_purpose::STANDARD.encode(bytes);
             images.push((Picture { format, data }, file.to_string_lossy().into_owned()));
@@ -752,11 +756,11 @@ impl Chat {
             Kind::Codex => (Box::new(codex::Codex::new(&cwd)), vec!["app-server".into()]),
         };
         let mut child = start(&info.command, &args, &self.cwd)
-            .map_err(|e| format!("Không bật được {}: {e}", info.kind.label()))?;
+            .map_err(|e| t!("Could not start {}: {e}", info.kind.label()))?;
         let (Some(input), Some(output), Some(errors)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {
-            return Err("Không nối được với agent".into());
+            return Err(t!("Could not talk to the agent").into());
         };
         inner.run += 1;
         let run = inner.run;
@@ -839,31 +843,35 @@ impl Chat {
         inner.talk.settle();
         let waiting: Vec<String> = inner.talk.waiting().map(|(_, k)| k.to_owned()).collect();
         for key in &waiting {
-            inner.talk.sent(key, Sent::Failed(format!("{name} đã tắt trước khi đọc câu này")));
+            inner.talk.sent(key, Sent::Failed(t!("{name} stopped before reading this message")));
         }
         if working || code != Some(0) {
             let missing =
                 code == Some(127) || last.contains("command not found") || last.contains("is not recognized");
             let head = match code {
-                _ if missing => format!(
-                    "Không tìm thấy lệnh `{}` trên máy này. Cài {name}, hoặc sửa lệnh trong Cài đặt › Agent.",
+                _ if missing => t!(
+                    "The command `{}` was not found on this machine. Install {name}, \
+                     or change the command in Settings › Agents.",
                     inner.talk.info.command
                 ),
-                Some(code) => format!("{name} đã tắt giữa chừng (mã {code})."),
-                None => format!("{name} đã bị tắt giữa chừng."),
+                Some(code) => t!("{name} stopped halfway (code {code})."),
+                None => t!("{name} was stopped halfway."),
             };
             let info = &inner.talk.info;
             // Cursor chỉ hỏi "có tin thư mục này không" ở terminal. Đó là việc của bạn, app không trả lời thay.
             let untrusted = last.contains("Workspace Trust Required");
             let (text, fix) = if untrusted {
-                let text = format!(
-                    "{name} chưa được phép làm việc trong thư mục này. Mở nó trong terminal một lần để trả lời, rồi quay lại đây."
-                );
+                let text = t!("{name} is not allowed to work in this folder yet. Open it once in \
+                     a terminal to answer, then come back here.");
                 (text, Some(Fix::Open))
             } else if !live.brain.has_answered() && !missing {
-                let text = format!(
-                    "{name} tắt ngay lúc bật nên chưa chat được. Thường là do bản `{}` trên máy cũ quá, chưa có cách nói chuyện với app khác: chạy `{} update` rồi thử lại. Nếu vẫn vậy, mở nó trong terminal xem nó nói gì.",
-                    info.command, info.command
+                let text = t!(
+                    "{name} quit as soon as it started, so chat is not possible. \
+                     Usually `{}` on this machine is too old to talk to other apps: run `{} \
+                     update` and try again. If that does not help, open it in a terminal to see \
+                     what it says.",
+                    info.command,
+                    info.command
                 );
                 (text, Some(Fix::Retry))
             } else if last.is_empty() || missing {
@@ -1018,7 +1026,7 @@ fn wait(child: &mut Process, limit: Duration) -> Option<i32> {
 
 fn start(command: &str, args: &[String], cwd: &Path) -> std::io::Result<Process> {
     if !cwd.is_dir() {
-        return Err(std::io::Error::other(format!("{} không còn nữa", cwd.display())));
+        return Err(std::io::Error::other(t!("{} is gone", cwd.display())));
     }
     let mut env = crate::daemon::plain_env();
     // Claude giữ bản cũ của file nó sửa, để trả về được khi bạn quay ngược.

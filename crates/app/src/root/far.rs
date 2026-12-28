@@ -8,6 +8,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
 use x_agents_core::files::Folder;
 use x_agents_core::scope::plain;
+use x_agents_lang::t;
 
 /// Khúc nhỏ để phím đang gõ chen vào giữa được, kể cả khi mạng chậm.
 const PIECE: usize = 96 * 1024;
@@ -96,7 +97,7 @@ impl Root {
             let done = std::fs::create_dir_all(file.parent().unwrap_or(&self.paths.home))
                 .and_then(|()| write_atomic(&file, &body));
             if let Err(e) = done {
-                eprintln!("Không ghi nhớ được máy {machine}: {e}");
+                eprintln!("Could not remember the machine {machine}: {e}");
             }
         }
     }
@@ -150,7 +151,7 @@ impl Root {
                     // Ảnh nhỏ qua mạng nhanh thì xong trước khi kịp đọc chữ: đừng nháy.
                     Told::At(file, part) if !here && part < 100 => {
                         said = true;
-                        this.say(format!("Đang gửi {file} sang {name}: {part}%"), cx);
+                        this.say(t!("Sending {file} to {name}: {part}%"), cx);
                     }
                     Told::At(..) => {}
                     Told::Done(Ok(paths)) => {
@@ -255,14 +256,14 @@ impl Load {
         let (name, size, mut source): (String, u64, Box<dyn Read>) = match self {
             Load::File(path) => {
                 let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                let meta = path.metadata().map_err(|e| format!("Không đọc được {name}: {e}"))?;
+                let meta = path.metadata().map_err(|e| t!("Could not read {name}: {e}"))?;
                 if meta.is_dir() {
-                    return Err(format!("{name} là thư mục. Thả từng file, hoặc nén nó lại rồi thả."));
+                    return Err(t!("{name} is a folder. Drop files one by one, or compress it first."));
                 }
                 if meta.len() > LARGEST {
-                    return Err(format!("{name} lớn hơn 1 GB nên không gửi qua đường này được."));
+                    return Err(t!("{name} is larger than 1 GB, too large to send this way."));
                 }
-                let file = std::fs::File::open(&path).map_err(|e| format!("Không đọc được {name}: {e}"))?;
+                let file = std::fs::File::open(&path).map_err(|e| t!("Could not read {name}: {e}"))?;
                 (name, meta.len(), Box::new(file))
             }
             Load::Picture(image) => {
@@ -277,11 +278,11 @@ impl Load {
         loop {
             let mut piece = Vec::with_capacity(PIECE);
             let read = source.by_ref().take(PIECE as u64).read_to_end(&mut piece);
-            read.map_err(|e| format!("Đọc {name} giữa chừng thì lỗi: {e}"))?;
+            read.map_err(|e| t!("Reading {name} failed halfway: {e}"))?;
             let data = base64::engine::general_purpose::STANDARD.encode(&piece);
             let put = Request::FilePut { key: key.clone(), name: name.clone(), from, data };
             let Reply::Text { text } = client.call(put)? else {
-                return Err("Máy kia trả lời lạ".into());
+                return Err(t!("Unexpected reply from the other machine").into());
             };
             from += piece.len() as u64;
             if piece.len() < PIECE {

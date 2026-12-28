@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
+use x_agents_lang::t;
 use x_agents_meet::{Button, Cursor, Input};
 
 fn mouse(at: Option<(i32, i32)>, flags: u32, data: i32) -> INPUT {
@@ -61,7 +62,7 @@ pub fn work(inputs: &Receiver<Input>, area: &Arc<Mutex<Area>>) {
         let area = *area.lock().unwrap_or_else(|e| e.into_inner());
         let done = play(input, &area) || (follow() && play(input, &area));
         if !done && !refused {
-            crate::log(&crate::place::why("chuột phím: Windows không nhận"));
+            crate::log(&crate::place::why(t!("mouse and keyboard: Windows did not accept them")));
         }
         refused = !done;
     }

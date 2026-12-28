@@ -13,6 +13,7 @@ use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
+use x_agents_lang::t;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -33,13 +34,13 @@ pub(crate) fn command(dir: &Path) -> Command {
 }
 
 pub(crate) fn git<S: AsRef<OsStr>>(dir: &Path, args: impl IntoIterator<Item = S>) -> Result<Vec<u8>> {
-    let out = command(dir).args(args).output().map_err(|e| format!("Không chạy được git: {e}"))?;
+    let out = command(dir).args(args).output().map_err(|e| t!("Could not run git: {e}"))?;
     if out.status.success() {
         return Ok(out.stdout);
     }
     let err = String::from_utf8_lossy(&out.stderr);
     let err = err.trim().trim_start_matches("fatal: ").trim_start_matches("error: ");
-    Err(if err.is_empty() { format!("git lỗi ({})", out.status) } else { err.to_owned() })
+    Err(if err.is_empty() { t!("git failed ({})", out.status) } else { err.to_owned() })
 }
 
 pub(crate) fn git_line<const N: usize>(dir: &Path, args: [&str; N]) -> Result<String> {
@@ -64,7 +65,7 @@ pub fn main_checkout(path: &Path) -> Result<Option<PathBuf>> {
         Err(e) if e.contains("not a git repository") => return Ok(None),
         Err(e) => return Err(e),
         Ok(out) if out.starts_with(b"true") => {
-            return Err("Đây là repo bare, chưa hỗ trợ".into());
+            return Err(t!("Bare repositories are not supported yet").into());
         }
         Ok(_) => {}
     }
@@ -142,18 +143,18 @@ pub fn slug(branch: &str) -> String {
 pub fn create(repo: &Path, parent: &Path, branch: &str, base: Option<&str>) -> Result<Worktree> {
     let branch = branch.trim();
     git(repo, ["check-ref-format", "--branch", branch])
-        .map_err(|_| format!("Tên nhánh không hợp lệ: \"{branch}\""))?;
+        .map_err(|_| t!("Invalid branch name: \"{branch}\""))?;
     let full = format!("refs/heads/{branch}");
     let exists = git(repo, ["show-ref", "--verify", "--quiet", &full]).is_ok();
     if exists && let Some(w) = worktrees(repo)?.iter().find(|w| w.branch.as_deref() == Some(branch)) {
-        return Err(format!("Nhánh \"{branch}\" đang mở ở {}", w.path.display()));
+        return Err(t!("Branch \"{branch}\" is open in {}", w.path.display()));
     }
-    std::fs::create_dir_all(parent).map_err(|e| format!("Không tạo được {}: {e}", parent.display()))?;
+    std::fs::create_dir_all(parent).map_err(|e| t!("Could not create {}: {e}", parent.display()))?;
     let name = slug(branch);
     let path = (1..)
         .map(|n| parent.join(if n == 1 { name.clone() } else { format!("{name}-{n}") }))
         .find(|p| std::fs::symlink_metadata(p).is_err())
-        .expect("luôn còn tên trống");
+        .expect("there is always a free name");
 
     let mut args: Vec<&OsStr> = Vec::new();
     // Nhiều luồng ghi file nhanh hơn trên SSD; tôn trọng cấu hình riêng nếu bạn đã đặt.
@@ -173,21 +174,23 @@ pub fn create(repo: &Path, parent: &Path, branch: &str, base: Option<&str>) -> R
         args.push(path.as_os_str());
         if let Some(base) = base.map(str::trim).filter(|b| !b.is_empty()).or(fallback.as_deref()) {
             if base.starts_with('-') {
-                return Err(format!("Nhánh gốc không hợp lệ: \"{base}\""));
+                return Err(t!("Invalid base branch: \"{base}\""));
             }
             args.push(OsStr::new(base));
         }
     }
     git(repo, args).map_err(|e| match is_head(repo) {
         true => e,
-        false => "Dự án chưa có commit nào. Commit lần đầu rồi mới tách worktree được.".into(),
+        false => {
+            t!("The project has no commits yet. Make the first commit before creating worktrees.").into()
+        }
     })?;
     copy_local_files(repo, &path);
     let real = os::real(&path).unwrap_or_else(|_| path.clone());
     worktrees(repo)?
         .into_iter()
         .find(|w| w.path == path || w.path == real)
-        .ok_or_else(|| "Git báo đã tạo nhưng không thấy worktree".into())
+        .ok_or_else(|| t!("Git says it created the worktree, but it cannot be found").into())
 }
 
 /// Chép file cần để chạy mà git bỏ qua. Danh sách lấy từ `.worktreeinclude`; không có file đó
@@ -217,7 +220,7 @@ fn copy_local_files(repo: &Path, target: &Path) {
         if ignored.is_ok()
             && let Err(e) = copy_tree(&repo.join(&rel), &target.join(&rel))
         {
-            eprintln!("Không chép được {}: {e}", rel.display());
+            eprintln!("Could not copy {}: {e}", rel.display());
         }
     }
 }
@@ -252,14 +255,14 @@ fn find(repo: &Path, path: &Path) -> Result<Worktree> {
     worktrees(repo)?
         .into_iter()
         .find(|w| w.path == path)
-        .ok_or_else(|| format!("{} không phải worktree của dự án này", path.display()))
+        .ok_or_else(|| t!("{} is not a worktree of this project", path.display()))
 }
 
 /// Những gì sẽ mất nếu xoá worktree. Phần `terminals` do daemon điền.
 pub fn check_removal(repo: &Path, path: &Path) -> Result<RemovalCheck> {
     let w = find(repo, path)?;
     if w.main {
-        return Err("Đây là thư mục chính của dự án, không xoá được".into());
+        return Err(t!("This is the main folder of the project and cannot be deleted").into());
     }
     let mut check = RemovalCheck { locked: w.locked, ..RemovalCheck::default() };
     if w.missing {
@@ -269,7 +272,7 @@ pub fn check_removal(repo: &Path, path: &Path) -> Result<RemovalCheck> {
     let status = match git(path, ["status", "--porcelain=v1", "-z", "--untracked-files=normal"]) {
         Ok(status) if is_home_of(repo, path) => status,
         Ok(_) => {
-            check.broken = Some("file .git bên trong không còn trỏ về dự án này".into());
+            check.broken = Some(t!("the .git file inside no longer points to this project").into());
             return Ok(check);
         }
         Err(e) => {
@@ -287,7 +290,10 @@ pub fn check_removal(repo: &Path, path: &Path) -> Result<RemovalCheck> {
     }
     let count = |args: &[&str]| -> Result<usize> {
         let out = git(path, args)?;
-        String::from_utf8_lossy(&out).trim().parse().map_err(|_| "git trả số lạ".to_owned())
+        String::from_utf8_lossy(&out)
+            .trim()
+            .parse()
+            .map_err(|_| t!("git returned an unexpected number").to_owned())
     };
     match &w.branch {
         Some(branch) => {
@@ -380,7 +386,7 @@ pub fn remove(repo: &Path, path: &Path, ours: &Path) -> Result<()> {
         Err(e) => return Err(e),
     };
     if w.main {
-        return Err("Đây là thư mục chính của dự án, không xoá được".into());
+        return Err(t!("This is the main folder of the project and cannot be deleted").into());
     }
     if path.symlink_metadata().is_err() {
         return unregister(repo, path, w.locked);
@@ -415,12 +421,12 @@ fn raze(path: &Path) -> Result<()> {
         let who = crate::load::inside(path);
         let names: Vec<_> = who.iter().map(|p| p.name.as_str()).collect();
         let who = match names[..] {
-            [] => {
-                "Có thể một chương trình khác đang mở file trong đó, như trình soạn mã hay Explorer.".into()
-            }
-            _ => format!("Đang bị giữ bởi: {}.", names.join(", ")),
+            [] => t!("Another program may have a file open in there, such as a code editor \
+                 or Explorer.")
+            .into(),
+            _ => t!("In use by: {}.", names.join(", ")),
         };
-        format!("Chưa xoá hết được {}: {e}. {who} Đóng nó rồi bấm xoá lại.", path.display())
+        t!("Could not fully delete {}: {e}. {who} Close it, then delete again.", path.display())
     })
 }
 
@@ -684,7 +690,7 @@ pub fn diff(place: &Path, path: &str, old: Option<&str>) -> Result<String> {
     };
     const MOST: usize = 4 * 1024 * 1024;
     let text = String::from_utf8_lossy(&out[..out.len().min(MOST)]).into_owned();
-    Ok(if out.len() > MOST { text + "\n(còn dài, đã cắt)" } else { text })
+    Ok(if out.len() > MOST { text + t!("\n(truncated)") } else { text })
 }
 
 /// Commit đúng những file này, không đụng tới thứ khác dù đã `git add`.
@@ -692,14 +698,16 @@ pub fn diff(place: &Path, path: &str, old: Option<&str>) -> Result<String> {
 pub fn commit(place: &Path, paths: &[String], message: &str) -> Result<String> {
     let working = sync::working(place);
     if working == Some(Working::Rebase) {
-        return Err("Đang rebase dở. Làm nốt bằng `git rebase --continue` trong terminal.".into());
+        return Err(
+            t!("A rebase is in progress. Finish it with `git rebase --continue` in a terminal.").into()
+        );
     }
     let merging = working == Some(Working::Merge);
     if message.trim().is_empty() && !merging {
-        return Err("Nhập lời mô tả commit đã".into());
+        return Err(t!("Enter a commit message first").into());
     }
     if paths.is_empty() && !merging {
-        return Err("Chưa chọn file nào".into());
+        return Err(t!("No files selected").into());
     }
     if merging {
         let unfinished = |p: &&String| {
@@ -707,7 +715,7 @@ pub fn commit(place: &Path, paths: &[String], message: &str) -> Result<String> {
             text.split(|b| *b == b'\n').any(|l| l.starts_with(b"<<<<<<< ") || l.starts_with(b">>>>>>> "))
         };
         if let Some(path) = paths.iter().find(unfinished) {
-            return Err(format!("{path} vẫn còn dấu xung đột (<<<<<<<). Sửa xong rồi commit."));
+            return Err(t!("{path} still has conflict markers (<<<<<<<). Fix them, then commit."));
         }
     }
     let literal = |p: &String| literal(p);
@@ -726,12 +734,12 @@ pub fn commit(place: &Path, paths: &[String], message: &str) -> Result<String> {
     };
     git(place, commit).map_err(|e| {
         if e.contains("tell me who you are") {
-            let how =
-                "git config --global user.name \"Tên bạn\" && git config --global user.email ban@vidu.com";
-            return format!("Git ở máy này chưa biết bạn là ai. Chạy một lần trong terminal: {how}");
+            let how = t!("git config --global user.name \"Your Name\" && git config --global \
+                 user.email you@example.com");
+            return t!("Git on this machine does not know who you are. Run once in a terminal: {how}");
         }
         if e.contains("unmerged files") {
-            return "Còn file xung đột chưa sửa hoặc chưa được chọn.".into();
+            return t!("Some conflicted files are not fixed or not selected.").into();
         }
         e
     })?;
@@ -770,7 +778,7 @@ mod tests {
         std::fs::write(r.join("a.txt"), "a").unwrap();
         std::fs::write(r.join("package.json"), "{}").unwrap();
         run(&r, &["add", "."]);
-        run(&r, &["commit", "-qm", "đầu"]);
+        run(&r, &["commit", "-qm", "first"]);
         std::fs::write(r.join(".env"), "KEY=1").unwrap();
         r
     }
@@ -797,7 +805,7 @@ mod tests {
         assert!(create(&r, &parent, "tay", None).unwrap_err().contains("bằng tay"));
         assert!(create(&r, &parent, "-x", None).is_err());
         assert!(create(&r, &parent, "a b", None).is_err());
-        assert!(create(&r, &parent, "mới", Some("--force")).is_err());
+        assert!(create(&r, &parent, "new", Some("--force")).is_err());
         // Nhánh có sẵn thì mở lại, trùng tên thư mục thì thêm số.
         run(&r, &["branch", "sửa-đăng-nhập"]);
         assert_eq!(create(&r, &parent, "sửa-đăng-nhập", None).unwrap().path, parent.join("sửa-đăng-nhập-2"));
@@ -946,7 +954,7 @@ mod tests {
         write("a.txt", "một\n");
         assert_eq!(changes(&dir).unwrap()[0].kind, ChangeKind::Added);
         assert!(diff(&dir, "a.txt", None).unwrap().contains("+một"));
-        commit(&dir, &["a.txt".into()], "đầu").unwrap();
+        commit(&dir, &["a.txt".into()], "first").unwrap();
 
         write("a.txt", "một\nhai\n");
         write("b.txt", "x\n");

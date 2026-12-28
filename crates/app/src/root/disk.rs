@@ -6,6 +6,7 @@ use crate::ask::ask;
 use x_agents_core::disk::apps::App;
 use x_agents_core::disk::{Finds, Group, How, Junk, Light, Look, Part, Place, ProjectUse, Tidy, Volume};
 use x_agents_core::status::now;
+use x_agents_lang::t;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Tab {
@@ -75,26 +76,48 @@ pub(crate) struct Heap<'a> {
     pub items: Vec<Item<'a>>,
 }
 
-const HEAPS: &[(Group, &str, &str, &str)] = &[
-    (
-        Group::Apps,
-        "app",
-        "Kho tạm của các app",
-        "App tự tạo lại khi cần. Lần mở sau có thể chậm hơn một chút.",
-    ),
-    (Group::Tools, "cong-cu", "Kho tải về của công cụ lập trình", "Lần cài sau phải tải lại từ mạng."),
-    (Group::Logs, "nhat-ky", "Nhật ký và báo lỗi", "Chỉ dùng khi cần tìm nguyên nhân app hỏng."),
-    (
-        Group::System,
-        "he-thong",
-        "Kho tạm của hệ thống",
-        "Dùng chung cả máy. Hệ điều hành sẽ hỏi quyền quản trị một lần.",
-    ),
-    (Group::Trash, "rac", "Thùng rác", "Những thứ bạn đã bỏ đi nhưng vẫn chiếm chỗ."),
-    (Group::Installers, "bo-cai", "Bộ cài đã tải về", "Cũ hơn một tuần, nằm trong Downloads."),
-    (Group::Models, "to", "Model AI và máy ảo", "Rất nặng, nhưng tải lại lâu hoặc có dữ liệu bên trong."),
-    (Group::Backups, "sao-luu", "Bản sao lưu điện thoại", "Hãy chắc là bạn còn bản khác."),
-];
+fn heaps() -> Vec<(Group, &'static str, &'static str, &'static str)> {
+    vec![
+        (
+            Group::Apps,
+            "app",
+            t!("App caches"),
+            t!("Apps recreate them when needed. The next launch may be a little slower."),
+        ),
+        (
+            Group::Tools,
+            "cong-cu",
+            t!("Developer tool downloads"),
+            t!("The next install has to download them again."),
+        ),
+        (
+            Group::Logs,
+            "nhat-ky",
+            t!("Logs and crash reports"),
+            t!("Only useful for finding out why an app failed."),
+        ),
+        (
+            Group::System,
+            "he-thong",
+            t!("System caches"),
+            t!("Shared by the whole machine. The system will ask for administrator rights once."),
+        ),
+        (Group::Trash, "rac", t!("Trash"), t!("Things you already threw away that still take up space.")),
+        (
+            Group::Installers,
+            "bo-cai",
+            t!("Downloaded installers"),
+            t!("Older than a week, in your Downloads folder."),
+        ),
+        (
+            Group::Models,
+            "to",
+            t!("AI models and virtual machines"),
+            t!("Very large, but slow to download again or holding data."),
+        ),
+        (Group::Backups, "sao-luu", t!("Phone backups"), t!("Make sure you have another copy.")),
+    ]
+}
 
 fn of_junk(j: &Junk) -> Item<'_> {
     Item {
@@ -155,11 +178,12 @@ impl Disk {
         });
         let mut all = vec![Heap {
             key: "du-an",
-            name: "Thư viện và bản build của dự án",
-            about: "Mã nguồn không bị đụng tới. Chọn sẵn dự án nghỉ hơn 7 ngày; mở lại thì phải cài hoặc build lại.",
+            name: t!("Project dependencies and builds"),
+            about: t!("Source code is not touched. Projects idle for more than 7 days are \
+             preselected; they need an install or a build before you use them again."),
             items: light.collect(),
         }];
-        all.extend(HEAPS.iter().map(|&(group, key, name, about)| Heap {
+        all.extend(heaps().iter().map(|&(group, key, name, about)| Heap {
             key,
             name,
             about,
@@ -386,9 +410,11 @@ impl Root {
                 &sizes,
                 move |done| {
                     if store {
-                        format!("Đã gỡ {done}. Dữ liệu của app từ Microsoft Store đã xoá hẳn, phần còn lại nằm trong Thùng rác.")
+                        t!("Uninstalled {done}. Data of Microsoft Store apps is gone for \
+                         good, the rest is in the Trash.")
                     } else {
-                        format!("Đã gỡ {done}. Tất cả nằm trong Thùng rác, dọn Thùng rác thì ổ mới trống ra.")
+                        t!("Uninstalled {done}. Everything is in the Trash; empty it to \
+                         free the space.")
                     }
                 },
                 cx,
@@ -414,7 +440,7 @@ impl Root {
                 let mut said = if done > 0 || failed.is_empty() {
                     say(bytes(done))
                 } else {
-                    "Chưa xoá được gì.".into()
+                    t!("Nothing could be deleted.").into()
                 };
                 // Cùng một lý do thì chỉ nói một lần.
                 let mut whys: Vec<(&String, Vec<String>)> = Vec::new();
@@ -425,13 +451,10 @@ impl Root {
                     }
                 }
                 for (why, names) in whys.iter().take(5) {
-                    let more = if names.len() > 3 {
-                        format!(" và {} mục khác", names.len() - 3)
-                    } else {
-                        String::new()
-                    };
+                    let more =
+                        if names.len() > 3 { t!(" and {} more", names.len() - 3) } else { String::new() };
                     let names: Vec<_> = names.iter().take(3).map(String::as_str).collect();
-                    said += &format!("\nCòn {}{more}: {why}.", names.join(", "));
+                    said += &t!("\nLeft over: {}{more}: {why}.", names.join(", "));
                 }
                 disk.result = Some(said);
             }
@@ -582,7 +605,7 @@ impl Root {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Quét".into()),
+            prompt: Some(t!("Scan").into()),
         };
         let picked = cx.prompt_for_paths(options);
         cx.spawn_in(window, async move |this, cx| {
@@ -652,9 +675,9 @@ impl Root {
         cx.notify();
         self.ask_on(machine, Request::DiskRemove { paths, how }, window, cx, move |this, result, _, cx| {
             let say = |done: String| match how {
-                How::Trash => format!("Đã đưa {done} vào Thùng rác. Dọn Thùng rác thì ổ mới trống ra."),
-                How::Clean => format!("Đã dọn {done}."),
-                How::Forever => format!("Đã xoá {done}."),
+                How::Trash => t!("Moved {done} to the Trash. Empty it to free the space."),
+                How::Clean => t!("Cleaned {done}."),
+                How::Forever => t!("Deleted {done}."),
             };
             this.removed(result, whole, &sizes, say, cx);
         });

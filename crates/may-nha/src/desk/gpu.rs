@@ -14,6 +14,7 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::core::Interface;
+use x_agents_lang::t;
 use x_agents_meet::Picture;
 
 /// Bộ nén có thể còn đọc hình trước trong lúc vẽ hình sau.
@@ -56,7 +57,7 @@ fn find_screen(area: Area) -> Result<(IDXGIAdapter1, IDXGIOutput1), Stop> {
             }
         }
     }
-    Err(Stop::Failed("không card đồ hoạ nào nhận màn hình này".into()))
+    Err(Stop::Failed(t!("no graphics card owns this screen").into()))
 }
 
 fn texture(
@@ -79,7 +80,7 @@ fn texture(
     let mut made = None;
     // SAFETY: `desc` và `made` sống qua lời gọi.
     unsafe { device.CreateTexture2D(&desc, None, Some(&mut made))? };
-    made.ok_or_else(|| Stop::Failed("không tạo được hình trong card đồ hoạ".into()))
+    made.ok_or_else(|| Stop::Failed(t!("could not create a picture on the graphics card").into()))
 }
 
 /// Xin card đồ hoạ làm việc này trước, để máy đang nặng (chơi game, dựng hình) vẫn có hình ngay.
@@ -113,7 +114,7 @@ impl Gpu {
                 Some(&mut context),
             )?;
             let (Some(device), Some(context)) = (device, context) else {
-                return Err(Stop::Failed("không mở được card đồ hoạ".into()));
+                return Err(Stop::Failed(t!("could not open the graphics card").into()));
             };
             // Bộ nén dùng chung card này từ luồng của nó.
             let _ = device.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
@@ -191,7 +192,7 @@ impl Painter {
                 outputs.extend(output.map(|o| (made, o)));
             }
             let Some(input) = input.filter(|_| outputs.len() == RING) else {
-                return Err(Stop::Failed("card đồ hoạ không đổi màu được".into()));
+                return Err(Stop::Failed(t!("the graphics card could not convert colors").into()));
             };
             context.VideoProcessorSetStreamAutoProcessingMode(&processor, 0, false);
             // Vào: RGB đủ dải. Ra: YUV theo BT.601, dải 16–235; máy xem đổi ngược lại đúng công thức này.

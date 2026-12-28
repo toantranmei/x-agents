@@ -30,6 +30,7 @@ use x_agents_core::proto::{Event, Project, Reply, Request, TermId, TermInfo, Wor
 use x_agents_core::quick::Quick;
 use x_agents_core::remote::Machine;
 use x_agents_core::scope::{machine_of, machine_of_path, machine_of_project, machine_of_term};
+use x_agents_lang::t;
 
 mod actions;
 mod attention;
@@ -42,7 +43,6 @@ mod dialogs;
 pub(crate) mod disk;
 pub(crate) mod extras;
 pub(crate) mod far;
-#[cfg(windows)]
 pub(crate) mod home;
 pub(crate) mod jump;
 mod layout;
@@ -170,7 +170,7 @@ pub(crate) struct Host {
 
 impl Host {
     pub fn new(remote: Option<Machine>) -> Self {
-        let (id, name) = remote.as_ref().map_or((0, "Máy này".into()), |m| (m.id, m.name.clone()));
+        let (id, name) = remote.as_ref().map_or((0, t!("This machine").into()), |m| (m.id, m.name.clone()));
         Self {
             id,
             name,
@@ -310,7 +310,7 @@ impl Root {
         let quick = Quick::load(&paths.quick());
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let search = cx.new(|cx| TextInput::new("Tìm", cx).bare());
+        let search = cx.new(|cx| TextInput::new(t!("Search"), cx).bare());
         let activation = cx.observe_window_activation(window, |this, window, cx| {
             if let Some(id) = this.layout.focused().filter(|_| window.is_window_active())
                 && this.calling.remove(&id)
@@ -441,7 +441,7 @@ impl Root {
             Incoming::Picture(jpeg) => self.web_picture(machine, jpeg, cx),
             Incoming::Closed => {
                 if let Some(host) = self.host_mut(machine) {
-                    host.link = Link::Lost("mất kết nối, đang nối lại…".into());
+                    host.link = Link::Lost(t!("connection lost, reconnecting…").into());
                     host.signal.clear();
                 }
                 cx.notify();
@@ -560,18 +560,19 @@ impl Root {
         then: impl FnOnce(&mut Self, Result<Reply, String>, &mut Window, &mut Context<Self>) + 'static,
     ) {
         let Some(client) = self.client_on(machine).cloned() else {
-            let name = self.host(machine).map_or("máy đó", |h| h.name.as_str());
+            let name = self.host(machine).map_or(t!("that machine"), |h| h.name.as_str());
             let why = if machine == 0 {
-                "Chưa nối được với daemon".into()
+                t!("Not connected to the daemon yet").into()
             } else {
-                format!("Chưa nối được với {name}")
+                t!("Not connected to {name} yet")
             };
             return then(self, Err(why), window, cx);
         };
         let (tx, rx) = async_channel::bounded(1);
         client.call_then(request, move |result| drop(tx.try_send(result)));
         cx.spawn_in(window, async move |this, cx| {
-            let result = rx.recv().await.unwrap_or_else(|_| Err("Mất kết nối với daemon".into()));
+            let result =
+                rx.recv().await.unwrap_or_else(|_| Err(t!("Lost the connection to the daemon").into()));
             let _ = this.update_in(cx, |this, window, cx| then(this, result, window, cx));
         })
         .detach();
@@ -665,7 +666,7 @@ impl Render for Root {
                         let Some(tab) = this.layout.current().and_then(|p| p.tab()) else { return };
                         // Ghim là để khỏi đóng nhầm; tab chia ô thì đóng bớt một ô vẫn được.
                         if tab.pinned && tab.pane.terms().len() == 1 {
-                            return this.say("Tab này đang ghim. Bỏ ghim rồi mới đóng được.", cx);
+                            return this.say(t!("This tab is pinned. Unpin it before closing."), cx);
                         }
                         this.close(tab.focus, w, cx);
                     }))

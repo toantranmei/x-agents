@@ -3,6 +3,7 @@ use crate::ui::atoms::{chip, glyph, icon, note};
 use crate::ui::tokens;
 use crate::ui::tokens::px;
 use gpui::{prelude::*, *};
+use x_agents_lang::t;
 
 const CPU: f32 = 48.;
 const MEMORY: f32 = 62.;
@@ -124,7 +125,7 @@ pub fn memory_bar(total: String, room: String, parts: [(&'static str, String, f3
             div()
                 .flex()
                 .items_baseline()
-                .child(div().flex_1().child("Bộ nhớ"))
+                .child(div().flex_1().child(t!("Memory")))
                 .child(total)
                 .child(note(format!(" / {room}")).pl_1()),
         )

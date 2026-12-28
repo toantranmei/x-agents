@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use x_agents_core::os::{self, Stream};
 use x_agents_core::paths::Paths;
 use x_agents_core::proto::{self, Frame};
+use x_agents_lang::t;
 
 type Res<T> = Result<T, String>;
 
@@ -33,9 +34,9 @@ pub fn start(paths: &Paths) -> Res<()> {
     os::detach(&mut command);
     let mut child = command.spawn().map_err(fail)?;
     let mut line = String::new();
-    BufReader::new(child.stdout.take().ok_or("không đọc được")?).read_line(&mut line).map_err(fail)?;
+    BufReader::new(child.stdout.take().ok_or(t!("could not read"))?).read_line(&mut line).map_err(fail)?;
     if line.is_empty() {
-        return Err("Không mở được cổng UDP".into());
+        return Err(t!("Could not open a UDP port").into());
     }
     print!("{line}");
     Ok(())
@@ -102,7 +103,7 @@ async fn guest(paths: &Paths, connection: &quinn::Connection, token: &[u8; TOKEN
     from.read_exact(&mut shown).await.map_err(fail)?;
     // So hết mọi byte, để thời gian trả lời không hé lộ đúng tới đâu.
     if shown.iter().zip(token).fold(0, |all, (a, b)| all | (a ^ b)) != 0 {
-        return Err("sai mã".into());
+        return Err(t!("wrong token").into());
     }
     let daemon = Stream::connect(paths.socket()).map_err(fail)?;
     let (reading, mut writing) = (daemon.try_clone().map_err(fail)?, daemon.try_clone().map_err(fail)?);

@@ -11,6 +11,7 @@ use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::RemoteDesktop::*;
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::core::GUID;
+use x_agents_lang::t;
 
 struct Person(HANDLE);
 
@@ -51,18 +52,18 @@ fn borrow<T>(which: &GUID, work: impl FnOnce(Option<HANDLE>, PathBuf) -> Res<T>)
     unsafe {
         if crate::service::is_hand() {
             if WTSQueryUserToken(WTSGetActiveConsoleSessionId(), &mut token) == 0 {
-                return Err("Chưa ai đăng nhập vào máy kia.".into());
+                return Err(t!("Nobody is signed in on the other machine.").into());
             }
             let person = Person(token);
             if ImpersonateLoggedOnUser(token) == 0 {
-                return Err(why("Không mượn được quyền của người dùng"));
+                return Err(why(t!("Could not act as the user")));
             }
             _person = Some(person);
         }
         let mut text = null_mut();
         let found = SHGetKnownFolderPath(which, 0, token, &mut text);
         if found < 0 {
-            return Err("Không tìm thấy thư mục của người dùng.".into());
+            return Err(t!("The user's folder was not found.").into());
         }
         let long = (0..).take_while(|i| *text.add(*i) != 0).count();
         let folder = String::from_utf16_lossy(std::slice::from_raw_parts(text, long));

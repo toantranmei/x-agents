@@ -69,6 +69,19 @@ cargo test --workspace
 
 If you changed the interface, also run `scripts/do-cua-so.sh`. It opens the real app, switches tabs, types and resizes panes, then reports anything slower than the previous run.
 
+## Translations
+
+Text people read goes through `t!`, with English in the source:
+
+```rust
+t!("Close")                 // &'static str
+t!("Close {name}")          // String, like format!
+```
+
+The English text is the key into `locales/*.json`. A placeholder that differs from the English text does not compile, and `cargo test -p x-agents-lang` lists texts that are missing or no longer used.
+
+To add a language, copy `locales/vi.json` to `locales/<code>.json`, set `@name` to the language's own name and translate the values. It then appears in Settings › Appearance. The key `.` is the decimal point. Logs and messages for developers stay in English without `t!`.
+
 ## How the code is organised
 
 | Folder | Contents |
@@ -78,6 +91,7 @@ If you changed the interface, also run `scripts/do-cua-so.sh`. It opens the real
 | `crates/cli` | The `x-agents` command |
 | `crates/pty` | Terminal core, from Orca (MIT) |
 | `crates/link`, `crates/meet` | Connections between machines |
+| `crates/lang`, `locales` | Interface languages |
 | `crates/may-nha` | Windows service for remote control |
 | `crates/update`, `crates/setup` | Updates and the Windows installer |
 | `plugins/trinh-duyet` | Browser plugin (Electron) |

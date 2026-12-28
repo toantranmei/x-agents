@@ -29,21 +29,33 @@ use root::*;
 use ui::atoms::{icon, input};
 use x_agents_core::daemon;
 use x_agents_core::paths::Paths;
+use x_agents_lang::t;
+
+x_agents_lang::watch!();
 
 fn main() {
     fresh::own_exe();
     let paths = match Paths::from_env() {
         Ok(paths) => paths,
         Err(e) => {
-            eprintln!("Lỗi: {e}");
+            eprintln!("Error: {e}");
             std::process::exit(1);
         }
     };
+    x_agents_lang::load(&paths.home);
     // Cùng một file chạy được cả hai vai, nên app luôn tự mở được daemon đúng bản của nó.
     let words: Vec<String> = std::env::args().skip(1).collect();
     if let Some(done) = daemon::by_words(&paths, &words) {
         if let Err(e) = done {
-            eprintln!("Lỗi: {e}");
+            eprintln!("Error: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    #[cfg(unix)]
+    if let Some(done) = x_agents_meet::control::by_words(&paths, &words) {
+        if let Err(e) = done {
+            eprintln!("Error: {e}");
             std::process::exit(1);
         }
         return;
@@ -64,6 +76,8 @@ fn main() {
         cx.set_global(desk::choice::Choices::load(paths.home.join("ghep/lua-chon.json")));
         shortcuts::set_changed(load_keys(&paths));
         bind_all(cx);
+        #[cfg(unix)]
+        cx.background_spawn(async { x_agents_meet::control::tend() }).detach();
         fresh::start(paths.home.clone(), cx);
         plugins::start(paths.clone(), cx);
         cx.on_window_closed(|cx, id| {
@@ -203,56 +217,58 @@ fn bindings() -> Vec<KeyBinding> {
 fn menus() -> Vec<Menu> {
     vec![
         Menu::new("x-agents").items([
-            MenuItem::action("Cài đặt…", OpenSettings),
+            MenuItem::action(t!("Settings…"), OpenSettings),
             MenuItem::separator(),
-            MenuItem::action("Ẩn x-agents", HideApp),
-            MenuItem::action("Ẩn các app khác", HideOthers),
+            MenuItem::action(t!("Hide x-agents"), HideApp),
+            MenuItem::action(t!("Hide Others"), HideOthers),
             MenuItem::separator(),
-            MenuItem::action("Thoát x-agents", Quit),
+            MenuItem::action(t!("Quit x-agents"), Quit),
         ]),
-        Menu::new("Tệp").items([
-            MenuItem::action("Thêm dự án…", AddProject),
-            MenuItem::action("Worktree mới…", NewWorktree),
-            MenuItem::action("Ổ đĩa…", CleanUp),
+        Menu::new(t!("File")).items([
+            MenuItem::action(t!("Add project…"), AddProject),
+            MenuItem::action(t!("New worktree…"), NewWorktree),
+            MenuItem::action(t!("Disk…"), CleanUp),
             MenuItem::separator(),
-            MenuItem::action("Đưa worktree sang cửa sổ mới", NewWindow),
+            MenuItem::action(t!("Move worktree to a new window"), NewWindow),
             MenuItem::separator(),
-            MenuItem::action("Tab mới", NewTab),
-            MenuItem::action("Mở agent", NewAgent),
-            MenuItem::action("Mở lại tab vừa đóng", ReopenTab),
-            MenuItem::action("Đổi tên tab", RenameTab),
-            MenuItem::action("Chia sang phải", SplitRight),
-            MenuItem::action("Chia xuống dưới", SplitDown),
-            MenuItem::action("Đóng terminal", CloseTerminal),
+            MenuItem::action(t!("New tab"), NewTab),
+            MenuItem::action(t!("Open agent"), NewAgent),
+            MenuItem::action(t!("Reopen closed tab"), ReopenTab),
+            MenuItem::action(t!("Rename tab"), RenameTab),
+            MenuItem::action(t!("Split right"), SplitRight),
+            MenuItem::action(t!("Split down"), SplitDown),
+            MenuItem::action(t!("Close terminal"), CloseTerminal),
         ]),
-        Menu::new("Sửa").items([
-            MenuItem::action("Chép", Copy),
-            MenuItem::action("Dán", Paste),
-            MenuItem::action("Chọn hết", SelectAll),
-            MenuItem::action("Xoá màn hình terminal", ClearTerminal),
-            MenuItem::action("Tìm…", FindText),
-            MenuItem::action("Tìm trong cả dự án…", FindInFiles),
+        Menu::new(t!("Edit")).items([
+            MenuItem::action(t!("Copy"), Copy),
+            MenuItem::action(t!("Paste"), Paste),
+            MenuItem::action(t!("Select all"), SelectAll),
+            MenuItem::action(t!("Clear terminal"), ClearTerminal),
+            MenuItem::action(t!("Find…"), FindText),
+            MenuItem::action(t!("Search the project…"), FindInFiles),
         ]),
-        Menu::new("Xem").items([
-            MenuItem::action("Nhảy nhanh…", Jump),
+        Menu::new(t!("View")).items([
+            MenuItem::action(t!("Jump to…"), Jump),
             MenuItem::separator(),
-            MenuItem::action("Ẩn hoặc hiện cột dự án", ToggleSidebar),
-            MenuItem::action("Cây thư mục", ToggleTree),
-            MenuItem::action("Phóng to ô đang chọn", ZoomPane),
-            MenuItem::action("Thay đổi và commit", ShowChanges),
-            MenuItem::action("Lịch sử commit", ShowHistory),
-            MenuItem::action("Đổi nhánh…", SwitchBranch),
-            MenuItem::action("Trình duyệt", ShowWeb),
+            MenuItem::action(t!("Show or hide the project sidebar"), ToggleSidebar),
+            MenuItem::action(t!("File tree"), ToggleTree),
+            MenuItem::action(t!("Zoom the selected pane"), ZoomPane),
+            MenuItem::action(t!("Changes and commit"), ShowChanges),
+            MenuItem::action(t!("Commit history"), ShowHistory),
+            MenuItem::action(t!("Switch branch…"), SwitchBranch),
+            MenuItem::action(t!("Browser"), ShowWeb),
             MenuItem::separator(),
-            MenuItem::action("Phóng to cả app", ScaleUp),
-            MenuItem::action("Thu nhỏ cả app", ScaleDown),
-            MenuItem::action("Cả app về cỡ gốc", ScaleReset),
+            MenuItem::action(t!("Zoom in the app"), ScaleUp),
+            MenuItem::action(t!("Zoom out the app"), ScaleDown),
+            MenuItem::action(t!("Reset app zoom"), ScaleReset),
             MenuItem::separator(),
-            MenuItem::action("Chữ trong terminal to hơn", ZoomIn),
-            MenuItem::action("Chữ trong terminal nhỏ lại", ZoomOut),
-            MenuItem::action("Chữ trong terminal cỡ gốc", ZoomReset),
+            MenuItem::action(t!("Larger terminal text"), ZoomIn),
+            MenuItem::action(t!("Smaller terminal text"), ZoomOut),
+            MenuItem::action(t!("Reset terminal text size"), ZoomReset),
         ]),
-        Menu::new("Cửa sổ")
-            .items([MenuItem::action("Thu nhỏ", Minimize), MenuItem::action("Toàn màn hình", FullScreen)]),
+        Menu::new(t!("Window")).items([
+            MenuItem::action(t!("Minimize"), Minimize),
+            MenuItem::action(t!("Full screen"), FullScreen),
+        ]),
     ]
 }

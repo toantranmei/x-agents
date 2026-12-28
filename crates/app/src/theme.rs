@@ -2,11 +2,12 @@
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use x_agents_lang::t;
 
 pub struct Theme {
     /// Tên lưu trong file; đổi là người dùng mất lựa chọn cũ.
     pub id: &'static str,
-    pub name: &'static str,
+    pub name: fn() -> &'static str,
     pub light: bool,
     /// Nền vùng làm việc và terminal.
     pub base: u32,
@@ -41,7 +42,7 @@ pub struct Theme {
 /// Bộ màu riêng của x-agents, và là mặc định. Căn cứ và cách tính: `docs/vi/mau.md`.
 pub const OWN: Theme = Theme {
     id: "x-agents",
-    name: "Mặc định",
+    name: || t!("Default"),
     light: false,
     base: 0x1b211e,
     frame: 0x252d29,
@@ -68,7 +69,7 @@ pub const OWN: Theme = Theme {
 
 pub const DARK: Theme = Theme {
     id: "toi",
-    name: "Tối",
+    name: || t!("Dark"),
     light: false,
     base: 0x161616,
     frame: 0x262626,
@@ -95,7 +96,7 @@ pub const DARK: Theme = Theme {
 
 pub const LIGHT: Theme = Theme {
     id: "sang",
-    name: "Sáng",
+    name: || t!("Light"),
     light: true,
     base: 0xfcfcfb,
     frame: 0xf0f0ee,
@@ -200,9 +201,9 @@ mod tests {
     fn everything_stays_readable() {
         for t in &ALL {
             for ground in [t.base, t.frame, t.panel] {
-                assert!(contrast(t.text, ground) >= 7., "{}", t.name);
+                assert!(contrast(t.text, ground) >= 7., "{}", t.id);
                 for c in [t.dim, t.calling, t.good, t.busy, t.danger, t.code_text] {
-                    assert!(contrast(c, ground) >= 4.5, "{} {c:06x} trên {ground:06x}", t.name);
+                    assert!(contrast(c, ground) >= 4.5, "{} {c:06x} trên {ground:06x}", t.id);
                 }
             }
             // Dòng đang chọn trong cột dự án: màu `tint` pha loãng hai lần, cho thẻ rồi cho dòng.
@@ -217,14 +218,14 @@ mod tests {
             assert!(
                 contrast(t.text, row) >= 5.5 && contrast(t.dim, row) >= 4.,
                 "{} dòng chọn {} {}",
-                t.name,
+                t.id,
                 contrast(t.text, row),
                 contrast(t.dim, row)
             );
             // Chữ trên dòng đang chọn, và chữ trên nút màu nhấn.
-            assert!(contrast(t.dim, t.raised) >= 4.4 && contrast(t.side, t.accent) >= 7., "{}", t.name);
+            assert!(contrast(t.dim, t.raised) >= 4.4 && contrast(t.side, t.accent) >= 7., "{}", t.id);
             for c in t.ansi[1..8].iter().chain(&t.ansi[8..15]) {
-                assert!(contrast(*c, t.base) >= 4.5, "{} {c:06x}", t.name);
+                assert!(contrast(*c, t.base) >= 4.5, "{} {c:06x}", t.id);
             }
         }
     }

@@ -22,6 +22,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+use x_agents_lang::t;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
@@ -362,8 +363,10 @@ const STILL: Duration = Duration::from_millis(200);
 const MAX_IN_FLIGHT: u32 = 3;
 const LOG_LINES: usize = 300;
 const MINE: &str = "The person has taken over this page. You can still read it (snapshot, get, shot). Ask them to hand it back, or work in a new tab: open <url> --new";
-const NEEDS_PLUGIN: &str =
-    "Việc này cần plugin Trình duyệt. Cài ở mục Plugins, hoặc: x-agents plugin install browser";
+fn needs_plugin() -> &'static str {
+    t!("This needs the Browser plugin. Install it under Plugins, or run: x-agents plugin \
+     install browser")
+}
 const PAGE: &str = include_str!("page.js");
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -405,7 +408,7 @@ pub fn find_chrome() -> Result<PathBuf, String> {
         .chain(on_path)
         .chain(windows)
         .find(|p| p.is_file())
-        .ok_or_else(|| "Máy này chưa cài Google Chrome".into())
+        .ok_or_else(|| t!("Google Chrome is not installed on this machine").into())
 }
 
 fn has_screen() -> bool {
@@ -535,7 +538,7 @@ impl Browser {
         };
         let started =
             if own { Pipe::start_own(command, hear, ended) } else { Pipe::start(command, hear, ended) };
-        let (child, pipe) = started.map_err(|e| format!("Không mở được trình duyệt: {e}"))?;
+        let (child, pipe) = started.map_err(|e| t!("Could not open the browser: {e}"))?;
         let mark = own.then(own::Own::default);
         lock(&self.state).running = Some(Running {
             child,
@@ -565,7 +568,7 @@ impl Browser {
                     }
                     std::thread::sleep(Duration::from_millis(20));
                 }
-                if own { Ok(()) } else { Err("mở lên mà không có trang nào".into()) }
+                if own { Ok(()) } else { Err(t!("it opened without any page").into()) }
             })
             .and_then(|()| {
                 if own {
@@ -582,7 +585,7 @@ impl Browser {
             });
         if let Err(e) = ready {
             self.quit();
-            return Err(format!("Không điều khiển được trình duyệt: {e}"));
+            return Err(t!("Could not control the browser: {e}"));
         }
         self.tell();
         Ok(())
@@ -1013,9 +1016,9 @@ impl Browser {
             Action::Tab { index } if self.is_running() => {
                 {
                     let state = &mut *lock(&self.state);
-                    let running = state.running.as_mut().ok_or("Chrome đã đóng")?;
+                    let running = state.running.as_mut().ok_or(t!("Chrome was closed"))?;
                     let at = index.checked_sub(1).filter(|&i| i < running.tabs.len());
-                    let at = at.ok_or_else(|| format!("Không có trang {index}"))?;
+                    let at = at.ok_or_else(|| t!("There is no page {index}"))?;
                     if let Some(own) = &mut running.own {
                         let target = running.tabs[at].target.clone();
                         own.agent.insert(aim.place.clone(), vec![target]);
@@ -1035,7 +1038,7 @@ impl Browser {
                 return self.run_app(action, aim);
             }
             _ if !self.is_running() => {
-                return Err("Trình duyệt chưa mở. Dùng: x-agents web open <địa chỉ>".into());
+                return Err(t!("The browser is not open. Use: x-agents web open <address>").into());
             }
             _ => {}
         }
@@ -1047,7 +1050,7 @@ impl Browser {
             }
         }
         let own = |method: &str, params: Value| {
-            if page.own { page.call(method, params) } else { Err(NEEDS_PLUGIN.into()) }
+            if page.own { page.call(method, params) } else { Err(needs_plugin().into()) }
         };
         match action {
             Action::Open { .. }
@@ -1055,7 +1058,7 @@ impl Browser {
             | Action::Quit
             | Action::Script { .. }
             | Action::Tab { .. } => {
-                unreachable!("đã xử lý ở trên")
+                unreachable!("handled above")
             }
             Action::Snapshot => self.more(&page, aim, "snapshot", &json!({})),
             Action::Click { item } => {
@@ -1132,7 +1135,7 @@ impl Browser {
             }
             Action::Upload { item, files } => {
                 if let Some(gone) = files.iter().find(|f| !f.is_file()) {
-                    return Err(format!("Không có file {}", gone.display()));
+                    return Err(t!("There is no file {}", gone.display()));
                 }
                 let (at, item) = item.place()?;
                 let world = page.world(at)?;
@@ -1141,8 +1144,9 @@ impl Browser {
                     "Runtime.evaluate",
                     json!({ "expression": format!("__x_agents.element({})", json!(item)), "contextId": world }),
                 )?;
-                let object =
-                    found["result"]["objectId"].as_str().ok_or("Không có mục này, chụp lại snapshot")?;
+                let object = found["result"]["objectId"]
+                    .as_str()
+                    .ok_or(t!("There is no such item, take a new snapshot"))?;
                 page.call_in(at, "DOM.setFileInputFiles", json!({ "files": files, "objectId": object }))?;
                 text("uploaded".into())
             }
@@ -1166,7 +1170,7 @@ impl Browser {
                 let entry = usize::try_from(at)
                     .ok()
                     .and_then(|at| history["entries"].get(at))
-                    .ok_or("Hết trang rồi")?;
+                    .ok_or(t!("No more pages"))?;
                 page.call("Page.navigateToHistoryEntry", json!({ "entryId": entry["id"] }))?;
                 self.settle(aim);
                 text(self.describe(aim))
@@ -1180,10 +1184,10 @@ impl Browser {
             Action::Answer { id, yes, text: words } => {
                 let id = {
                     let state = lock(&self.state);
-                    let own = state.running.as_ref().and_then(|r| r.own.as_ref()).ok_or(NEEDS_PLUGIN)?;
+                    let own = state.running.as_ref().and_then(|r| r.own.as_ref()).ok_or(needs_plugin())?;
                     let mine = |a: &&WebAsk| a.tab == page.target;
                     let ask = own.asks.iter().rev().find(mine).map(|a| a.id);
-                    id.or(ask).ok_or("Trang không hỏi gì cả")?
+                    id.or(ask).ok_or(t!("The page is not asking anything"))?
                 };
                 page.pipe.call(None, "XAgents.answer", json!({ "id": id, "yes": yes, "text": words }))?;
                 self.settle(aim);
@@ -1203,7 +1207,7 @@ impl Browser {
                         .decode(made["data"].as_str().unwrap_or_default())
                         .map_err(|e| e.to_string())?;
                     std::fs::write(&file, bytes)
-                        .map_err(|e| format!("Không ghi được {}: {e}", file.display()))?;
+                        .map_err(|e| t!("Could not write {}: {e}", file.display()))?;
                 }
                 text(file.display().to_string())
             }
@@ -1230,7 +1234,9 @@ impl Browser {
             }
             Action::Stop => page.call("Page.stopLoading", json!({})).and_then(|_| text(String::new())),
             Action::HardReload => own("XAgents.hard", json!({})).and_then(|_| text(String::new())),
-            Action::File { .. } | Action::Suggest { .. } | Action::Forget { .. } => Err(NEEDS_PLUGIN.into()),
+            Action::File { .. } | Action::Suggest { .. } | Action::Forget { .. } => {
+                Err(needs_plugin().into())
+            }
             Action::CloseTab => {
                 let state = self.state();
                 if state.tabs.len() <= 1 && !page.own {
@@ -1301,7 +1307,11 @@ impl Browser {
     }
 
     fn pipe(&self) -> Result<Arc<Pipe>, String> {
-        lock(&self.state).running.as_ref().map(|r| r.pipe.clone()).ok_or_else(|| "Chrome đã đóng".into())
+        lock(&self.state)
+            .running
+            .as_ref()
+            .map(|r| r.pipe.clone())
+            .ok_or_else(|| t!("Chrome was closed").into())
     }
 
     fn is_own(&self) -> bool {
@@ -1330,7 +1340,7 @@ impl Browser {
     fn tab_for(&self, new_tab: bool, aim: &Aim) -> Result<String, String> {
         let (pipe, here) = {
             let state = lock(&self.state);
-            let running = state.running.as_ref().ok_or("Trình duyệt đã đóng")?;
+            let running = state.running.as_ref().ok_or(t!("The browser was closed"))?;
             let here = running.aim(aim).filter(|_| !new_tab || aim.tab.is_some());
             (running.pipe.clone(), here.map(|at| running.tabs[at].target.clone()))
         };
@@ -1363,10 +1373,10 @@ impl Browser {
 
     fn page(&self, aim: &Aim) -> Result<Page, String> {
         let state = lock(&self.state);
-        let running = state.running.as_ref().ok_or("Chrome đã đóng")?;
-        let none = "Chưa mở trang nào ở đây. Dùng: x-agents web open <địa chỉ>";
+        let running = state.running.as_ref().ok_or(t!("Chrome was closed"))?;
+        let none = t!("No page is open here. Use: x-agents web open <address>");
         let tab = running.aim(aim).and_then(|at| running.tabs.get(at)).ok_or(none)?;
-        let session = tab.session.clone().ok_or("Trang này chưa sẵn sàng, thử lại")?;
+        let session = tab.session.clone().ok_or(t!("This page is not ready yet, try again"))?;
         Ok(Page {
             pipe: running.pipe.clone(),
             session,
@@ -1554,7 +1564,7 @@ impl Page {
             ("XAgents.in", json!({ "frame": frame, "method": "Runtime.evaluate", "params": params }))
         };
         let done = self.pipe.call_for(Some(&self.session), method, params, seconds).map_err(|e| {
-            if e.starts_with(pipe::SILENT) {
+            if e.starts_with(pipe::silent()) {
                 return format!("No answer after {seconds} s; the code may still be running in the page");
             }
             e
@@ -1562,7 +1572,7 @@ impl Page {
         if let Some(problem) = done.get("exceptionDetails") {
             let what = problem["exception"]["description"].as_str().or(problem["text"].as_str());
             // Dòng đầu là lỗi, phần sau là dấu vết của mã nhúng.
-            let what = what.unwrap_or("lỗi").lines().next().unwrap_or_default();
+            let what = what.unwrap_or(t!("error")).lines().next().unwrap_or_default();
             return Err(what.trim_start_matches("Error: ").to_owned());
         }
         let result = &done["result"];
@@ -1587,7 +1597,7 @@ impl Page {
                 "control" | "ctrl" => 2,
                 "meta" | "cmd" | "command" => 4,
                 "shift" => 8,
-                other => return Err(format!("Không biết phím {other}")),
+                other => return Err(t!("Unknown key {other}")),
             };
             name = rest;
         }

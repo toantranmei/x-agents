@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+use x_agents_lang::t;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -282,17 +283,17 @@ fn doing(tool: &str, input: &Value) -> String {
     let line = match tool {
         // Claude tự viết mô tả cho lệnh, dễ hiểu hơn chính câu lệnh.
         "Bash" if !text("description").is_empty() => text("description").into(),
-        "Bash" => format!("Chạy {}", text("command")),
-        "Edit" | "MultiEdit" => format!("Sửa {}", file("file_path")),
-        "NotebookEdit" => format!("Sửa {}", file("notebook_path")),
-        "Write" => format!("Viết {}", file("file_path")),
-        "Read" => format!("Đọc {}", file("file_path")),
-        "Grep" | "Glob" => format!("Tìm {}", text("pattern")),
-        "WebSearch" => format!("Tìm trên mạng: {}", text("query")),
-        "WebFetch" => format!("Đọc {}", text("url")),
-        "Task" | "Agent" => format!("Giao việc: {}", text("description")),
+        "Bash" => t!("Run {}", text("command")),
+        "Edit" | "MultiEdit" => t!("Edit {}", file("file_path")),
+        "NotebookEdit" => t!("Edit {}", file("notebook_path")),
+        "Write" => t!("Write {}", file("file_path")),
+        "Read" => t!("Read {}", file("file_path")),
+        "Grep" | "Glob" => t!("Search {}", text("pattern")),
+        "WebSearch" => t!("Search the web: {}", text("query")),
+        "WebFetch" => t!("Read {}", text("url")),
+        "Task" | "Agent" => t!("Delegate: {}", text("description")),
         // Công cụ của MCP có tên `mcp__máy_chủ__việc`.
-        other => format!("Dùng {}", other.rsplit("__").next().unwrap_or(other)),
+        other => t!("Use {}", other.rsplit("__").next().unwrap_or(other)),
     };
     short(&line)
 }
@@ -322,7 +323,7 @@ pub fn claude_hook(input: &Value, home: Option<PathBuf>) -> Option<Report> {
                 .map(|p| short(&p));
         }
         "SubagentStart" => {
-            let name = text("agent_type").unwrap_or_else(|| "agent con".into());
+            let name = text("agent_type").unwrap_or_else(|| t!("subagent").into());
             report.child = Some(ChildReport::Started { id: child?, name });
         }
         "SubagentStop" => {
@@ -370,16 +371,16 @@ pub fn claude_hook(input: &Value, home: Option<PathBuf>) -> Option<Report> {
             (report.state, report.note) = if left.is_empty() {
                 (Some(State::Done), Some(short(&text("last_assistant_message").unwrap_or_default())))
             } else {
-                (Some(State::Monitoring), Some(short(&format!("Chạy nền: {}", left.join(", ")))))
+                (Some(State::Monitoring), Some(short(&t!("In background: {}", left.join(", ")))))
             };
         }
         "StopFailure" => {
             let why = match input["error"].as_str().unwrap_or_default() {
-                "rate_limit" => "Hết hạn mức, chờ rồi thử lại".into(),
-                "authentication_failed" | "oauth_org_not_allowed" => "Cần đăng nhập lại".into(),
-                "billing_error" | "account_on_hold" => "Tài khoản có vấn đề thanh toán".into(),
-                "server_error" => "Máy chủ của agent đang lỗi".into(),
-                _ => text("last_assistant_message").map_or("Dừng vì lỗi".into(), |t| short(&t)),
+                "rate_limit" => t!("Usage limit reached, wait and try again").into(),
+                "authentication_failed" | "oauth_org_not_allowed" => t!("Needs to sign in again").into(),
+                "billing_error" | "account_on_hold" => t!("The account has a billing problem").into(),
+                "server_error" => t!("The agent's servers have an error").into(),
+                _ => text("last_assistant_message").map_or(t!("Stopped by an error").into(), |t| short(&t)),
             };
             (report.state, report.note) = (Some(State::Failed), Some(why));
         }
@@ -398,7 +399,7 @@ fn in_background(input: &Value, except: Option<&str>) -> Vec<String> {
     });
     live.map(|t| {
         let name = ["description", "command", "name", "type"].iter().find_map(|k| t[k].as_str());
-        name.filter(|n| !n.is_empty()).unwrap_or("một việc").to_owned()
+        name.filter(|n| !n.is_empty()).unwrap_or(t!("a task")).to_owned()
     })
     .collect()
 }
@@ -406,12 +407,12 @@ fn in_background(input: &Value, except: Option<&str>) -> Vec<String> {
 fn asking(tool: &str, input: &Value) -> String {
     short(&match tool {
         "AskUserQuestion" => {
-            input["questions"][0]["question"].as_str().unwrap_or("Có câu hỏi cho bạn").to_owned()
+            input["questions"][0]["question"].as_str().unwrap_or(t!("Has a question for you")).to_owned()
         }
-        "ExitPlanMode" => "Kế hoạch đang chờ bạn duyệt".into(),
-        "Bash" => format!("Xin chạy: {}", input["command"].as_str().unwrap_or("một lệnh")),
-        "" => "Đang chờ bạn cho phép".into(),
-        tool => format!("Xin phép dùng {tool}"),
+        "ExitPlanMode" => t!("The plan is waiting for your approval").into(),
+        "Bash" => t!("Wants to run: {}", input["command"].as_str().unwrap_or(t!("a command"))),
+        "" => t!("Waiting for your permission").into(),
+        tool => t!("Wants to use {tool}"),
     })
 }
 
@@ -449,7 +450,7 @@ pub fn write_claude_plugin(paths: &Paths) -> io::Result<PathBuf> {
     let manifest = json!({
         "name": "x-agents",
         "version": env!("CARGO_PKG_VERSION"),
-        "description": "Báo trạng thái cho x-agents và chỉ cách dùng lệnh x-agents",
+        "description": t!("Reports status to x-agents and explains the x-agents command"),
     });
     let skill = format!("{SKILL_HEAD}{}", crate::guide::TEXT);
     let files: [(&str, Vec<u8>); 3] = [
@@ -536,7 +537,7 @@ mod tests {
         assert_eq!((now, note.as_str()), (Some(State::Running), ""));
         let ask =
             json!({"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"make"}});
-        assert_eq!(hook(ask), (Some(State::Waiting), "Xin chạy: make".into()));
+        assert_eq!(hook(ask), (Some(State::Waiting), "Wants to run: make".into()));
         assert_eq!(hook(json!({"hook_event_name":"PostToolUse"})).0, Some(State::Running));
         assert_eq!(
             hook(json!({"hook_event_name":"SessionStart","source":"compact"})).0,
@@ -560,16 +561,16 @@ mod tests {
         let pre = |tool: &str, input: Value| json!({"hook_event_name":"PreToolUse","tool_name":tool,"tool_input":input});
         hook(json!({"hook_event_name":"UserPromptSubmit","prompt":"sửa\n  lỗi","session_id":"s1"}));
         let a = hook(pre("Edit", json!({"file_path":"/a/b/gio.rs"})));
-        assert_eq!((a.task.as_str(), a.note.as_str()), ("sửa lỗi", "Sửa gio.rs"));
-        assert_eq!(hook(pre("mcp__jira__get_issue", json!({}))).note, "Dùng get_issue");
+        assert_eq!((a.task.as_str(), a.note.as_str()), ("sửa lỗi", "Edit gio.rs"));
+        assert_eq!(hook(pre("mcp__jira__get_issue", json!({}))).note, "Use get_issue");
 
         hook(pre("Agent", json!({"description":"Tìm chỗ gọi"})));
         hook(json!({"hook_event_name":"SubagentStart","agent_id":"c1","agent_type":"Explore"}));
         let mut inner = pre("Grep", json!({"pattern":"gio"}));
         inner["agent_id"] = "c1".into();
         let a = hook(inner);
-        assert_eq!((a.children[0].name.as_str(), a.children[0].note.as_str()), ("Tìm chỗ gọi", "Tìm gio"));
-        assert_eq!(a.note, "Giao việc: Tìm chỗ gọi");
+        assert_eq!((a.children[0].name.as_str(), a.children[0].note.as_str()), ("Tìm chỗ gọi", "Search gio"));
+        assert_eq!(a.note, "Delegate: Tìm chỗ gọi");
         // Hai việc giao cùng lúc: không đoán việc nào của ai.
         hook(pre("Agent", json!({"description":"x"})));
         hook(pre("Agent", json!({"description":"y"})));
@@ -585,7 +586,7 @@ mod tests {
         let a = hook(
             json!({"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"ls"},"agent_id":"c2"}),
         );
-        assert_eq!((a.state, a.note.as_str()), (State::Waiting, "Xin chạy: ls"));
+        assert_eq!((a.state, a.note.as_str()), (State::Waiting, "Wants to run: ls"));
         let a = hook(json!({"hook_event_name":"PostToolUse","tool_name":"Bash","agent_id":"c2"}));
         assert_eq!((a.state, a.note.as_str()), (State::Running, ""));
         // Biết mã rồi thì gọi đúng tên việc.
@@ -597,7 +598,7 @@ mod tests {
         // Trả lời xong mà còn việc chạy nền, rồi việc đó đánh thức nó.
         let a = hook(json!({"hook_event_name":"Stop","last_assistant_message":"Đã bật","background_tasks":[
             {"id":"b1","type":"shell","status":"running","description":"Máy chủ thử","command":"npm run dev"}]}));
-        assert_eq!((a.state, a.note.as_str()), (State::Monitoring, "Chạy nền: Máy chủ thử"));
+        assert_eq!((a.state, a.note.as_str()), (State::Monitoring, "In background: Máy chủ thử"));
         let a = hook(json!({"hook_event_name":"UserPromptSubmit","prompt":"<task-notification>b1"}));
         assert_eq!((a.state, a.task.as_str()), (State::Running, "sửa lỗi"));
         let sub = json!([{"id":"c2","type":"subagent","status":"running","description":"y"}]);
@@ -606,7 +607,7 @@ mod tests {
         let a = hook(json!({"hook_event_name":"SubagentStop","agent_id":"c2","background_tasks":sub}));
         assert_eq!((a.state, a.children.len()), (State::Done, 0));
         let a = hook(json!({"hook_event_name":"StopFailure","error":"rate_limit"}));
-        assert_eq!((a.state, a.note.as_str()), (State::Failed, "Hết hạn mức, chờ rồi thử lại"));
+        assert_eq!((a.state, a.note.as_str()), (State::Failed, "Usage limit reached, wait and try again"));
         let a = hook(json!({"hook_event_name":"SessionStart","source":"clear","session_id":"s2"}));
         assert_eq!((a.task.as_str(), a.children.len()), ("", 0));
     }

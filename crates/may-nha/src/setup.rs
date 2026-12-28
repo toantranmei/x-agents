@@ -17,6 +17,7 @@ use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::GUID;
+use x_agents_lang::t;
 
 type Res<T> = Result<T, String>;
 
@@ -44,7 +45,7 @@ fn known(which: &GUID) -> Option<PathBuf> {
 fn root() -> Res<PathBuf> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let root = exe.parent().filter(|r| r.join("x-agents.exe").is_file());
-    root.map(Path::to_owned).ok_or_else(|| "x-agents.exe không nằm cạnh chương trình này.".into())
+    root.map(Path::to_owned).ok_or_else(|| t!("x-agents.exe is not next to this program.").into())
 }
 
 fn links() -> Vec<PathBuf> {
@@ -60,7 +61,7 @@ fn link(at: &Path, exe: &Path) -> windows::core::Result<()> {
     unsafe {
         let made: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
         made.SetPath(&HSTRING::from(exe.as_os_str()))?;
-        made.SetDescription(&HSTRING::from("Dự án, worktree, terminal và máy ở nhà"))?;
+        made.SetDescription(&HSTRING::from(t!("Projects, worktrees, terminals and remote machines")))?;
         made.cast::<IPersistFile>()?.Save(&HSTRING::from(at.as_os_str()), true)
     }
 }
@@ -73,11 +74,7 @@ fn write(key: &str, name: &str, value: &str, kind: u32) -> Res<()> {
         let long = (value.len() * 2) as u32;
         RegSetKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), kind, value.as_ptr().cast(), long)
     };
-    if done == ERROR_SUCCESS {
-        Ok(())
-    } else {
-        Err(format!("Không ghi được registry {key}: lỗi {done}"))
-    }
+    if done == ERROR_SUCCESS { Ok(()) } else { Err(t!("Could not write the registry {key}: error {done}")) }
 }
 
 fn number(key: &str, name: &str, value: u32) {
@@ -116,7 +113,7 @@ fn put_on_path(bin: &Path, on: bool) -> Res<()> {
     // Đọc không ra thì thôi: ghi đè lên một `PATH` mình không đọc được là xoá sạch nó.
     let (now, kind) = match read(ENVIRONMENT, "Path") {
         Some(found) => found,
-        None if has(ENVIRONMENT, "Path") => return Err("Không đọc được PATH.".into()),
+        None if has(ENVIRONMENT, "Path") => return Err(t!("Could not read PATH.").into()),
         None => (String::new(), REG_EXPAND_SZ),
     };
     let mut all: Vec<&str> =
@@ -171,7 +168,7 @@ pub fn register() -> Res<()> {
         // SAFETY: luồng này chưa mở COM kiểu khác.
         let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         for at in links() {
-            link(&at, &app).map_err(|e| format!("Không tạo được lối tắt: {e}"))?;
+            link(&at, &app).map_err(|e| t!("Could not create the shortcut: {e}"))?;
         }
         put_on_path(&root.join("bin"), true)?;
     }
@@ -186,8 +183,8 @@ fn quiet(program: &str, words: &[&str]) {
 /// Gỡ sạch, trừ danh sách dự án và cài đặt trong `.x-agents`.
 pub fn remove() -> Res<()> {
     let root = root()?;
-    let ask = "Gỡ x-agents khỏi máy này?\n\nMọi terminal đang mở trong x-agents sẽ dừng. Dự án, worktree và cài đặt được \
-               giữ nguyên.";
+    let ask = t!("Uninstall x-agents from this machine?\n\nEvery terminal open in x-agents will \
+     stop. Projects, worktrees and settings are kept.");
     // SAFETY: hai chuỗi sống qua lời gọi.
     let said = unsafe {
         MessageBoxW(null_mut(), wide(ask).as_ptr(), wide("x-agents").as_ptr(), MB_YESNO | MB_ICONQUESTION)
@@ -215,7 +212,7 @@ pub fn remove() -> Res<()> {
     let done = unsafe {
         ShellExecuteW(null_mut(), null(), file.as_ptr(), words.as_ptr(), folder.as_ptr(), SW_HIDE) as isize
     };
-    if done <= 32 { Err(why("Không xoá được thư mục cài")) } else { Ok(()) }
+    if done <= 32 { Err(why(t!("Could not delete the install folder"))) } else { Ok(()) }
 }
 
 pub fn finish(done: Res<()>) -> i32 {

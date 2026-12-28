@@ -25,6 +25,7 @@ use x_agents_core::chat::{
 };
 use x_agents_core::client::Client;
 use x_agents_core::proto::{Reply, Request, TermId};
+use x_agents_lang::t;
 
 pub enum ChatEvent {
     Say(String),
@@ -454,8 +455,8 @@ impl ChatPane {
     pub fn copy_everything(&self, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(talk::markdown(&self.copy)));
         let part =
-            if self.copy.more { " (phần đã tải; cuộn lên đầu để lấy hết)" } else { "" };
-        cx.emit(ChatEvent::Say(format!("Đã chép cuộc chat dạng Markdown{part}.")));
+            if self.copy.more { t!(" (the loaded part; scroll to the top to load everything)") } else { "" };
+        cx.emit(ChatEvent::Say(t!("Copied the chat as Markdown{part}.")));
     }
 
     /// Trích lời agent vào ô gõ.
@@ -494,11 +495,14 @@ impl ChatPane {
             ImageFormat::Jpeg => "jpeg",
             ImageFormat::Gif => "gif",
             ImageFormat::Webp => "webp",
-            _ => return cx.emit(ChatEvent::Say("Chỉ gửi được ảnh PNG, JPEG, GIF và WebP.".into())),
+            _ => {
+                return cx
+                    .emit(ChatEvent::Say(t!("Only PNG, JPEG, GIF and WebP images can be sent.").into()));
+            }
         };
         if image.bytes.len() > MOST_PICTURE {
             let size = image.bytes.len() as f32 / 1024. / 1024.;
-            return cx.emit(ChatEvent::Say(format!("Ảnh nặng {size:.1} MB, tối đa 5 MB.")));
+            return cx.emit(ChatEvent::Say(t!("The image is {size:.1} MB, the limit is 5 MB.")));
         }
         let data = base64::engine::general_purpose::STANDARD.encode(&image.bytes);
         self.attached
@@ -512,7 +516,7 @@ impl ChatPane {
             if let Some(format) = format_of(&end) {
                 match std::fs::read(path) {
                     Ok(bytes) => self.attach(Image::from_bytes(format, bytes), cx),
-                    Err(e) => cx.emit(ChatEvent::Say(format!("Không đọc được ảnh: {e}"))),
+                    Err(e) => cx.emit(ChatEvent::Say(t!("Could not read the image: {e}"))),
                 }
                 continue;
             }

@@ -3,6 +3,7 @@
 use crate::os;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use x_agents_lang::t;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -34,7 +35,7 @@ pub fn run(path: &Path, how: How, home: &Path) -> Result<(), String> {
         std::thread::spawn(move || raze(&target));
         return Ok(());
     }
-    raze(&target).map_err(|e| format!("xoá chưa hết: {e}"))
+    raze(&target).map_err(|e| t!("not fully deleted: {e}"))
 }
 
 /// Xoá nốt những gì dang dở khi daemon bị tắt giữa chừng.

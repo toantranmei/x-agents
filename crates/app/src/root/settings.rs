@@ -4,6 +4,7 @@ use super::*;
 use crate::shortcuts;
 use crate::ui::organisms::settings::Section;
 use crate::ui::organisms::settings::{List, PairRow};
+use x_agents_lang::t;
 
 impl Root {
     pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -34,19 +35,19 @@ impl Root {
         (self.clean, self.plugins) = (None, None);
         let mut changes = Vec::new();
         let agents = agents::KINDS.map(|kind| {
-            let input = cx.new(|cx| TextInput::new("ẩn khỏi menu", cx));
+            let input = cx.new(|cx| TextInput::new(t!("hidden from the menu"), cx));
             input.update(cx, |i, cx| i.set(self.commands.get(kind), cx));
             changes.push(cx.subscribe(&input, |this, _, _: &Changed, cx| this.save_agents(cx)));
             input
         });
-        let search = cx.new(|cx| TextInput::new("Tìm cài đặt", cx).bare());
+        let search = cx.new(|cx| TextInput::new(t!("Search settings"), cx).bare());
         changes.push(cx.subscribe(&search, |_, _, _: &Changed, cx| cx.notify()));
         let shell = cx.new(|cx| {
             TextInput::new(
                 if cfg!(windows) {
-                    "pwsh, cmd, wsl hoặc C:/Program Files/Git/bin/bash.exe"
+                    t!("pwsh, cmd, wsl or C:/Program Files/Git/bin/bash.exe")
                 } else {
-                    "bash, fish hoặc /bin/bash"
+                    t!("bash, fish or /bin/bash")
                 },
                 cx,
             )
@@ -64,7 +65,7 @@ impl Root {
             .into_iter()
             .map(|q| self.pair_row(List::Quick, [&q.name, &q.line], cx))
             .collect();
-        // Máy đã ghép có chỗ riêng ở mục Điều khiển từ xa.
+        // Máy ghép bằng mã có danh sách riêng ở trên.
         let machines = self.hosts.iter().filter_map(|h| h.remote.clone()).filter(|m| m.key().is_none());
         let machines: Vec<Machine> = machines.collect();
         let machines = machines
@@ -87,8 +88,7 @@ impl Root {
             system_shell: String::new(),
             quick,
             machines,
-            code: cx.new(|cx| TextInput::new("mã trên máy kia, ví dụ: 7KX4P-9QTM2", cx)),
-            #[cfg(windows)]
+            code: cx.new(|cx| TextInput::new(t!("code on the other machine, e.g. 7KX4P-9QTM2"), cx)),
             home: home::Home::new(cx),
             error: None,
             awake: None,
@@ -106,7 +106,7 @@ impl Root {
                     page.shell.clone().update(cx, |i, cx| i.set(&shell, cx));
                 }
                 Ok(_) => {}
-                Err(_) => page.error = Some("Cần khởi động lại phần chạy nền để chọn shell.".into()),
+                Err(_) => page.error = Some(t!("Restart the background process to choose a shell.").into()),
             }
             cx.notify();
         });
@@ -143,7 +143,7 @@ impl Root {
             return;
         }
         if let Err(e) = save_json(&self.paths.machines(), &all) {
-            self.say(format!("Không lưu được cài đặt: {e}"), cx);
+            self.say(t!("Could not save the settings: {e}"), cx);
         }
         self.machines_changed(all, window, cx);
     }
@@ -159,8 +159,10 @@ impl Root {
                 inputs.extend(pairs(&page.quick));
             }
             Section::Agent => inputs.extend(page.agents.clone()),
-            Section::Remote => inputs.push(page.code.clone()),
-            Section::Machines => inputs.extend(pairs(&page.machines)),
+            Section::Remote => {
+                inputs.push(page.code.clone());
+                inputs.extend(pairs(&page.machines));
+            }
             _ => {}
         }
         let all: Vec<FocusHandle> = inputs.iter().map(|i| i.read(cx).focus.clone()).collect();
@@ -170,8 +172,8 @@ impl Root {
 
     fn pair_row(&mut self, list: List, values: [&str; 2], cx: &mut Context<Self>) -> PairRow {
         let hints = match list {
-            List::Quick => ["tên, ví dụ: Chạy web", "lệnh, ví dụ: pnpm dev"],
-            List::Machines => ["tên, ví dụ: Nhà", "địa chỉ SSH, ví dụ: toan@may-nha"],
+            List::Quick => [t!("name, e.g. Run web"), t!("command, e.g. pnpm dev")],
+            List::Machines => [t!("name, e.g. Home"), t!("SSH address, e.g. me@home-pc")],
         };
         let inputs = [0, 1].map(|i| {
             let input = cx.new(|cx| TextInput::new(hints[i], cx));
@@ -226,7 +228,7 @@ impl Root {
             List::Machines => return,
         };
         if let Err(e) = saved {
-            self.say(format!("Không lưu được cài đặt: {e}"), cx);
+            self.say(t!("Could not save the settings: {e}"), cx);
         }
     }
 
@@ -296,7 +298,7 @@ impl Root {
             None => all.remove(id),
         };
         if let Err(e) = save_json(&self.paths.keys(), &all) {
-            self.say(format!("Không lưu được phím tắt: {e}"), cx);
+            self.say(t!("Could not save the shortcuts: {e}"), cx);
         }
         shortcuts::set_changed(all);
         if let Some(page) = &mut self.settings {
@@ -311,7 +313,7 @@ impl Root {
         let [claude, codex, cursor] = page.agents.each_ref().map(|i| i.read(cx).text().trim().to_owned());
         self.commands = Commands { claude, codex, cursor };
         if let Err(e) = save_json(&self.paths.agents(), &self.commands) {
-            self.say(format!("Không lưu được cài đặt: {e}"), cx);
+            self.say(t!("Could not save the settings: {e}"), cx);
         }
     }
 

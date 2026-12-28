@@ -35,7 +35,7 @@ fn an_agent_can_use_a_page() {
         Err(e) => Err(e),
     };
     match run(Action::Open { url: PAGE.into(), new_tab: false, hidden: Some(true) }) {
-        Err(e) if e.contains("chưa cài") => return eprintln!("bỏ qua: {e}"),
+        Err(e) if e.contains("not installed") => return eprintln!("bỏ qua: {e}"),
         other => assert!(other.unwrap().starts_with("Thử"), "mở trang"),
     }
     let page = run(Action::Snapshot).unwrap();
@@ -140,7 +140,7 @@ fn a_slow_viewer_gets_rough_motion_then_a_sharp_last_picture() {
     let page = "data:text/html,<body style='font:40px serif'><p id=p>0</p><p>chữ</p>";
     match browser.run(Action::Open { url: page.into(), new_tab: false, hidden: Some(true) }, &Aim::default())
     {
-        Err(e) if e.contains("chưa cài") => return eprintln!("bỏ qua: {e}"),
+        Err(e) if e.contains("not installed") => return eprintln!("bỏ qua: {e}"),
         other => drop(other.unwrap()),
     }
     let viewer = browser.clone();
@@ -230,7 +230,7 @@ fn each_place_has_its_own_page() {
     run(Action::Answer { id: None, yes: true, text: None }, &a).unwrap();
     assert_eq!(run(title(), &a).unwrap(), "true");
     run(Action::CloseTab, &b).unwrap();
-    assert!(run(title(), &b).unwrap_err().contains("Chưa mở trang nào"));
+    assert!(run(title(), &b).unwrap_err().contains("No page is open"));
     browser.quit();
     // Tắt rồi mở lại thì tab cũ còn, trừ tab vừa đóng và tab bị đóng lúc đang tắt.
     run(Action::CloseTab, &mine).unwrap();

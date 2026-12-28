@@ -13,11 +13,14 @@ use windows_sys::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnv
 use windows_sys::Win32::System::Threading::*;
 use x_agents_core::os::Stream;
 use x_agents_core::paths::Paths;
+use x_agents_lang::t;
 
 type Res<T> = Result<T, String>;
 
-const NOT_THERE: &str = "Máy kia mới có phần điều khiển màn hình. Cài app x-agents đầy đủ ở đó để thấy dự án và \
-                         terminal của nó.";
+fn not_there() -> &'static str {
+    t!("The other machine only has remote control so far. Install the full x-agents app there \
+ to see its projects and terminals.")
+}
 
 pub struct Office;
 
@@ -29,7 +32,7 @@ impl x_agents_meet::Office for Office {
         if let Some(near) = near {
             return Ok(near);
         }
-        let exe = tool(&home).ok_or(NOT_THERE)?;
+        let exe = tool(&home).ok_or(not_there())?;
         person::beside(|token, _| start(token, &exe, "daemon", &home))?;
         let since = Instant::now();
         loop {
@@ -37,7 +40,7 @@ impl x_agents_meet::Office for Office {
                 return Ok(near);
             }
             if since.elapsed() > Duration::from_secs(10) {
-                return Err("Phần chạy nền bên máy kia không khởi động được.".into());
+                return Err(t!("The background process on the other machine could not start.").into());
             }
             std::thread::sleep(Duration::from_millis(30));
         }
@@ -68,7 +71,7 @@ pub fn start(token: Option<HANDLE>, exe: &Path, word: &str, home: &Path) -> Res<
             Some(token) => {
                 let mut own = null_mut();
                 if CreateEnvironmentBlock(&mut own, token, 0) == 0 {
-                    return Err(why("Không lấy được môi trường của người dùng"));
+                    return Err(why(t!("Could not get the user's environment")));
                 }
                 let (line, folder) = (line.as_mut_ptr(), folder.as_ptr());
                 let (a, b) = (null(), null());
@@ -83,12 +86,12 @@ pub fn start(token: Option<HANDLE>, exe: &Path, word: &str, home: &Path) -> Res<
             }
         };
         if done == 0 {
-            return Err(why("Không chạy được lệnh x-agents"));
+            return Err(why(t!("Could not run the x-agents command")));
         }
         CloseHandle(made.hProcess);
         CloseHandle(made.hThread);
     }
-    log(&format!("chạy x-agents {word} cho người dùng"));
+    log(&format!("run x-agents {word} for the user"));
     Ok(())
 }
 

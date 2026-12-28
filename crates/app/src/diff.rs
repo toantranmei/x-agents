@@ -1,6 +1,7 @@
 //! Tách unified diff thành từng dòng có số.
 
 use gpui::SharedString;
+use x_agents_lang::t;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
@@ -38,7 +39,7 @@ pub fn parse(diff: &str) -> Vec<Line> {
             let hidden: u32 = u32::saturating_sub(new, next);
             // Đoạn mở đầu file thì không lược gì, khỏi cần dòng ngăn.
             if hidden > 0 {
-                let gap = format!("{hidden} dòng không đổi");
+                let gap = t!("{hidden} unchanged lines");
                 let text = if place.is_empty() { gap } else { format!("{gap} · {place}") }.into();
                 out.push(Line { kind: Kind::Hunk, old: None, new: None, text });
             }
@@ -46,7 +47,7 @@ pub fn parse(diff: &str) -> Vec<Line> {
             inside = false;
         } else if !inside {
             if line.starts_with("Binary files") {
-                let text = "File nhị phân, không so từng dòng được.".into();
+                let text = t!("Binary file, no line-by-line diff.").into();
                 out.push(Line { kind: Kind::Note, old: None, new: None, text });
             }
         } else if let Some(text) = line.strip_prefix('+') {
@@ -61,7 +62,7 @@ pub fn parse(diff: &str) -> Vec<Line> {
                 kind: Kind::Note,
                 old: None,
                 new: None,
-                text: "không có xuống dòng ở cuối".into(),
+                text: t!("no newline at the end").into(),
             });
         } else {
             let text = show(line.strip_prefix(' ').unwrap_or(line));
@@ -86,7 +87,7 @@ mod tests {
         assert_eq!(
             short[..6],
             [
-                (Hunk, None, None, "2 dòng không đổi · fn main"),
+                (Hunk, None, None, "2 unchanged lines · fn main"),
                 (Same, Some(3), Some(3), "a"),
                 (Removed, Some(4), None, "b"),
                 (Added, None, Some(4), "c"),

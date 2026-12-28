@@ -6,6 +6,7 @@ use std::time::Duration;
 use x_agents_core::client::Incoming;
 use x_agents_core::paths::Paths;
 use x_agents_core::proto::{Event, Request, TermId};
+use x_agents_lang::t;
 
 /// Ctrl+\
 const LEAVE: u8 = 0x1c;
@@ -21,7 +22,7 @@ struct RawMode(tty::Mode);
 
 impl RawMode {
     fn enter() -> Result<Self, String> {
-        tty::raw().map(Self).ok_or_else(|| "Lệnh attach cần chạy trong một terminal".into())
+        tty::raw().map(Self).ok_or_else(|| t!("The attach command must run in a terminal").into())
     }
 }
 
@@ -165,10 +166,10 @@ fn pump(
             Ok(Input::Keys(keys)) => {
                 if let Some(at) = keys.iter().position(|&b| b == LEAVE) {
                     send(keys[..at].to_vec());
-                    return format!("Đã rời terminal {term}, nó vẫn chạy.");
+                    return t!("Left terminal {term}, it is still running.");
                 }
                 if !send(keys) {
-                    return "Mất kết nối với daemon.".into();
+                    return t!("Lost the connection to the daemon.").into();
                 }
             }
             Ok(Input::Remote(Incoming::Data(id, bytes))) if id == term => {
@@ -180,15 +181,15 @@ fn pump(
                     let _ = out.write_all(b"\x1b[?1049l\x1b[0m\x1b[2J\x1b[3J\x1b[H");
                 }
                 Event::TermExited { term: id, code, .. } if id == term => {
-                    return format!("Terminal {term} đã kết thúc (mã {code}).");
+                    return t!("Terminal {term} has ended (code {code}).");
                 }
                 Event::TermClosed { term: id } if id == term => {
-                    return format!("Terminal {term} đã đóng.");
+                    return t!("Terminal {term} was closed.");
                 }
                 _ => {}
             },
             Ok(Input::Remote(Incoming::Closed)) | Err(RecvTimeoutError::Disconnected) => {
-                return "Mất kết nối với daemon.".into();
+                return t!("Lost the connection to the daemon.").into();
             }
             Ok(Input::Remote(_)) | Err(RecvTimeoutError::Timeout) => {}
         }

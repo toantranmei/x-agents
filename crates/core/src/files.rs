@@ -5,22 +5,23 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
+use x_agents_lang::t;
 
 /// Một lần đọc không quá mức này; file lớn thì đọc nhiều lần.
 pub const CHUNK: u64 = 8 * 1024 * 1024;
 
 /// Đổi mỗi khi nội dung file đổi.
 pub fn stamp(path: &Path) -> Result<(u64, u64), String> {
-    let meta = path.metadata().map_err(|e| format!("Không đọc được {}: {e}", path.display()))?;
+    let meta = path.metadata().map_err(|e| t!("Could not read {}: {e}", path.display()))?;
     if meta.is_dir() {
-        return Err(format!("{} là thư mục", path.display()));
+        return Err(t!("{} is a folder", path.display()));
     }
     let time = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok());
     Ok((time.map_or(0, |d| d.as_nanos() as u64) ^ meta.len(), meta.len()))
 }
 
 pub fn read(path: &Path, from: u64) -> Result<Vec<u8>, String> {
-    let fail = |e: std::io::Error| format!("Không đọc được {}: {e}", path.display());
+    let fail = |e: std::io::Error| t!("Could not read {}: {e}", path.display());
     let mut file = std::fs::File::open(path).map_err(fail)?;
     file.seek(SeekFrom::Start(from)).map_err(fail)?;
     let mut out = Vec::new();
@@ -148,7 +149,7 @@ pub fn list(place: &Path, dirs: &[String], unless: Option<u64>) -> Result<(Optio
         }
         let found = match std::fs::read_dir(place.join(path)) {
             Ok(found) => found,
-            Err(e) if path.is_empty() => return Err(format!("Không mở được {}: {e}", place.display())),
+            Err(e) if path.is_empty() => return Err(t!("Could not open {}: {e}", place.display())),
             Err(_) => continue,
         };
         let mut entries: Vec<Entry> = found
@@ -231,9 +232,9 @@ pub fn folders(at: Option<&Path>) -> Result<(PathBuf, Option<PathBuf>, Vec<Folde
             return Ok(("/".into(), None, all));
         }
         Some(at) => at.to_owned(),
-        None => crate::os::home().ok_or("Không thấy thư mục người dùng")?,
+        None => crate::os::home().ok_or(t!("The user folder was not found"))?,
     };
-    let found = std::fs::read_dir(&here).map_err(|e| format!("Không mở được {}: {e}", here.display()))?;
+    let found = std::fs::read_dir(&here).map_err(|e| t!("Could not open {}: {e}", here.display()))?;
     let mut all: Vec<Folder> = found
         .flatten()
         .filter(|e| !e.file_name().to_string_lossy().starts_with(['.', '$']))
@@ -265,7 +266,7 @@ pub fn receive(home: &Path, key: &str, name: &str, from: u64, bytes: &[u8]) -> R
     let name = name.trim_matches([' ', '.']);
     let fine = !key.is_empty() && key.len() <= 40 && key.chars().all(|c| c.is_ascii_alphanumeric());
     if !fine || name.is_empty() {
-        return Err("Tên file không dùng được".into());
+        return Err(t!("This file name cannot be used").into());
     }
     let dir = home.join(RECEIVED).join(key);
     let write = || -> std::io::Result<PathBuf> {
@@ -275,12 +276,12 @@ pub fn receive(home: &Path, key: &str, name: &str, from: u64, bytes: &[u8]) -> R
             std::fs::OpenOptions::new().create(true).write(true).truncate(from == 0).open(&path)?;
         // Khúc trước chưa tới thì ghi vào là thành file hỏng.
         if file.seek(std::io::SeekFrom::End(0))? != from {
-            return Err(std::io::Error::other("file gửi sang bị hụt một khúc"));
+            return Err(std::io::Error::other(t!("a piece of the incoming file is missing")));
         }
         file.write_all(bytes)?;
         Ok(path)
     };
-    write().map(|p| crate::os::slashed(&p)).map_err(|e| format!("Không nhận được {name}: {e}"))
+    write().map(|p| crate::os::slashed(&p)).map_err(|e| t!("Could not receive {name}: {e}"))
 }
 
 /// File gửi sang chỉ để agent đọc một lúc, không phải chỗ cất.

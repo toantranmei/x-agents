@@ -1,7 +1,7 @@
 //! Làm việc thẳng với phần chạy nền của máy đã ghép: dự án, terminal, git, file. Chỉ có chữ đi qua đường này nên
 //! mạng yếu vẫn mượt, và không cần SSH. Cũng đường này đưa cổng web của máy kia về đây.
 
-use crate::visit::{NO_PEER, Visitor, call};
+use crate::visit::{Visitor, call, no_peer};
 use crate::{PATIENCE, Peer, Res, fail, outbound, own_runtime};
 use iroh::endpoint::{Connection, ConnectionError, RecvStream, SendStream};
 use iroh::{EndpointId, PublicKey};
@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use x_agents_core::os::{self, Stream};
+use x_agents_lang::t;
 
 pub(crate) const WORK: &[u8] = b"x-agents/lam-viec/1";
 
@@ -113,10 +114,13 @@ async fn answer(mut to: SendStream, mut from: RecvStream, office: Arc<dyn Office
                         join(stream, to, from).await;
                     }
                 }
-                Err(_) => refuse(to, format!("Cổng {port} bên máy kia không có gì chạy")).await,
+                Err(_) => refuse(to, t!("Nothing is running on port {port} of the other machine")).await,
             }
         }
-        _ => refuse(to, "Máy kia chưa hiểu yêu cầu này, hãy cập nhật x-agents bên đó".into()).await,
+        _ => {
+            refuse(to, t!("The other machine does not understand this request, update x-agents there").into())
+                .await
+        }
     }
 }
 
@@ -129,9 +133,9 @@ fn lines() -> MutexGuard<'static, HashMap<(PublicKey, PublicKey), Connection>> {
 fn refused(connection: &Connection) -> Option<String> {
     match connection.close_reason()? {
         ConnectionError::ApplicationClosed(closed) => Some(match u64::from(closed.error_code) {
-            1 => "Máy kia đã bỏ máy này khỏi danh sách. Hãy ghép lại.".into(),
-            5 => "Máy kia chưa bật phần làm việc từ xa.".into(),
-            _ => "Máy kia vừa ngắt.".into(),
+            1 => t!("The other machine removed this one from its list. Please pair again.").into(),
+            5 => t!("The other machine has not turned on remote work.").into(),
+            _ => t!("The other machine just disconnected.").into(),
         }),
         _ => None,
     }
@@ -143,14 +147,15 @@ async fn line(visitor: &Visitor, id: EndpointId) -> Res<Connection> {
     if let Some(open) = lines().get(&key).filter(|c| c.close_reason().is_none()) {
         return Ok(open.clone());
     }
-    let connection = call(&endpoint, (id, visitor.main), WORK, NO_PEER).await?;
+    let connection = call(&endpoint, (id, visitor.main), WORK, no_peer()).await?;
     lines().insert(key, connection.clone());
     Ok(connection)
 }
 
 async fn ask(visitor: &Visitor, id: EndpointId, what: &[u8]) -> Res<(SendStream, RecvStream)> {
     let connection = line(visitor, id).await?;
-    let lost = |_| refused(&connection).unwrap_or_else(|| "Mất kết nối với máy kia".into());
+    let lost =
+        |_| refused(&connection).unwrap_or_else(|| t!("Lost the connection to the other machine").into());
     let talk = async {
         let (mut to, mut from) = connection.open_bi().await.map_err(|e| lost(fail(e)))?;
         to.write_all(what).await.map_err(|e| lost(fail(e)))?;
@@ -166,7 +171,7 @@ async fn ask(visitor: &Visitor, id: EndpointId, what: &[u8]) -> Res<(SendStream,
     said.unwrap_or_else(|_| {
         // Đường cũ có thể đã chết mà chưa ai biết: lần sau mở đường mới.
         connection.close(0u32.into(), b"");
-        Err("Máy kia không trả lời".into())
+        Err(t!("The other machine does not answer").into())
     })
 }
 
@@ -179,7 +184,7 @@ pub fn is_direct(peer: &str) -> Option<bool> {
 }
 
 fn id_of(peer: &str) -> Res<EndpointId> {
-    peer.parse().map_err(|_| "Khoá đã lưu bị hỏng, hãy ghép lại.".into())
+    peer.parse().map_err(|_| t!("The saved key is damaged, please pair again.").into())
 }
 
 /// Đường nói chuyện với phần chạy nền của máy đã ghép. Đứt mạng hẳn thì nó đóng.

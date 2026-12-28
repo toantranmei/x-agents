@@ -5,7 +5,7 @@ use super::goods::{self, BIGGEST_IMAGE, Errand, Item, Offer};
 use super::parcel::{self, Ear, Gather, Want};
 use super::pipe::Pipe;
 use super::wire::{Aside, Cursor, Display, Input, LONGEST_TEXT, Picture, Say, Wants};
-use crate::visit::{NO_PEER, Visitor, call};
+use crate::visit::{Visitor, call, no_peer};
 use crate::{Peer, Res, fail, outbound, own_runtime};
 use iroh::EndpointId;
 use iroh::endpoint::{Connection, ConnectionError, SendStream};
@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
+use x_agents_lang::t;
 
 /// Chuyện xảy ra bên máy nhà.
 pub enum Sight {
@@ -124,7 +125,7 @@ pub fn watch(
     wants: Wants,
     on: impl Fn(Sight) -> bool + Send + Sync + 'static,
 ) -> Res<Remote> {
-    let id: EndpointId = peer.id.parse().map_err(|_| "Khoá đã lưu bị hỏng, hãy ghép lại.")?;
+    let id: EndpointId = peer.id.parse().map_err(|_| t!("The saved key is damaged, please pair again."))?;
     let (say, mut inputs) = mpsc::unbounded_channel();
     let on: On = Arc::new(on);
     let work = move || {
@@ -157,7 +158,7 @@ async fn keep(
     let mut why = None;
     loop {
         on(Sight::Joining(why.take()));
-        let calling = call(&endpoint, (id, visitor.main), DESK, NO_PEER);
+        let calling = call(&endpoint, (id, visitor.main), DESK, no_peer());
         let connection = tokio::select! {
             connection = calling => connection,
             () = drained(inputs, &mut wants) => break Ok(()),
@@ -206,17 +207,19 @@ async fn drained(inputs: &mut mpsc::UnboundedReceiver<Wish>, wants: &mut Wants) 
 fn why(connection: &Connection) -> Option<End> {
     match connection.close_reason()? {
         ConnectionError::ApplicationClosed(closed) => Some(match u64::from(closed.error_code) {
-            1 => End::Refused("Máy kia đã bỏ máy này khỏi danh sách. Hãy ghép lại.".into()),
+            1 => End::Refused(
+                t!("The other machine removed this one from its list. Please pair again.").into(),
+            ),
             3 => End::Refused(String::from_utf8_lossy(&closed.reason).into_owned()),
-            4 => End::Refused("Một cửa sổ khác vừa mở màn hình của máy này.".into()),
-            5 => {
-                End::Refused("Máy kia chưa có phần điều khiển màn hình. Hãy cập nhật x-agents bên đó.".into())
-            }
-            _ => End::Lost("Máy kia vừa ngắt.".into()),
+            4 => End::Refused(t!("Another window just opened this machine's screen.").into()),
+            5 => End::Refused(
+                t!("The other machine cannot share its screen yet. Update x-agents there.").into(),
+            ),
+            _ => End::Lost(t!("The other machine just disconnected.").into()),
         }),
         other => {
-            eprintln!("màn hình: {other}");
-            Some(End::Lost("Mất kết nối.".into()))
+            eprintln!("screen: {other}");
+            Some(End::Lost(t!("Connection lost.").into()))
         }
     }
 }
@@ -227,7 +230,7 @@ async fn look(
     inputs: &mut mpsc::UnboundedReceiver<Wish>,
     on: &On,
 ) -> End {
-    let lost = || why(connection).unwrap_or(End::Lost("Mất kết nối.".into()));
+    let lost = || why(connection).unwrap_or(End::Lost(t!("Connection lost.").into()));
     let Ok((mut to, _from)) = connection.open_bi().await else { return lost() };
     // Luồng chỉ hiện ra bên kia khi có gì đó được gửi.
     if to.write_all(&Say::Want(wants.clone()).pack()).await.is_err() {
@@ -347,7 +350,7 @@ async fn talk(
 /// Một chuyến hình hay file, trên luồng riêng của nó.
 async fn travel(connection: Connection, trip: Trip, on: On) {
     let Ok((to, from)) = connection.open_bi().await else {
-        on(Sight::Moved(Err("Mất kết nối.".into())));
+        on(Sight::Moved(Err(t!("Connection lost.").into())));
         return;
     };
     let _ = to.set_priority(-1);
@@ -377,7 +380,7 @@ fn carry(
     match trip {
         Trip::Image(png) => {
             if png.len() as u64 > BIGGEST_IMAGE {
-                return Err("Hình to quá.".into());
+                return Err(t!("The picture is too large.").into());
             }
             goods::say(&Errand::Image(png.len() as u64), to)?;
             let mut done = 0;
@@ -409,7 +412,7 @@ fn carry(
             let total = all.iter().map(|i| i.size).sum();
             if offer.image {
                 if total > BIGGEST_IMAGE {
-                    return Err("Hình to quá.".into());
+                    return Err(t!("The picture is too large.").into());
                 }
                 let mut png = vec![0; total as usize];
                 from.read_exact(&mut png).map_err(fail)?;
@@ -476,7 +479,7 @@ async fn hear(
                 let (trip, direct) = trip();
                 let patience = if direct { 4 } else { 12 };
                 if heard.elapsed() > Duration::from_secs(patience) + trip * 4 {
-                    return Some(End::Lost("Mất kết nối.".into()));
+                    return Some(End::Lost(t!("Connection lost.").into()));
                 }
             }
         }

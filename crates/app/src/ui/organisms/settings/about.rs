@@ -9,6 +9,7 @@ use crate::ui::molecules::*;
 use crate::ui::tokens;
 use gpui::{prelude::*, *};
 use std::time::SystemTime;
+use x_agents_lang::t;
 
 impl Root {
     pub(super) fn about_groups(&self, cx: &mut Context<Self>) -> Vec<Group> {
@@ -34,26 +35,27 @@ impl Root {
         };
         let again = |label| button("tim-ban-moi", label, None).on_click(|_, _, cx| fresh::look(cx));
         let now = match &state {
-            _ if !released => line("Bản tự build, không tự cập nhật.".into(), None),
-            State::Current(None) => line("Chưa hỏi lần nào.".into(), Some(again("Tìm bản mới"))),
+            _ if !released => line(t!("Your own build, it does not update itself.").into(), None),
+            State::Current(None) => line(t!("Never checked.").into(), Some(again(t!("Check for updates")))),
             State::Current(Some(at)) => {
                 let at = at.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                let when = format!("{} trước", ago(at)).replace("vừa xong trước", "vừa xong");
-                line(format!("Đang dùng bản mới nhất. Hỏi {when}."), Some(again("Tìm bản mới")))
+                let when = t!("{} ago", ago(at)).replace(t!("just now"), t!("just now"));
+                line(t!("You have the latest version. Checked {when}."), Some(again(t!("Check for updates"))))
             }
-            State::Looking => line("Đang tìm bản mới…".into(), None),
+            State::Looking => line(t!("Checking for updates…").into(), None),
             State::Loading(version, done, whole) => {
                 let mb = |n: &u64| *n as f64 / 1e6;
-                line(format!("Đang tải bản {version}: {:.1} / {:.1} MB", mb(done), mb(whole)), None)
+                line(t!("Downloading version {version}: {:.1} / {:.1} MB", mb(done), mb(whole)), None)
             }
             State::Ready(version) => line(
-                format!("Bản {version} đã cài xong. Mở lại app là dùng, terminal đang chạy vẫn giữ nguyên."),
+                t!("Version {version} is installed. Reopen the app to use it; running \
+                 terminals are kept."),
                 Some(
-                    button("mo-lai", "Mở lại app", Some(tokens::accent()))
+                    button("mo-lai", t!("Reopen the app"), Some(tokens::accent()))
                         .on_click(|_, _, cx| fresh::restart(cx)),
                 ),
             ),
-            State::Failed(why) => line(why.clone(), Some(again("Thử lại"))),
+            State::Failed(why) => line(why.clone(), Some(again(t!("Try again")))),
         };
         let mut rows = vec![now];
         if !notes.is_empty() {
@@ -64,19 +66,32 @@ impl Root {
             let pick = |id: &'static str, name: &'static str, on: bool| {
                 chip(id, name, auto == on).px_2p5().on_click(move |_, _, cx| fresh::set_auto(on, cx))
             };
-            let both = segmented().child(pick("tu-dong", "Bật", true)).child(pick("tu-tay", "Tắt", false));
+            let both =
+                segmented().child(pick("tu-dong", t!("On"), true)).child(pick("tu-tay", t!("Off"), false));
             rows.push(
-                setting_line("Tự cập nhật", "Chỉ tải phần đã đổi, và chỉ nhận bản có chữ ký đúng.", both)
-                    .into_any_element(),
+                setting_line(
+                    t!("Update automatically"),
+                    t!("Downloads only what changed, and only accepts correctly signed versions."),
+                    both,
+                )
+                .into_any_element(),
             );
         }
-        let again = button("xem-chao", "Xem lại", None)
+        let again = button("xem-chao", t!("Show again"), None)
             .on_click(cx.listener(|this, _, window, cx| this.open_welcome(window, cx)));
         rows.push(
-            setting_line("Màn chào", "Chọn lại agent, màu và cách báo như lần đầu mở app.", again)
-                .into_any_element(),
+            setting_line(
+                t!("Welcome screen"),
+                t!("Choose the agent, colors and notifications again, as on first launch."),
+                again,
+            )
+            .into_any_element(),
         );
-        vec![group(VERSION, "x-agents tự tìm bản mới mỗi 6 tiếng và cài ở phía sau.", rows)]
+        vec![group(
+            VERSION,
+            t!("x-agents looks for a new version every 6 hours and installs it in the background."),
+            rows,
+        )]
     }
 }
 

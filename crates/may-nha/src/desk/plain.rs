@@ -8,6 +8,7 @@ use openh264::{OpenH264API, Timestamp};
 use std::ptr::null_mut;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Graphics::Gdi::*;
+use x_agents_lang::t;
 use x_agents_meet::Picture;
 
 pub struct Plain {
@@ -61,7 +62,7 @@ impl Plain {
             if bitmap.is_null() || pixels.is_null() {
                 DeleteDC(memory);
                 ReleaseDC(null_mut(), screen);
-                return Err(Stop::Failed("không đủ bộ nhớ cho hình".into()));
+                return Err(Stop::Failed(t!("not enough memory for the picture").into()));
             }
             SelectObject(memory, bitmap);
             SetStretchBltMode(memory, HALFTONE);

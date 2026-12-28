@@ -4,6 +4,17 @@ Notable changes to x-agents. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-29
+
+### Added
+
+- The app, the command line and the installer speak English and Vietnamese. They follow the system language; change it in Settings › Appearance. More languages can be added with one file.
+- Macs and Linux machines can also show a pairing code and accept connections, so any two machines can work together. Watching and controlling the screen still needs Windows on the other side.
+
+### Changed
+
+- Everything about other machines is on one page, *Remote machines*, which also has its own entry at the top of the sidebar.
+
 ## [0.1.3] - 2026-12-28
 
 ### Added

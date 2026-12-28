@@ -15,6 +15,7 @@ use x_agents_core::accounts::Account;
 use x_agents_core::agents::{self, Model};
 use x_agents_core::ports::Port;
 use x_agents_core::sessions::Session;
+use x_agents_lang::t;
 
 fn width() -> Pixels {
     px(280.)
@@ -117,29 +118,29 @@ impl TabMenu {
                     .border_y_1()
                     .border_color(tokens::line())
                     .child(
-                        tool("mo-terminal", icon::TERMINAL, "Terminal mới")
+                        tool("mo-terminal", icon::TERMINAL, t!("New terminal"))
                             .on_click(cx.listener(|this, _, w, cx| this.tab_menu_run(None, w, cx))),
                     )
                     .child(
-                        tool("mo-web", icon::GLOBE, "Trình duyệt trong khung")
+                        tool("mo-web", icon::GLOBE, t!("Browser in this pane"))
                             .on_click(cx.listener(|this, _, w, cx| this.show_web(w, cx))),
                     )
                     .child(
-                        tool("mo-khac", icon::DIFF, "Thay đổi và commit")
+                        tool("mo-khac", icon::DIFF, t!("Changes and commit"))
                             .on_click(cx.listener(|this, _, w, cx| this.show_extra(Extra::Changes, w, cx))),
                     )
                     .child(
-                        tool("ghi-chu", icon::NOTE, "File Markdown mới")
+                        tool("ghi-chu", icon::NOTE, t!("New Markdown file"))
                             .on_click(cx.listener(|this, _, w, cx| this.add_note(w, cx))),
                     )
                     .when(cfg!(target_os = "macos"), |d| {
                         d.child(
-                            tool("may-ao", icon::PHONE, "Mở iOS Simulator")
+                            tool("may-ao", icon::PHONE, t!("Open iOS Simulator"))
                                 .on_click(cx.listener(|this, _, w, cx| this.open_phone(w, cx))),
                         )
                     })
                     .child(div().flex_1())
-                    .child(tool("cai-dat-tab", icon::GEAR, "Cài đặt agent").on_click(cx.listener(
+                    .child(tool("cai-dat-tab", icon::GEAR, t!("Install agents")).on_click(cx.listener(
                         |this, _, w, cx| {
                             this.open_settings_at(Section::Agent, w, cx);
                         },
@@ -181,16 +182,16 @@ impl TabMenu {
             }
             Item::Url(url) => (
                 glyph(icon::GLOBE, tokens::dim()).into_any_element(),
-                format!("Mở {url}"),
+                t!("Open {url}"),
                 Some("Chrome".into()),
             ),
             Item::Run(line) => (
                 glyph(icon::TERMINAL, tokens::dim()).into_any_element(),
-                format!("Chạy {line}"),
-                Some("tab mới".into()),
+                t!("Run {line}"),
+                Some(t!("new tab").into()),
             ),
             Item::Settings => {
-                (glyph(icon::GEAR, tokens::dim()).into_any_element(), "Cài đặt agent…".into(), None)
+                (glyph(icon::GEAR, tokens::dim()).into_any_element(), t!("Install agents…").into(), None)
             }
         };
         let go = item.clone();
@@ -209,12 +210,12 @@ impl TabMenu {
         let row = if let Item::Session(session) = item { Root::liftable(row, session, cx) } else { row };
         row.on_mouse_move(cx.listener(move |this, _, _, cx| this.tab_menu_hover(i, cx)))
             .when(chat, |d| {
-                d.child(icon_button(format!("chat-{i}"), icon::CHAT, "Mở bằng chat").on_click(cx.listener(
-                    move |this, _, window, cx| {
+                d.child(icon_button(format!("chat-{i}"), icon::CHAT, t!("Open in chat")).on_click(
+                    cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.tab_menu_chat(&by_chat, window, cx);
-                    },
-                )))
+                    }),
+                ))
             })
             .when_some(agent, |d, (kind, account)| {
                 d.child(quiet_icon_button(format!("them-{i}"), icon::CHEVRON).on_click(cx.listener(
@@ -229,7 +230,8 @@ impl TabMenu {
 
     fn render_side(&self, side: &Side, cx: &mut Context<Root>) -> Stateful<Div> {
         let mut models = div().id("model").flex().flex_col().p_1().max_h(px(220.)).overflow_y_scroll();
-        let names = std::iter::once("Mặc định".to_owned()).chain(side.models.iter().map(|m| m.label.clone()));
+        let names =
+            std::iter::once(t!("Default").to_owned()).chain(side.models.iter().map(|m| m.label.clone()));
         for (i, name) in names.enumerate() {
             let here = side.model == i.checked_sub(1);
             models = models.child(
@@ -242,7 +244,7 @@ impl TabMenu {
         if !efforts.is_empty() {
             for (i, level) in std::iter::once(None).chain(efforts.into_iter().map(Some)).enumerate() {
                 let here = side.effort == level;
-                let name = level.as_deref().map_or("Mặc định".to_owned(), effort_name);
+                let name = level.as_deref().map_or(t!("Default").to_owned(), effort_name);
                 levels = levels.child(
                     chip(("muc-nghi", i), name, here)
                         .text_xs()
@@ -260,12 +262,12 @@ impl TabMenu {
                         .flex()
                         .gap_2()
                         .child(
-                            button("chay-agent", "Mở terminal", Some(tokens::accent()))
+                            button("chay-agent", t!("Open terminal"), Some(tokens::accent()))
                                 .flex_1()
                                 .on_click(cx.listener(|this, _, window, cx| this.launch_side(window, cx))),
                         )
                         .child(
-                            button("chat-agent", "Mở chat", None)
+                            button("chat-agent", t!("Open chat"), None)
                                 .flex_1()
                                 .on_click(cx.listener(|this, _, window, cx| this.chat_side(window, cx))),
                         ),
@@ -282,12 +284,12 @@ pub(super) fn session_hint(session: &Session) -> String {
 
 fn effort_name(level: &str) -> String {
     match level {
-        "minimal" => "Rất thấp".into(),
-        "low" => "Thấp".into(),
-        "medium" => "Vừa".into(),
-        "high" => "Cao".into(),
-        "xhigh" => "Rất cao".into(),
-        "max" => "Tối đa".into(),
+        "minimal" => t!("Very low").into(),
+        "low" => t!("Low").into(),
+        "medium" => t!("Medium").into(),
+        "high" => t!("High").into(),
+        "xhigh" => t!("Very high").into(),
+        "max" => t!("Maximum").into(),
         other => other.into(),
     }
 }

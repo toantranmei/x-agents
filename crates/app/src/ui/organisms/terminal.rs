@@ -1012,7 +1012,7 @@ impl Element for TermElement {
                 if !same {
                     spans.push(Span { col, row, text: String::new(), run });
                 }
-                let span = spans.last_mut().expect("vừa thêm");
+                let span = spans.last_mut().expect("just added");
                 span.text.push(if c.c == '\t' { ' ' } else { c.c });
                 span.text.extend(c.zerowidth().unwrap_or_default());
                 span.run.len = span.text.len();

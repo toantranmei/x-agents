@@ -182,7 +182,7 @@ fn talks_survives_a_crash_and_remembers() {
         matches!(&c.items.last().unwrap().part, Part::Note { .. }) && c.info.phase == Phase::Idle
     });
     let Part::Note { text, .. } = &chat.copy.items.last().unwrap().part else { panic!() };
-    assert!(text.contains("mã 3") && text.contains("hết bộ nhớ"), "{text}");
+    assert!(text.contains("code 3") && text.contains("hết bộ nhớ"), "{text}");
     let lost = chat.copy.items.iter().find_map(|i| match &i.part {
         Part::User { text, state: Sent::Failed(_), key, .. } if text == "chết đi" => Some(key.clone()),
         _ => None,
@@ -242,7 +242,7 @@ fn your_own_commands_run_beside_the_agent() {
     chat.until("lệnh hỏng", ended(Ran::Failed));
     let Part::Tool(tool) = &chat.copy.items[0].part else { panic!() };
     assert!(
-        tool.output.contains("/du-an\nlỗi-ra-đây\n") && tool.output.ends_with("[mã thoát 1]"),
+        tool.output.contains("/du-an\nlỗi-ra-đây\n") && tool.output.ends_with("[exit code 1]"),
         "{tool:?}"
     );
     assert!(!chat.copy.info.live, "lệnh của bạn không cần bật agent");
@@ -283,7 +283,7 @@ fn a_missing_program_says_so() {
     else {
         panic!()
     };
-    assert!(text.contains("Không tìm thấy lệnh") && fix.is_none(), "{text}");
+    assert!(text.contains("was not found on this machine") && fix.is_none(), "{text}");
 }
 
 fn real(name: &str) -> Option<String> {
@@ -368,7 +368,7 @@ fn rewinding(kind: Kind, command: &str) {
     });
     let known = ask(&mut chat, "nhắc lại đi");
     assert!(
-        known.contains("quả-xoài") && known.contains("mã thoát 3") && !known.contains("câu một"),
+        known.contains("quả-xoài") && known.contains("exit code 3") && !known.contains("câu một"),
         "{known}"
     );
     let mine = asked_by_me(&chat.copy);

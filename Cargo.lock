@@ -3987,7 +3987,7 @@ dependencies = [
 
 [[package]]
 name = "may-nha"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "openh264",
  "png 0.18.1",
@@ -3996,6 +3996,7 @@ dependencies = [
  "windows 0.62.2",
  "windows-sys 0.61.2",
  "x-agents-core",
+ "x-agents-lang",
  "x-agents-meet",
  "x-agents-update",
 ]
@@ -9212,7 +9213,7 @@ dependencies = [
 
 [[package]]
 name = "x-agents-app"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "alacritty_terminal",
  "async-channel",
@@ -9259,6 +9260,7 @@ dependencies = [
  "windows 0.62.2",
  "windows-registry 0.6.1",
  "x-agents-core",
+ "x-agents-lang",
  "x-agents-link",
  "x-agents-meet",
  "x-agents-update",
@@ -9266,13 +9268,14 @@ dependencies = [
 
 [[package]]
 name = "x-agents-cli"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "base64 0.22.1",
  "libc",
  "serde_json",
  "windows-sys 0.61.2",
  "x-agents-core",
+ "x-agents-lang",
  "x-agents-link",
  "x-agents-pty",
  "x-agents-update",
@@ -9280,7 +9283,7 @@ dependencies = [
 
 [[package]]
 name = "x-agents-core"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "alacritty_terminal",
  "base64 0.22.1",
@@ -9297,12 +9300,31 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "windows-sys 0.61.2",
+ "x-agents-lang",
  "x-agents-pty",
 ]
 
 [[package]]
+name = "x-agents-lang"
+version = "0.1.4"
+dependencies = [
+ "serde_json",
+ "x-agents-lang-macros",
+]
+
+[[package]]
+name = "x-agents-lang-macros"
+version = "0.1.4"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde_json",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "x-agents-link"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "quinn",
  "rcgen",
@@ -9310,11 +9332,12 @@ dependencies = [
  "rustls",
  "tokio",
  "x-agents-core",
+ "x-agents-lang",
 ]
 
 [[package]]
 name = "x-agents-meet"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "bytes",
  "iroh",
@@ -9326,11 +9349,12 @@ dependencies = [
  "tokio",
  "unsafe-libopus",
  "x-agents-core",
+ "x-agents-lang",
 ]
 
 [[package]]
 name = "x-agents-pty"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "libc",
  "serde",
@@ -9338,15 +9362,16 @@ dependencies = [
 
 [[package]]
 name = "x-agents-setup"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "windows-sys 0.61.2",
+ "x-agents-lang",
  "x-agents-update",
 ]
 
 [[package]]
 name = "x-agents-update"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "bidiff",
  "bipatch",
@@ -9359,6 +9384,7 @@ dependencies = [
  "sha2 0.11.3",
  "ureq",
  "x-agents-core",
+ "x-agents-lang",
  "zip",
  "zstd",
 ]

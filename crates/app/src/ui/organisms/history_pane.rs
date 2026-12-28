@@ -18,6 +18,7 @@ use std::time::Duration;
 use x_agents_core::client::Client;
 use x_agents_core::history::{Detail, Entry, PAGE};
 use x_agents_core::proto::{Change, Reply, Request};
+use x_agents_lang::t;
 
 pub enum HistoryEvent {
     /// Bấm chuột phải vào một commit.
@@ -386,7 +387,7 @@ impl Render for HistoryPane {
         if self.entries.is_empty() {
             let text = match (&self.error, self.loaded) {
                 (Some(e), _) => e.clone(),
-                (None, true) => "Chưa có commit nào.".into(),
+                (None, true) => t!("No commits yet.").into(),
                 (None, false) => String::new(),
             };
             let empty = div().size_full().flex().items_center().justify_center().p_4();
@@ -404,7 +405,7 @@ impl Render for HistoryPane {
         let files: Vec<_> = changes.iter().take(MOST).enumerate().map(|(i, c)| self.file(i, c, cx)).collect();
         let left = changes.len().saturating_sub(MOST);
         let title = match &self.file {
-            Some(file) => format!("Các lần sửa {file}"),
+            Some(file) => t!("History of {file}"),
             None => "Commit".into(),
         };
         let caption = |text: String| {
@@ -459,7 +460,7 @@ impl Render for HistoryPane {
                                     .pb_2()
                                     .children(files)
                                     .when(left > 0, |d| {
-                                        d.child(note(format!("và {left} file nữa")).px_2().text_xs())
+                                        d.child(note(t!("and {left} more files")).px_2().text_xs())
                                     }),
                             ),
                     ),

@@ -1,13 +1,16 @@
 //! Máy này cho máy khác nối vào: trạng thái của dịch vụ, và việc bật tắt nó.
 
 use super::*;
-use may_nha::control::{self, Deed, State};
+#[cfg(windows)]
+pub(crate) use may_nha::control::{self, Deed, State};
+#[cfg(unix)]
+pub(crate) use x_agents_meet::control::{self, Deed, State};
 
-/// Phần "Máy này" của trang Cài đặt. Bỏ đi thì thôi hỏi dịch vụ.
+/// Phần cho máy khác nối vào, trong trang Cài đặt. Bỏ đi thì thôi hỏi dịch vụ.
 pub(crate) struct Home {
     /// `None` là chưa hỏi xong lần đầu.
     pub state: Option<State>,
-    /// Đang chờ hộp hỏi quyền của Windows.
+    /// Đang chờ làm xong, hoặc chờ hộp hỏi quyền của Windows.
     pub asking: bool,
     pub error: Option<String>,
     pub copied: bool,

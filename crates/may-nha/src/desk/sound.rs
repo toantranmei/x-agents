@@ -16,7 +16,7 @@ pub fn listen(link: &Link, on: &dyn Fn() -> bool) {
         if let Err(e) = record(link, on) {
             let why = e.to_string();
             if why != last {
-                crate::log(&format!("âm thanh: {why}"));
+                crate::log(&format!("audio: {why}"));
                 last = why;
             }
         }

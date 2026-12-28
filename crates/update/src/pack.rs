@@ -5,6 +5,7 @@ use crate::{LATEST, Res, at, fail, patch};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+use x_agents_lang::t;
 
 /// Một bản đã phát hành: tờ khai và các file nén của nó, đã tải về một thư mục.
 struct Before {
@@ -104,7 +105,14 @@ pub fn pack(
                     patch::apply(&old_bytes, &made, bytes.len() as u64, &sha256)?;
                     Ok(made)
                 })?;
-                println!("  {system} {name}: vá {} KB thay vì {} KB", asset.size / 1024, whole.size / 1024);
+                println!(
+                    "{}",
+                    t!(
+                        "  {system} {name}: patch {} KB instead of {} KB",
+                        asset.size / 1024,
+                        whole.size / 1024
+                    )
+                );
                 patches.insert(old_piece.sha256.clone(), asset);
             }
             pieces.push(Piece {

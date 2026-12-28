@@ -6,6 +6,7 @@ use crate::ui::tokens;
 use crate::ui::tokens::{px, text_px};
 use std::rc::Rc;
 use x_agents_core::chat::{Does, Fix, Ran, What};
+use x_agents_lang::t;
 
 /// Bản thay đổi dài hơn thế này thì hiện phần đầu, bấm mới hiện hết.
 const SHORT_DIFF: usize = 14;
@@ -23,11 +24,10 @@ impl ChatPane {
                 .justify_center()
                 .gap_3()
                 .child(agent_mark(kind, 32.))
-                .child(format!("Bạn muốn {} làm gì?", kind.label()))
+                .child(t!("What do you want {} to do?", kind.label()))
                 .child(
-                    note(
-                        "Gõ / để xem lệnh, @ để nhắc tới file, ! để tự chạy lệnh, dán hoặc thả ảnh vào đây.",
-                    )
+                    note(t!("Type / for commands, @ to mention a file, ! to run a command \
+                         yourself, or paste or drop images here."))
                     .text_xs(),
                 )
                 .into_any_element();
@@ -46,7 +46,7 @@ impl ChatPane {
         if self.list.is_following_tail() || self.list.is_scrolled_to_end() != Some(false) {
             return None;
         }
-        let label = if self.busy() { "Có tin mới bên dưới" } else { "Xuống cuối" };
+        let label = if self.busy() { t!("New messages below") } else { t!("Jump to the end") };
         let button = div()
             .id("x-agents-cuoi")
             .px_3()
@@ -152,9 +152,9 @@ impl ChatPane {
             Part::Think { text, done, secs } => {
                 let open = self.open.contains(&id);
                 let label = match (done, secs) {
-                    (false, _) => "Đang nghĩ…".to_owned(),
-                    (true, 0..=1) => "Đã nghĩ".to_owned(),
-                    (true, s) => format!("Đã nghĩ {}", talk::length(s.into())),
+                    (false, _) => t!("Thinking…").to_owned(),
+                    (true, 0..=1) => t!("Thought").to_owned(),
+                    (true, s) => t!("Thought for {}", talk::length(s.into())),
                 };
                 let some = !text.trim().is_empty();
                 div()
@@ -180,7 +180,7 @@ impl ChatPane {
                     What::Questions(all) => {
                         (icon::ASK, all.iter().map(|q| q.text.as_str()).collect::<Vec<_>>().join(" · "), None)
                     }
-                    What::Plan(plan) => (icon::NOTE, "Kế hoạch".to_owned(), Some(plan)),
+                    What::Plan(plan) => (icon::NOTE, t!("The plan").to_owned(), Some(plan)),
                 };
                 let open = self.open.contains(&id);
                 let line = fold_line(("hoi", id), body.is_some().then_some(open))
@@ -203,11 +203,11 @@ impl ChatPane {
                 let after = self.copy.items.partition_point(|i| i.id <= id);
                 let last = !self.copy.items[after..].iter().any(|i| matches!(i.part, Part::User { .. }));
                 let button = fix.filter(|_| last && !self.busy()).map(|fix| match fix {
-                    Fix::Retry => button(("thu-lai", id), "Thử lại", None)
+                    Fix::Retry => button(("thu-lai", id), t!("Try again"), None)
                         .on_click(cx.listener(|this, _, _, cx| this.act(Act::Again(None), cx))),
-                    Fix::SignIn => button(("dang-nhap", id), "Đăng nhập trong terminal", None)
+                    Fix::SignIn => button(("dang-nhap", id), t!("Sign in from a terminal"), None)
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::SignIn))),
-                    Fix::Open => button(("mo-agent", id), "Mở trong terminal", None)
+                    Fix::Open => button(("mo-agent", id), t!("Open in terminal"), None)
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::OpenAgent))),
                 });
                 talk_note(tone, text).children(button.map(|b| b.flex_none())).into_any_element()
@@ -215,20 +215,20 @@ impl ChatPane {
             Part::End { secs, tokens: count, cost, stopped } => {
                 let mut parts = Vec::new();
                 if stopped {
-                    parts.push("Bạn đã dừng".to_owned());
+                    parts.push(t!("You stopped it").to_owned());
                 }
                 if secs > 0 {
                     parts.push(talk::length(secs.into()));
                 }
                 if count > 0 {
-                    parts.push(format!("{} token viết ra", talk::short(count)));
+                    parts.push(t!("{} tokens written", talk::short(count)));
                 }
                 if cost >= 0.005 {
                     parts.push(format!("${cost:.2}"));
                 }
                 let answer = talk::answer(&self.copy.items, id);
                 let copy = (!answer.is_empty()).then(|| {
-                    icon_button(format!("chep-cau-{id}"), icon::COPY, "Chép câu trả lời").on_click(
+                    icon_button(format!("chep-cau-{id}"), icon::COPY, t!("Copy answer")).on_click(
                         move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(answer.clone()));
                         },
@@ -269,7 +269,7 @@ impl ChatPane {
                 Some(image) => {
                     img(image).max_w(px(260.)).max_h(px(200.)).rounded(tokens::radius()).into_any_element()
                 }
-                None => note("[ảnh]").into_any_element(),
+                None => note(t!("[image]")).into_any_element(),
             })
             .collect();
         let empty =
@@ -285,16 +285,16 @@ impl ChatPane {
                     (key, |id: &'static str, label: &'static str| chip((id, id.len()), label, false));
                 Some(
                     note(if self.copy.info.phase == Phase::Starting {
-                        "Đang gửi…"
+                        t!("Sending…")
                     } else {
-                        "Đang chờ agent đọc"
+                        t!("Waiting for the agent to read it")
                     })
                     .when(can_take && self.copy.info.phase != Phase::Starting, |d| {
-                        d.child(small("doc-ngay", "Đọc ngay").on_click(
+                        d.child(small("doc-ngay", t!("Read now")).on_click(
                             cx.listener(move |this, _, _, cx| this.act(Act::Hurry(hurry.clone()), cx)),
                         ))
                         .child(
-                            small("rut-lai", "Rút lại")
+                            small("rut-lai", t!("Take back"))
                                 .on_click(cx.listener(move |this, _, _, cx| this.take_back(id, cx))),
                         )
                     }),
@@ -303,7 +303,7 @@ impl ChatPane {
             Sent::Failed(why) => {
                 let again = key;
                 Some(error(why.clone()).child(
-                    chip("gui-lai", "Gửi lại", false).text_color(tokens::text()).on_click(
+                    chip("gui-lai", t!("Send again"), false).text_color(tokens::text()).on_click(
                         cx.listener(move |this, _, _, cx| this.act(Act::Again(Some(again.clone())), cx)),
                     ),
                 ))
@@ -311,7 +311,7 @@ impl ChatPane {
             _ => None,
         };
         let back = self.can_rewind(id).map(|back| {
-            icon_button(format!("ve-cau-{id}"), icon::UNDO, "Quay lại câu này")
+            icon_button(format!("ve-cau-{id}"), icon::UNDO, t!("Go back to this message"))
                 .flex_none()
                 .invisible()
                 .group_hover("cau-gui", |s| s.visible())
@@ -353,12 +353,12 @@ impl ChatPane {
             matches!(tool.kind, Does::Edit | Does::Read) && !tool.title.contains(", "),
             |d| {
                 let path = tool.title.clone();
-                d.child(icon_button(format!("mo-{id}"), icon::EXTERNAL, "Mở file").on_click(cx.listener(
-                    move |_, _, _, cx| {
+                d.child(icon_button(format!("mo-{id}"), icon::EXTERNAL, t!("Open file")).on_click(
+                    cx.listener(move |_, _, _, cx| {
                         cx.stop_propagation();
                         cx.emit(ChatEvent::OpenPath(path.clone()));
-                    },
-                )))
+                    }),
+                ))
             },
         );
         let line = if has { line.on_click(toggle) } else { line };
@@ -369,7 +369,7 @@ impl ChatPane {
                 let most = if wide || all <= SHORT_DIFF + 4 { LONG_DIFF } else { SHORT_DIFF };
                 let rest = all.saturating_sub(most);
                 div().pl(px(12.)).pt_1().child(diff_box(code, most)).when(rest > 0 && !wide, |d| {
-                    d.child(chip(("het", id), format!("Xem thêm {rest} dòng"), false).text_xs().on_click(
+                    d.child(chip(("het", id), t!("Show {rest} more lines"), false).text_xs().on_click(
                         cx.listener(move |this, _, _, cx| {
                             this.open.insert(id | WIDE);
                             this.list.pause_following_tail();
@@ -386,7 +386,7 @@ impl ChatPane {
                     opened()
                         .text_size(text_px(12.))
                         .when(tool.steps.len() > 40, |d| {
-                            d.child(note(format!("… {} việc trước đó", tool.steps.len() - 40)).text_xs())
+                            d.child(note(t!("… {} earlier steps", tool.steps.len() - 40)).text_xs())
                         })
                         .children(steps)
                         .children(self.prose(id, 0, cx).into_iter().map(|b| {

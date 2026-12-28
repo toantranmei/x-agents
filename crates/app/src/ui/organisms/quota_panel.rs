@@ -10,6 +10,7 @@ use crate::ui::tokens::px;
 use gpui::{prelude::*, *};
 use x_agents_core::status::now;
 use x_agents_core::usage::Account;
+use x_agents_lang::t;
 
 impl Root {
     pub(crate) fn render_quota(&self, panel: &QuotaPanel, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -46,14 +47,14 @@ impl Root {
                         .items_center()
                         .border_b_1()
                         .border_color(tokens::soft_line())
-                        .child(strong("Hạn mức").flex_1())
-                        .when(panel.busy, |d| d.child(note("đang hỏi Codex…").text_xs().pr_1()))
-                        .child(icon_button("hoi-han-muc", icon::RELOAD, "Hỏi lại").on_click(cx.listener(
-                            move |this, _, w, cx| {
+                        .child(strong(t!("Usage limits")).flex_1())
+                        .when(panel.busy, |d| d.child(note(t!("asking Codex…")).text_xs().pr_1()))
+                        .child(icon_button("hoi-han-muc", icon::RELOAD, t!("Ask again")).on_click(
+                            cx.listener(move |this, _, w, cx| {
                                 this.ask_usage(machine, w, cx);
                                 this.ask_codex(machine, true, w, cx);
-                            },
-                        ))),
+                            }),
+                        )),
                 )
                 .child(
                     div()
@@ -82,7 +83,7 @@ impl Root {
         let low = spans.iter().any(|s| s.used >= 0.9);
         let kind = x_agents_core::agents::KINDS.into_iter().find(|k| k.name() == account.kind);
         let armed = panel.arming.as_ref().is_some_and(|(k, h)| *k == account.kind && *h == account.home);
-        let old = format!("số liệu {} trước", ago(account.at)).replace("vừa xong trước", "vừa xong");
+        let old = t!("figures from {} ago", ago(account.at)).replace(t!("just now"), t!("just now"));
         let head = div()
             .flex()
             .items_center()
@@ -91,7 +92,7 @@ impl Root {
             .child(strong(self.account_name(panel.machine, account)).min_w_0().truncate())
             .when(here, |d| {
                 let tag = div().px_1p5().rounded(tokens::radius_small()).bg(tokens::chosen()).text_xs();
-                d.child(tag.child("đang dùng"))
+                d.child(tag.child(t!("in use")))
             })
             .child(div().flex_1())
             .child(note(old).text_xs());
@@ -119,17 +120,17 @@ impl Root {
         let claude = account.kind == "claude";
         let text = match &account.refills {
             Some(r) if r.count > 0 => {
-                let until = r.until.map(|t| format!(", dùng trước {} nữa", crate::root::side::until(t)));
-                format!("Có {} lượt nạp lại{}", r.count, until.unwrap_or_default())
+                let until = r.until.map(|t| t!(", use within {}", crate::root::side::until(t)));
+                t!("{} limit resets available{}", r.count, until.unwrap_or_default())
             }
-            Some(_) => return Some(div().child(note("Không có lượt nạp lại nào").text_xs())),
-            None if claude => "Lượt nạp lại, nếu có, do Claude giữ".into(),
+            Some(_) => return Some(div().child(note(t!("No limit resets available")).text_xs())),
+            None if claude => t!("Claude keeps any limit resets itself").into(),
             None => return None,
         };
         let label = match (armed, claude) {
-            (true, _) => "Bấm lần nữa để dùng",
-            (_, true) => "Nạp lại…",
-            _ => "Dùng 1 lượt…",
+            (true, _) => t!("Press again to use it"),
+            (_, true) => t!("Reset…"),
+            _ => t!("Use 1 reset…"),
         };
         let own = account.clone();
         let main = (armed || low).then(tokens::accent);

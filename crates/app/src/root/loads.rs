@@ -2,6 +2,7 @@
 
 use super::*;
 use x_agents_core::load::{Cost, Load, PlaceLoad, Program};
+use x_agents_lang::t;
 
 const CALM: Duration = Duration::from_secs(15);
 const CLOSE: Duration = Duration::from_secs(2);
@@ -91,7 +92,7 @@ fn sessions<'a>(place: &'a PlaceLoad, by: By, title: &dyn Fn(TermId) -> String) 
                 let name = p.term.map_or_else(|| p.name.clone(), title);
                 let (cost, ports) = (Cost::default(), Vec::new());
                 all.push(Session { term: p.term, name, cost, ports, lead: p, inner: None });
-                all.last_mut().expect("vừa thêm")
+                all.last_mut().expect("just added")
             }
         };
         if p.root {
@@ -137,9 +138,9 @@ pub(crate) fn groups<'a>(
         let group = match all.iter_mut().find(same) {
             Some(group) => group,
             None => {
-                let name = project.map_or_else(|| "Nơi khác".to_owned(), |p| p.name.clone());
+                let name = project.map_or_else(|| t!("Elsewhere").to_owned(), |p| p.name.clone());
                 all.push(Group { project, name, cost: Cost::default(), spots: Vec::new() });
-                all.last_mut().expect("vừa thêm")
+                all.last_mut().expect("just added")
             }
         };
         group.cost.add(place.cpu, place.memory);
@@ -343,8 +344,8 @@ mod tests {
             let all = groups(&load, &projects, by, &title);
             all.iter().map(|g: &Group| g.name.clone()).collect::<Vec<_>>()
         };
-        assert_eq!(names(By::Memory), ["nang", "a-nhe", "Nơi khác"]);
-        assert_eq!(names(By::Name), ["a-nhe", "nang", "Nơi khác"]);
+        assert_eq!(names(By::Memory), ["nang", "a-nhe", "Elsewhere"]);
+        assert_eq!(names(By::Name), ["a-nhe", "nang", "Elsewhere"]);
         let all = groups(&load, &projects, By::Memory, &title);
         let spot = &all[0].spots[0];
         assert_eq!(spot.name, "login");

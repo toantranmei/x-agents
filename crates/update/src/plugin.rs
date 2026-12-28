@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use x_agents_core::paths::Paths;
 use x_agents_core::plugin::record;
 pub use x_agents_core::plugin::{BROWSER, Installed, installed};
+use x_agents_lang::t;
 
 /// Tên danh sách ở nơi phát hành.
 pub const SHELF: &str = "plugins.json";
@@ -95,7 +96,7 @@ pub fn own_files(folder: &str) -> Files {
 /// Danh sách nằm trong app.
 pub fn built_in() -> Shelf {
     let mut shelf: Shelf =
-        serde_json::from_str(include_str!("../../../plugins/plugins.json")).expect("plugins.json hợp lệ");
+        serde_json::from_str(include_str!("../../../plugins/plugins.json")).expect("valid plugins.json");
     for part in shelf.plugins.iter_mut().flat_map(|p| p.systems.values_mut()).flat_map(|b| &mut b.parts) {
         if let Some(folder) = part.from.strip_prefix("own:") {
             let body = serde_json::to_vec(&own_files(folder)).unwrap_or_default();
@@ -123,9 +124,9 @@ impl Shelf {
 pub fn offers(app: &str, ask: bool) -> Vec<Offer> {
     let mut all = built_in().plugins;
     let far = || -> Res<Shelf> {
-        let key = key().ok_or("Chưa có khoá phát hành.")?;
+        let key = key().ok_or(t!("There is no release key."))?;
         let url = format!("{}/latest/download/{SHELF}", base()?);
-        let sealed = get(&agent(), &url, 1 << 20, |_| {})?.ok_or("Chưa có danh sách.")?;
+        let sealed = get(&agent(), &url, 1 << 20, |_| {})?.ok_or(t!("There is no list yet."))?;
         Shelf::open(&sealed, &key)
     };
     if ask && let Ok(far) = far() {
@@ -143,7 +144,7 @@ pub fn offers(app: &str, ask: bool) -> Vec<Offer> {
 
 impl Offer {
     fn build(&self) -> Res<&Build> {
-        self.systems.get(system()).ok_or_else(|| format!("{} chưa có cho hệ máy này.", self.name))
+        self.systems.get(system()).ok_or_else(|| t!("{} is not available for this system yet.", self.name))
     }
 
     /// Còn phải tải bao nhiêu, khi đã trừ những phần có sẵn.
@@ -284,7 +285,7 @@ fn inside(name: &str) -> bool {
 fn write_files(files: &Files, to: &Path) -> Res<()> {
     for (name, body) in files {
         if !inside(name) {
-            return Err(format!("Plugin có đường dẫn lạ: {name}"));
+            return Err(t!("The plugin has an unexpected path: {name}"));
         }
         fs::write(to.join(name), body).map_err(at(&to.join(name)))?;
     }
@@ -296,7 +297,7 @@ fn unzip(file: &Path, to: &Path) -> Res<()> {
     let mut zip = zip::ZipArchive::new(from).map_err(fail)?;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(fail)?;
-        let name = entry.enclosed_name().ok_or("Gói có đường dẫn lạ.")?;
+        let name = entry.enclosed_name().ok_or(t!("The package has an unexpected path."))?;
         let path = to.join(&name);
         if entry.is_dir() {
             fs::create_dir_all(&path).map_err(at(&path))?;
@@ -323,7 +324,7 @@ fn unzip(file: &Path, to: &Path) -> Res<()> {
                 level >= 0
             });
             if !safe {
-                return Err("Gói có đường tắt dẫn ra ngoài.".into());
+                return Err(t!("The package has a link that leads outside.").into());
             }
             std::os::unix::fs::symlink(&link, &path).map_err(at(&path))?;
             continue;
@@ -377,7 +378,7 @@ mod tests {
         };
         Offer {
             id: "thu".into(),
-            name: "Thử".into(),
+            name: "Try".into(),
             summary: String::new(),
             version: version.into(),
             needs: "0.1.0".into(),
@@ -403,7 +404,10 @@ mod tests {
         assert_eq!(now.before.as_ref().unwrap().version, "1.1.0");
         assert!(offer("1.3.0").is_fresher_than(&now) && !offer("1.2.0").is_fresher_than(&now));
         let bad = Installed { bad: Some("1.3.0".into()), ..now };
-        assert!(!offer("1.3.0").is_fresher_than(&bad), "bản từng hỏng thì không tự cài lại");
+        assert!(
+            !offer("1.3.0").is_fresher_than(&bad),
+            "a version that failed before is not installed again automatically"
+        );
         fs::create_dir_all(paths.plugin_data("thu")).unwrap();
         remove(&paths, "thu", false).unwrap();
         assert!(count() == 0 && paths.plugin_data("thu").is_dir());

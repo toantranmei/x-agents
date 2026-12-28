@@ -5,6 +5,7 @@ use crate::ui::atoms::{glyph, icon, strong};
 use crate::ui::tokens;
 use crate::ui::tokens::px;
 use gpui::{prelude::*, *};
+use x_agents_lang::t;
 
 fn bar(width: f32, tint: u32) -> Div {
     div().flex_none().h(px(4.)).w(relative(width)).rounded_full().bg(rgb(tint))
@@ -95,7 +96,7 @@ pub fn theme_card(themes: &[&Theme], name: &'static str, chosen: bool) -> Statef
 
 /// Ô lớn cho bộ khuyên dùng.
 pub fn theme_banner(t: &Theme, chosen: bool) -> Stateful<Div> {
-    frame(t.name, chosen)
+    frame((t.name)(), chosen)
         .flex()
         .child(div().flex_none().w(relative(0.46)).min_h(px(132.)).child(window(t, [true, true, false])))
         .child(
@@ -108,11 +109,23 @@ pub fn theme_banner(t: &Theme, chosen: bool) -> Stateful<Div> {
                 .flex_col()
                 .justify_center()
                 .gap_1()
-                .child(title(t.name, chosen).child(
-                    div().px_1p5().rounded(tokens::radius_small()).text_xs().bg(rgb(t.accent)).text_color(rgb(t.side)).child("Khuyên dùng"),
-                ))
-                .child(div().text_xs().text_color(tokens::dim()).child(
-                    "Nền xanh sơn máy, chữ màu giấy cũ, tương phản vừa phải. Hợp phòng tối hoặc ánh sáng vừa; phòng nhiều nắng thì chọn Sáng.",
-                )),
+                .child(
+                    title((t.name)(), chosen).child(
+                        div()
+                            .px_1p5()
+                            .rounded(tokens::radius_small())
+                            .text_xs()
+                            .bg(rgb(t.accent))
+                            .text_color(rgb(t.side))
+                            .child(t!("Recommended")),
+                    ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(tokens::dim())
+                        .child(t!("Machine-paint green with aged-paper text and moderate contrast. \
+                     Suits dark or medium-lit rooms; in bright rooms choose Light.")),
+                ),
         )
 }

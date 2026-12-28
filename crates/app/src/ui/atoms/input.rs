@@ -96,6 +96,10 @@ pub fn bindings() -> Vec<KeyBinding> {
 }
 
 impl TextInput {
+    pub fn set_placeholder(&mut self, text: impl Into<SharedString>) {
+        self.placeholder = text.into();
+    }
+
     pub fn new(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
         Self {
             focus: cx.focus_handle(),

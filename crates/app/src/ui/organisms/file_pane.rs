@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use x_agents_core::client::Client;
 use x_agents_core::scope::{machine_of_path, plain};
+use x_agents_lang::t;
 
 pub enum FileEvent {
     /// Bấm liên kết tới file khác.
@@ -178,7 +179,7 @@ impl FilePane {
             focus: cx.focus_handle(),
             path,
             client,
-            content: Content::Note("Đang mở…".into()),
+            content: Content::Note(t!("Opening…").into()),
             stamp: None,
             images: HashMap::new(),
             inks: CodeInks::new(),
@@ -202,7 +203,7 @@ impl FilePane {
         self.stamp = Some(stamp);
         self.content = match ready {
             Ready::Picture(image) => Content::Picture(image),
-            Ready::Empty => Content::Note("File trống.".into()),
+            Ready::Empty => Content::Note(t!("Empty file.").into()),
             Ready::Other => Content::Other,
             Ready::Text(code) => {
                 self.show_code(code, cx);
@@ -386,7 +387,7 @@ impl FilePane {
                 let _ = this.update(cx, |_, cx| cx.emit(FileEvent::Say(text)));
             };
             let name = path.file_name().unwrap_or_default().to_owned();
-            say(format!("Đang tải {} về máy này…", name.to_string_lossy()), cx);
+            say(t!("Downloading {} to this machine…", name.to_string_lossy()), cx);
             let read = read_file(&client, &path, None, MOST_DOWNLOAD, |_, _| {}).await;
             let saved = match read {
                 Ok(Some(whole)) => {
@@ -400,7 +401,7 @@ impl FilePane {
             };
             match saved {
                 Ok(to) => {
-                    say(format!("Đã tải về {}", to.display()), cx);
+                    say(t!("Downloaded {}", to.display()), cx);
                     let _ = this.update(cx, |_, cx| cx.open_with_system(&crate::launcher::native(&to)));
                 }
                 Err(e) => say(e, cx),
@@ -418,9 +419,9 @@ impl Render for FilePane {
             Content::Note(text) => middle().child(note(text.clone())).into_any_element(),
             Content::Failed(why) => middle().child(error(why.clone())).into_any_element(),
             Content::Other => middle()
-                .child(note("Không xem trước được loại file này."))
+                .child(note(t!("This type of file cannot be previewed.")))
                 .child(
-                    button("mo-ngoai", "Mở bằng app mặc định", None)
+                    button("mo-ngoai", t!("Open in the default app"), None)
                         .on_click(cx.listener(|this, _, _, cx| this.open_outside(cx))),
                 )
                 .into_any_element(),
@@ -463,7 +464,7 @@ impl Render for FilePane {
                         .map(|t| img(t).max_w(px(720.)).max_h(px(420.)).object_fit(ObjectFit::Contain)),
                 )
                 .child(
-                    button("phat", "Phát bằng trình phát của máy", Some(tokens::accent()))
+                    button("phat", t!("Play in the system player"), Some(tokens::accent()))
                         .on_click(cx.listener(|this, _, _, cx| this.open_outside(cx))),
                 )
                 .into_any_element(),
@@ -497,16 +498,20 @@ impl Render for FilePane {
                     )
                     .when(mark, |d| {
                         d.child(
-                            chip("ma-nguon", if self.source { "Xem bản đẹp" } else { "Xem mã" }, false)
-                                .text_xs()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.source = !this.source;
-                                    cx.notify();
-                                })),
+                            chip(
+                                "ma-nguon",
+                                if self.source { t!("View formatted") } else { t!("View source") },
+                                false,
+                            )
+                            .text_xs()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.source = !this.source;
+                                cx.notify();
+                            })),
                         )
                     })
                     .child(
-                        icon_button("mo-app", icon::EXTERNAL, "Mở bằng app mặc định")
+                        icon_button("mo-app", icon::EXTERNAL, t!("Open in the default app"))
                             .on_click(cx.listener(|this, _, _, cx| this.open_outside(cx))),
                     ),
             )

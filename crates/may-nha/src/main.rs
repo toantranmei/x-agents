@@ -21,12 +21,16 @@ fn main() {
         std::sync::Arc::new(Office(x_agents_core::paths::Paths::at(home)))
             as std::sync::Arc<dyn x_agents_meet::Office>
     });
-    let host =
-        match x_agents_meet::Host::start(x_agents_meet::Book::at(dir), "Máy thử".into(), None, office, || {})
-        {
-            Ok(host) => host,
-            Err(e) => return eprintln!("{e}"),
-        };
+    let host = match x_agents_meet::Host::start(
+        x_agents_meet::Book::at(dir),
+        "Test machine".into(),
+        None,
+        office,
+        || {},
+    ) {
+        Ok(host) => host,
+        Err(e) => return eprintln!("{e}"),
+    };
     let mut last = None;
     loop {
         let view = host.view();

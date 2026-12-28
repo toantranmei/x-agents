@@ -70,7 +70,7 @@ pub fn open(frames: &Frames, tab: &str, on: impl Fn(News) + Send + 'static) -> i
     let (out, end) = (socket.try_clone()?, socket.try_clone()?);
     let closed = Arc::new(AtomicBool::new(false));
     let stop = closed.clone();
-    std::thread::Builder::new().name("hình trình duyệt".into()).spawn(move || {
+    std::thread::Builder::new().name("browser picture".into()).spawn(move || {
         let _ = read(socket, &on);
         if !stop.load(Ordering::Relaxed) {
             on(News::End);

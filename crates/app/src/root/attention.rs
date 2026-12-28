@@ -2,6 +2,7 @@
 
 use super::*;
 use x_agents_core::status::{AgentInfo, State};
+use x_agents_lang::t;
 
 /// Xếp theo mức gấp tăng dần.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -93,9 +94,9 @@ impl Root {
             let tree = self.projects.iter().flat_map(|p| &p.worktrees).find(|w| w.path == place);
             let place = tree.map_or_else(|| folder_name(&place), branch_name);
             let what = match agent.state {
-                State::Waiting => "cần bạn",
-                State::Failed => "dừng vì lỗi",
-                _ => "đã xong",
+                State::Waiting => t!("needs you"),
+                State::Failed => t!("stopped by an error"),
+                _ => t!("is done"),
             };
             let who = self.agent_in(term.id).map_or("Agent", |k| k.label());
             let (title, body) = (format!("{who} {what} · {place}"), agent.note.clone());

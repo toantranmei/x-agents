@@ -7,6 +7,7 @@ use crate::{News, Place, Res, SHEET, at, digest, fail};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+use x_agents_lang::t;
 
 /// Nằm trong thư mục nhà của x-agents.
 const FOLDER: &str = "cap-nhat";
@@ -45,7 +46,7 @@ pub(crate) fn alone(home: &Path) -> Res<fs::File> {
     let path = folder(home)?.join("khoa");
     let file =
         fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).map_err(at(&path))?;
-    file.try_lock().map_err(|_| "Đang có một lượt cập nhật khác.")?;
+    file.try_lock().map_err(|_| t!("Another update is already running."))?;
     Ok(file)
 }
 
@@ -125,7 +126,8 @@ pub fn install(
     };
     let pieces = news.pieces()?;
     if place.is_bundle() {
-        let name = place.root.file_name().ok_or("Chỗ cài lạ")?.to_string_lossy().into_owned();
+        let name =
+            place.root.file_name().ok_or(t!("Unexpected install location"))?.to_string_lossy().into_owned();
         let next = place.root.with_file_name(format!(".{name}.moi"));
         clear(&next);
         for piece in pieces {
@@ -192,8 +194,9 @@ fn prove(next: &Path, pieces: &[crate::Piece], folder: &Path, version: &str) -> 
             Err(e) => e.to_string(),
         };
         let _ = fs::write(folder.join(BAD), version);
-        return Err(format!(
-            "Bản {version} không chạy được trên máy này nên không cài: {} {why}",
+        return Err(t!(
+            "Version {version} does not run on this machine, so it was not installed: \
+             {} {why}",
             piece.path
         ));
     }
@@ -286,7 +289,7 @@ pub fn fine(home: &Path, running: &str) {
 /// Trả lại bản trước, và nhớ đừng cài lại bản này.
 pub fn put_back(home: &Path) -> Res<()> {
     let folder = folder(home)?;
-    let trial = trial(home).ok_or("Không có bản cũ nào để quay về.")?;
+    let trial = trial(home).ok_or(t!("There is no old version to go back to."))?;
     if trial.files.is_empty() {
         exchange(&trial.old, &trial.root)?;
     } else {
@@ -326,7 +329,7 @@ mod tests {
             let done = install(&place, &home, &news(version, &files), b"to khai", |sum| {
                 asked.push(sum.to_owned());
                 let found = files.iter().find(|(_, t)| digest(t.as_bytes()) == sum);
-                found.map(|(_, t)| t.as_bytes().to_vec()).ok_or("không có".into())
+                found.map(|(_, t)| t.as_bytes().to_vec()).ok_or("none".into())
             });
             (done, asked.len())
         };

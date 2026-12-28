@@ -16,6 +16,7 @@ use std::time::Duration;
 use x_agents_core::client::Client;
 use x_agents_core::grep::{Found, Query};
 use x_agents_core::proto::{Reply, Request};
+use x_agents_lang::t;
 
 pub enum SearchEvent {
     /// Đường dẫn tính từ chỗ làm việc, và dòng.
@@ -57,7 +58,7 @@ impl EventEmitter<SearchEvent> for SearchPane {}
 
 impl SearchPane {
     pub fn new(place: PathBuf, client: Arc<Client>, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| TextInput::new("Tìm chữ trong mọi file", cx).bare());
+        let input = cx.new(|cx| TextInput::new(t!("Search all files"), cx).bare());
         let changes = cx.subscribe(&input, |this, input, _: &Changed, cx| {
             this.query.text = input.read(cx).text().to_owned();
             // Đợi tay ngừng một nhịp, để không tìm từng chữ cái đầu.
@@ -230,12 +231,16 @@ impl SearchPane {
         let count: usize = self.found.iter().map(|f| f.spots.len()).sum();
         match (&self.shown, count) {
             (None, _) if self.query.text.is_empty() => String::new(),
-            (None, _) => "Đang tìm…".into(),
-            (_, 0) => "Không thấy chỗ nào.".into(),
+            (None, _) => t!("Searching…").into(),
+            (_, 0) => t!("Nothing found.").into(),
             _ if self.more => {
-                format!("Hơn {count} dòng, đang hiện {} file đầu. Gõ thêm để lọc.", self.found.len())
+                t!(
+                    "More than {count} lines, showing the first {} files. Type more to \
+                 narrow it down.",
+                    self.found.len()
+                )
             }
-            _ => format!("{count} dòng trong {} file", self.found.len()),
+            _ => t!("{count} lines in {} files", self.found.len()),
         }
     }
 }
@@ -271,15 +276,14 @@ impl Render for SearchPane {
                         field_frame(focused)
                             .child(glyph(icon::SEARCH, tokens::dim()))
                             .child(div().flex_1().min_w_0().child(self.input.clone()))
+                            .child(toggle("hoa", "Aa", t!("Match case"), self.query.exact).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.query.exact = !this.query.exact;
+                                    this.look(Duration::ZERO, cx);
+                                }),
+                            ))
                             .child(
-                                toggle("hoa", "Aa", "Phân biệt chữ hoa, chữ thường", self.query.exact)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.query.exact = !this.query.exact;
-                                        this.look(Duration::ZERO, cx);
-                                    })),
-                            )
-                            .child(
-                                toggle("mau", ".*", "Tìm theo biểu thức chính quy", self.query.pattern)
+                                toggle("mau", ".*", t!("Use regular expression"), self.query.pattern)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.query.pattern = !this.query.pattern;
                                         this.look(Duration::ZERO, cx);

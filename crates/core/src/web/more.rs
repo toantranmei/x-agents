@@ -1,6 +1,7 @@
 //! Những việc agent và e2e cần thêm ngoài mở, bấm, gõ: hỏi về phần tử, chuột, cookie, mạng, giả lập máy.
 
 use super::*;
+use x_agents_lang::t;
 
 /// Một thứ trên trang: số trong snapshot, hoặc `#id`, `//xpath`, `text=…`, `label=…`, `role=button Tên`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -24,7 +25,7 @@ impl Item {
     pub(super) fn place(&self) -> Result<(usize, &str), String> {
         let in_frame = self.0.strip_prefix('f').and_then(|s| s.split_once('.'));
         Ok(match in_frame.and_then(|(n, rest)| Some((n.parse::<usize>().ok().filter(|n| *n > 0)?, rest))) {
-            Some((_, "")) => return Err(format!("Thiếu phần tử sau {}", self.0)),
+            Some((_, "")) => return Err(t!("Missing element after {}", self.0)),
             Some(place) => place,
             None => (0, &self.0),
         })
@@ -115,7 +116,7 @@ impl Page {
     }
 
     fn plugin(&self, method: &str, params: Value) -> Result<Value, String> {
-        if self.own { self.call(method, params) } else { Err(NEEDS_PLUGIN.into()) }
+        if self.own { self.call(method, params) } else { Err(needs_plugin().into()) }
     }
 }
 
@@ -129,7 +130,7 @@ impl Browser {
     ) -> Result<Answer, String> {
         let word = |key: &str| args[key].as_str().unwrap_or_default();
         let number = |key: &str| args[key].as_f64();
-        let item = || args["item"].as_str().map(Item::from).ok_or("Thiếu phần tử");
+        let item = || args["item"].as_str().map(Item::from).ok_or(t!("Missing element"));
         let done = |text: &str| Ok(Answer::Text(text.to_owned()));
         let here = || {
             self.settle(aim);
@@ -204,7 +205,7 @@ impl Browser {
                             json!({ "type": "mouseWheel", "x": at.0, "y": at.1, "deltaX": dx, "deltaY": dy });
                         page.call("Input.dispatchMouseEvent", turn)?;
                     }
-                    other => return Err(format!("Không biết việc chuột {other}")),
+                    other => return Err(t!("Unknown mouse action {other}")),
                 }
                 done("done")
             }
@@ -300,7 +301,7 @@ impl Browser {
                     "set" => format!("{kind}.setItem({key}, {value}), 'done'"),
                     "delete" => format!("{kind}.removeItem({key}), 'done'"),
                     "clear" => format!("{kind}.clear(), 'done'"),
-                    other => return Err(format!("Không biết việc {other}")),
+                    other => return Err(t!("Unknown action {other}")),
                 };
                 page.eval(&code, None).map(|v| Answer::Text(string(v)))
             }
@@ -371,7 +372,7 @@ impl Browser {
                 let name = word("name").to_lowercase().replace(' ', "-");
                 let Some((_, width, height, scale, agent)) = DEVICES.iter().find(|d| d.0 == name) else {
                     let known: Vec<_> = DEVICES.iter().map(|d| d.0).collect();
-                    return Err(format!("Không có máy \"{name}\". Có: {}", known.join(", ")));
+                    return Err(t!("There is no device \"{name}\". Available: {}", known.join(", ")));
                 };
                 let size =
                     json!({ "width": width, "height": height, "deviceScaleFactor": scale, "mobile": true });
@@ -421,7 +422,7 @@ impl Browser {
                     }
                 }
             }
-            other => Err(format!("Không biết việc {other}")),
+            other => Err(t!("Unknown action {other}")),
         }
     }
 
@@ -507,7 +508,7 @@ impl Browser {
                 page.call("Network.deleteCookies", json!({ "name": word("name"), "url": url }))?;
                 "done".into()
             }
-            other => return Err(format!("Không biết việc {other}")),
+            other => return Err(t!("Unknown action {other}")),
         }))
     }
 }

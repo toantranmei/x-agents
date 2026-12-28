@@ -17,6 +17,7 @@ use crate::web;
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use x_agents_lang::t;
 
 /// Tăng khi đổi giao thức theo cách bản cũ không hiểu.
 pub const VERSION: u32 = 1;
@@ -73,7 +74,7 @@ pub fn write_frame(out: &mut impl Write, frame: &Frame) -> io::Result<()> {
     };
     let len = body.len() + if id.is_some() { 8 } else { 0 };
     if len > MAX_FRAME {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "khung quá lớn"));
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, t!("the frame is too large")));
     }
     out.write_all(&(len as u32).to_le_bytes())?;
     out.write_all(&[kind])?;
@@ -99,7 +100,7 @@ pub fn read_frame(input: &mut impl Read) -> io::Result<Option<Frame>> {
     input.read_exact(&mut rest)?;
     let len = u32::from_le_bytes([first[0], rest[0], rest[1], rest[2]]) as usize;
     if len > MAX_FRAME {
-        return Err(bad("khung quá lớn"));
+        return Err(bad(t!("the frame is too large")));
     }
     let mut body = vec![0u8; len];
     match rest[3] {
@@ -123,7 +124,7 @@ pub fn read_frame(input: &mut impl Read) -> io::Result<Option<Frame>> {
         }
         KIND_DATA => {
             if len < 8 {
-                return Err(bad("khung dữ liệu quá ngắn"));
+                return Err(bad(t!("the data frame is too short")));
             }
             let mut id = [0u8; 8];
             input.read_exact(&mut id)?;
@@ -131,7 +132,7 @@ pub fn read_frame(input: &mut impl Read) -> io::Result<Option<Frame>> {
             input.read_exact(&mut body)?;
             Ok(Some(Frame::Data(u64::from_le_bytes(id), body)))
         }
-        kind => Err(bad(&format!("loại khung lạ: {kind}"))),
+        kind => Err(bad(&t!("unexpected frame type: {kind}"))),
     }
 }
 

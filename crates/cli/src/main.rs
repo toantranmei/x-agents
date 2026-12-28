@@ -17,43 +17,48 @@ use x_agents_core::paths::Paths;
 use x_agents_core::proto::{Project, Reply, Request, TermId, TermInfo, place_of};
 use x_agents_core::remote::{self, Machine};
 use x_agents_core::status::State;
+use x_agents_lang::t;
 
-const HELP: &str = "\
-x-agents: dự án, worktree và terminal sống lâu
+x_agents_lang::watch!();
 
-  x-agents ls                              dự án, worktree và terminal đang chạy
-  x-agents add <thư mục>                   thêm dự án
-  x-agents forget <dự án>                  bỏ khỏi danh sách (không xoá file)
+fn help() -> &'static str {
+    t!("\
+x-agents: projects, worktrees and long-lived terminals
 
-  x-agents wt new <dự án> <nhánh> [--from <nhánh gốc>]
-  x-agents wt check <dự án> <nhánh|đường dẫn>    xem trước những gì sẽ mất
-  x-agents wt rm <dự án> <nhánh|đường dẫn> [--force]
+  x-agents ls                              projects, worktrees and running terminals
+  x-agents add <folder>                    add a project
+  x-agents forget <project>                remove it from the list (deletes no files)
 
-  x-agents run [-C <thư mục>] [lệnh...]    mở terminal chạy ngầm, in ra số của nó
-  x-agents attach <số>                     vào terminal; Ctrl+\\ để rời ra
-  x-agents text <số> [số dòng]             chữ trong terminal
-  x-agents send <số> <chữ...>              gõ chữ rồi Enter
-  x-agents key <số> <phím>                 gửi một phím: esc, enter, tab, ctrl-c, up, down
-  x-agents close <số>                      dừng và đóng terminal
+  x-agents wt new <project> <branch> [--from <base branch>]
+  x-agents wt check <project> <branch|path>      see what would be lost
+  x-agents wt rm <project> <branch|path> [--force]
 
-  x-agents agent <claude|codex|cursor> [-C <thư mục>] [--model <tên>] [--effort <mức>] <việc>
-                                        giao việc cho agent mới, in ra số terminal của nó
-  x-agents agents                          mọi agent đang mở, mỗi dòng: số, loại, trạng thái,
-                                        số agent con, việc được giao, đang làm gì (cách nhau bằng tab)
-  x-agents wait <số...> [--all] [--timeout <giây>]
-                                        chờ agent xong hoặc cần trả lời
-  x-agents web                             điều khiển trình duyệt, gõ để xem các lệnh con
-  x-agents mcp                             trình duyệt qua MCP, cho agent không có dòng lệnh
-  x-agents guide                           hướng dẫn để đưa cho agent đọc
+  x-agents run [-C <folder>] [command...]  open a background terminal and print its number
+  x-agents attach <number>                 enter a terminal; Ctrl+\\ to leave
+  x-agents text <number> [lines]           text in the terminal
+  x-agents send <number> <text...>         type text, then Enter
+  x-agents key <number> <key>              send one key: esc, enter, tab, ctrl-c, up, down
+  x-agents close <number>                  stop and close the terminal
 
-  x-agents time                            đo xem mở terminal chậm ở đâu
-  x-agents plugin [install|update|remove]  plugin, ví dụ: x-agents plugin install browser
-  x-agents update                          tải và cài bản mới từ nơi phát hành, terminal vẫn sống
-  x-agents upgrade                         thay phần chạy nền bằng bản này, terminal vẫn sống
-  x-agents stop [--force]                  tắt daemon
+  x-agents agent <claude|codex|cursor> [-C <folder>] [--model <name>] [--effort <level>] <task>
+                                        give a task to a new agent and print its terminal number
+  x-agents agents                          every open agent, one per line: number, kind, state,
+                                        subagents, task, current step (separated by tabs)
+  x-agents wait <number...> [--all] [--timeout <seconds>]
+                                        wait until an agent finishes or needs an answer
+  x-agents web                             control the browser; run it to see its commands
+  x-agents mcp                             the browser over MCP, for agents without a shell
+  x-agents guide                           instructions for agents to read
 
-Thêm -M <máy> ngay sau x-agents để làm trên máy khác qua SSH, ví dụ: x-agents -M toan@may-nha ls
-";
+  x-agents time                            measure what slows down opening a terminal
+  x-agents plugin [install|update|remove]  plugins, e.g. x-agents plugin install browser
+  x-agents update                          download and install the latest release, terminals keep running
+  x-agents upgrade                         switch the background process to this version, terminals keep running
+  x-agents stop [--force]                  stop the daemon
+
+Add -M <machine> right after x-agents to work on another machine over SSH, e.g. x-agents -M me@home-pc ls
+")
+}
 
 type Res<T> = Result<T, String>;
 
@@ -70,7 +75,7 @@ fn main() -> ExitCode {
     match go(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("Lỗi: {e}");
+            eprintln!("{}", t!("Error: {e}"));
             ExitCode::FAILURE
         }
     }
@@ -78,13 +83,14 @@ fn main() -> ExitCode {
 
 fn go(args: &[&str]) -> Res<()> {
     let paths = Paths::from_env().map_err(|e| e.to_string())?;
+    x_agents_lang::load(&paths.home);
     if let Some(done) = daemon::by_words(&paths, args) {
         return done.map_err(|e| e.to_string());
     }
-    let number = |s: &str| s.parse::<TermId>().map_err(|_| format!("\"{s}\" không phải số terminal"));
+    let number = |s: &str| s.parse::<TermId>().map_err(|_| t!("\"{s}\" is not a terminal number"));
     match args {
         [] | ["help" | "-h" | "--help"] => {
-            print!("{HELP}");
+            print!("{}", help());
             Ok(())
         }
         ["--version"] => {
@@ -125,7 +131,7 @@ fn go(args: &[&str]) -> Res<()> {
             let Reply::Project { project } = connect(&paths)?.call(Request::ProjectAdd { path })? else {
                 return Err(odd());
             };
-            println!("Đã thêm {} ({})", project.id, project.path.display());
+            println!("{}", t!("Added {} ({})", project.id, project.path.display()));
             Ok(())
         }
         ["forget", project] => done(&paths, Request::ProjectForget { project: project.to_string() }),
@@ -133,7 +139,9 @@ fn go(args: &[&str]) -> Res<()> {
             let base = match rest {
                 [] => None,
                 ["--from", base] => Some(base.to_string()),
-                _ => return Err("Cách dùng: x-agents wt new <dự án> <nhánh> [--from <nhánh gốc>]".into()),
+                _ => {
+                    return Err(t!("Usage: x-agents wt new <project> <branch> [--from <base branch>]").into());
+                }
             };
             let request =
                 Request::WorktreeCreate { project: project.to_string(), branch: branch.to_string(), base };
@@ -147,29 +155,32 @@ fn go(args: &[&str]) -> Res<()> {
             let request = Request::WorktreeCheck { project: project.to_string(), path };
             let Reply::Removal { check } = client.call(request)? else { return Err(odd()) };
             for f in &check.changed {
-                println!("chưa commit    {f}");
+                println!("{}", t!("uncommitted    {f}"));
             }
             for f in &check.local_files {
-                println!("chỉ có ở đây   {f}");
+                println!("{}", t!("only here      {f}"));
             }
             if check.orphaned > 0 {
-                println!("sẽ mất         {} commit không thuộc nhánh nào", check.orphaned);
+                println!("{}", t!("will be lost   {} commits on no branch", check.orphaned));
             }
             for t in &check.terminals {
-                println!("đang mở        terminal {t}");
+                println!("{}", t!("open           terminal {t}"));
             }
             if check.locked {
-                println!("đang khoá");
+                println!("{}", t!("locked"));
             }
             if check.unpushed > 0 {
-                println!("vẫn giữ        {} commit chưa đẩy, còn trong nhánh", check.unpushed);
+                println!(
+                    "{}",
+                    t!("kept           {} commits not pushed, still on the branch", check.unpushed)
+                );
             }
             println!(
                 "{}",
                 if check.is_safe() {
-                    "Xoá được, không mất gì."
+                    t!("Safe to delete, nothing is lost.")
                 } else {
-                    "Xoá là mất những mục trên."
+                    t!("Deleting it loses the items above.")
                 }
             );
             Ok(())
@@ -178,14 +189,14 @@ fn go(args: &[&str]) -> Res<()> {
             let force = match rest {
                 [] => false,
                 ["--force"] => true,
-                _ => return Err("Cách dùng: x-agents wt rm <dự án> <nhánh|đường dẫn> [--force]".into()),
+                _ => return Err(t!("Usage: x-agents wt rm <project> <branch|path> [--force]").into()),
             };
             let client = connect(&paths)?;
             let path = find_worktree(&client, project, which)?;
             client
                 .call(Request::WorktreeRemove { project: project.to_string(), path: path.clone(), force })
-                .map_err(|e| format!("{e}\nXem chi tiết: x-agents wt check {project} {which}"))?;
-            println!("Đã xoá {}. Nhánh vẫn còn.", path.display());
+                .map_err(|e| t!("{e}\nFor details: x-agents wt check {project} {which}"))?;
+            println!("{}", t!("Deleted {}. The branch is kept.", path.display()));
             Ok(())
         }
         ["run", rest @ ..] => {
@@ -204,8 +215,8 @@ fn go(args: &[&str]) -> Res<()> {
         ["text", id, rest @ ..] => {
             let lines = match rest {
                 [] => 200,
-                [n] => n.parse().map_err(|_| format!("\"{n}\" không phải số dòng"))?,
-                _ => return Err("Cách dùng: x-agents text <số> [số dòng]".into()),
+                [n] => n.parse().map_err(|_| t!("\"{n}\" is not a number of lines"))?,
+                _ => return Err(t!("Usage: x-agents text <number> [lines]").into()),
             };
             let Reply::Text { text } =
                 connect(&paths)?.call(Request::TermText { term: number(id)?, lines })?
@@ -244,31 +255,31 @@ fn go(args: &[&str]) -> Res<()> {
                 "ctrl-c" => b"\x03",
                 "up" => b"\x1b[A",
                 "down" => b"\x1b[B",
-                _ => return Err("Phím gửi được: esc, enter, tab, ctrl-c, up, down".into()),
+                _ => return Err(t!("Keys you can send: esc, enter, tab, ctrl-c, up, down").into()),
             };
             client.input(term, bytes.to_vec()).map_err(|e| e.to_string())
         }
         #[cfg(unix)]
         ["time"] => timing::run(&paths),
         #[cfg(windows)]
-        ["time"] => Err("Lệnh này mới có cho Mac và Linux".into()),
+        ["time"] => Err(t!("This command is only available on Mac and Linux").into()),
         ["agents"] => agent::table(&*connect(&paths)?),
         ["close", id] => done(&paths, Request::TermClose { term: number(id)? }),
         ["stop", rest @ ..] => {
             let force = match rest {
                 [] => false,
                 ["--force"] => true,
-                _ => return Err("Cách dùng: x-agents stop [--force]".into()),
+                _ => return Err(t!("Usage: x-agents stop [--force]").into()),
             };
             match Client::connect(&paths, |_| {}) {
                 Ok(client) => client.call(Request::Shutdown { force }).map(drop),
                 Err(_) => {
-                    println!("Daemon không chạy.");
+                    println!("{}", t!("The daemon is not running."));
                     Ok(())
                 }
             }
         }
-        _ => Err(format!("Không hiểu lệnh này.\n\n{HELP}")),
+        _ => Err(format!("{}\n\n{}", t!("Unknown command."), help())),
     }
 }
 
@@ -297,25 +308,31 @@ fn connect_stdio(paths: &Paths) -> Res<()> {
 /// Thay phần chạy nền bằng bản này, terminal vẫn sống.
 /// Dịch vụ ở máy nhà cũng gọi lệnh này, khi không có ai mở app.
 fn update(paths: &Paths) -> Res<()> {
-    let place = x_agents_update::Place::own().ok_or("Đây là bản tự build, không tự cập nhật được.")?;
+    let place =
+        x_agents_update::Place::own().ok_or(t!("This is your own build, it cannot update itself."))?;
     // Hỏi trước khi thay: xong rồi thì Linux trả lời bằng chỗ cất bản cũ.
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let now = place.version().unwrap_or_default();
     let Some(found) = x_agents_update::look(&paths.home, &now)? else {
-        println!("Đang dùng bản mới nhất ({now}).");
+        println!("{}", t!("You have the latest version ({now})."));
         return Ok(());
     };
     let shown = std::io::stdout().is_terminal();
     x_agents_update::bring(&place, &paths.home, &found, |done, whole| {
         if shown {
-            print!("\rĐang tải bản {}: {} / {} KB", found.news.version, done / 1024, whole / 1024);
+            print!(
+                "{}",
+                t!("\rDownloading version {}: {} / {} KB", found.news.version, done / 1024, whole / 1024)
+            );
             let _ = std::io::stdout().flush();
         }
     })?;
-    println!("{}Đã cài bản {}.", if shown { "\n" } else { "" }, found.news.version);
+    println!("{}", t!("{}Installed version {}.", if shown { "\n" } else { "" }, found.news.version));
     // Không có ai mở app để xem nó có chạy ổn không: file chạy được đã kiểm qua chữ ký rồi.
     match Client::connect(paths, |_| {}) {
-        Ok(client) if client.upgrade(paths, &exe).is_ok() => println!("Phần chạy nền đã đổi sang bản mới."),
+        Ok(client) if client.upgrade(paths, &exe).is_ok() => {
+            println!("{}", t!("The background process now runs the new version."))
+        }
         _ => {}
     }
     Ok(())
@@ -324,11 +341,11 @@ fn update(paths: &Paths) -> Res<()> {
 fn upgrade(paths: &Paths) -> Res<()> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let Ok(client) = Client::connect(paths, |_| {}) else {
-        println!("Phần chạy nền chưa chạy, lần mở tới sẽ là bản mới.");
+        println!("{}", t!("The background process is not running; it will start with the new version."));
         return Ok(());
     };
     client.upgrade(paths, &exe)?;
-    println!("Đã sang bản mới.");
+    println!("{}", t!("Switched to the new version."));
     Ok(())
 }
 
@@ -357,7 +374,7 @@ fn there(path: impl AsRef<std::path::Path>) -> Res<PathBuf> {
 }
 
 fn odd() -> String {
-    "Daemon trả lời lạ".into()
+    t!("Unexpected reply from the daemon").into()
 }
 
 fn done(paths: &Paths, request: Request) -> Res<()> {
@@ -376,41 +393,41 @@ fn find_worktree(client: &Client, project: &str, which: &str) -> Res<PathBuf> {
     let project = all
         .iter()
         .find(|p| p.id == project || p.name == project)
-        .ok_or_else(|| format!("Không có dự án \"{project}\""))?;
+        .ok_or_else(|| t!("There is no project \"{project}\""))?;
     let path = std::path::absolute(which).ok().and_then(|p| x_agents_core::os::real(&p).ok());
     project
         .worktrees
         .iter()
         .find(|w| w.branch.as_deref() == Some(which) || Some(&w.path) == path.as_ref())
         .map(|w| w.path.clone())
-        .ok_or_else(|| format!("Dự án {} không có worktree \"{which}\"", project.id))
+        .ok_or_else(|| t!("Project {} has no worktree \"{which}\"", project.id))
 }
 
 fn list(client: &Client) -> Res<()> {
     let Reply::Terms { terms } = client.call(Request::TermList)? else { return Err(odd()) };
     let show = |t: &TermInfo| {
         let what = t.command.clone().unwrap_or_else(|| "shell".into());
-        let state = if t.alive { "" } else { " (đã kết thúc)" };
+        let state = if t.alive { "" } else { t!(" (ended)") };
         println!("      {:<4} {what}{state}", t.id);
     };
     let mut shown = Vec::new();
     let projects = projects(client)?;
     if projects.is_empty() {
-        println!("Chưa có dự án nào. Thêm bằng: x-agents add <thư mục>");
+        println!("{}", t!("No projects yet. Add one with: x-agents add <folder>"));
     }
     for p in &projects {
         println!("{}  {}", p.id, p.path.display());
         if let Some(problem) = &p.problem {
             println!("    ! {problem}");
         }
-        let folder = [(p.path.clone(), String::from("(thư mục thường)"))];
+        let folder = [(p.path.clone(), String::from(t!("(plain folder)")))];
         let places: Vec<(PathBuf, String)> = if p.git {
             p.worktrees
                 .iter()
                 .map(|w| {
                     let name =
                         w.branch.clone().unwrap_or_else(|| format!("({})", &w.head[..w.head.len().min(8)]));
-                    let note = if w.missing { "  ! thư mục đã mất" } else { "" };
+                    let note = if w.missing { t!("  ! the folder is gone") } else { "" };
                     (w.path.clone(), format!("{name}{note}"))
                 })
                 .collect()
@@ -427,7 +444,7 @@ fn list(client: &Client) -> Res<()> {
     }
     let rest: Vec<_> = terms.iter().filter(|t| !shown.contains(&t.id)).collect();
     if !rest.is_empty() {
-        println!("Terminal ở nơi khác");
+        println!("{}", t!("Terminals elsewhere"));
         for t in rest {
             println!("    {}", t.cwd.display());
             show(t);

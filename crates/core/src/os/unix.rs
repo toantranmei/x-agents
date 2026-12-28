@@ -5,6 +5,7 @@ pub use std::os::unix::net::{UnixListener as Listener, UnixStream as Stream};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use x_agents_lang::t;
 use x_agents_pty::PtySession;
 
 /// Đưa cho tokio dùng tiếp.
@@ -111,7 +112,7 @@ pub fn volume(path: &Path) -> Option<crate::disk::Volume> {
 #[cfg(target_os = "macos")]
 pub(crate) fn to_trash(path: &Path) -> Result<(), String> {
     use objc2_foundation::{NSFileManager, NSString, NSURL};
-    let name = path.to_str().ok_or("tên có ký tự lạ")?;
+    let name = path.to_str().ok_or(t!("the name has unusual characters"))?;
     let url = NSURL::fileURLWithPath(&NSString::from_str(name));
     let files = NSFileManager::defaultManager();
     files.trashItemAtURL_resultingItemURL_error(&url, None).map_err(|e| e.localizedDescription().to_string())
@@ -123,7 +124,7 @@ pub(crate) fn to_trash(path: &Path) -> Result<(), String> {
     match out {
         Ok(out) if out.status.success() => Ok(()),
         Ok(out) => Err(String::from_utf8_lossy(&out.stderr).trim().to_owned()),
-        Err(_) => Err("máy này không có Thùng rác (thiếu lệnh gio)".into()),
+        Err(_) => Err(t!("this machine has no Trash (the gio command is missing)").into()),
     }
 }
 
@@ -143,7 +144,7 @@ pub fn trash(home: &Path) -> Option<(PathBuf, Vec<PathBuf>, u64)> {
 }
 
 pub fn empty_trash() -> Result<(), String> {
-    Err("không dùng ở máy này".into())
+    Err(t!("not used on this machine").into())
 }
 
 pub fn is_alive(id: i32) -> bool {
@@ -258,7 +259,7 @@ fn as_admin(script: &str, why: &str) -> Result<(), String> {
     }
     let said = String::from_utf8_lossy(&out.stderr).into_owned();
     Err(if said.contains("-128") {
-        "bạn chưa cho quyền quản trị".into()
+        t!("you did not grant administrator rights").into()
     } else {
         said.trim().to_owned()
     })
@@ -267,12 +268,12 @@ fn as_admin(script: &str, why: &str) -> Result<(), String> {
 #[cfg(target_os = "macos")]
 pub fn delete_as_admin(paths: &[PathBuf]) -> Result<(), String> {
     let all: Vec<String> = paths.iter().map(|p| quoted(p)).collect();
-    as_admin(&format!("/bin/rm -rf -- {}", all.join(" ")), "x-agents muốn dọn kho tạm của hệ thống.")
+    as_admin(&format!("/bin/rm -rf -- {}", all.join(" ")), t!("x-agents wants to clean the system caches."))
 }
 
 #[cfg(not(target_os = "macos"))]
 pub fn delete_as_admin(_: &[PathBuf]) -> Result<(), String> {
-    Err("cần quyền quản trị".into())
+    Err(t!("needs administrator rights").into())
 }
 
 /// Đưa vào Thùng rác những gì chỉ quản trị mới đụng được: app từ App Store, trình trợ giúp trong `/Library`.
@@ -291,7 +292,7 @@ pub(crate) fn trash_as_admin(paths: &[PathBuf], home: &Path) -> Result<(), Strin
         }
         script += &format!("/bin/mv -- {from} {to} && /usr/sbin/chown -R {me} {to}; ");
     }
-    as_admin(&script, "x-agents muốn gỡ những phần nằm ngoài thư mục của bạn.")
+    as_admin(&script, t!("x-agents wants to remove the parts outside your folder."))
 }
 
 pub fn is_runnable(path: &Path) -> bool {
@@ -633,7 +634,7 @@ impl Asleep {
             c
         } else {
             let mut c = Command::new("systemd-inhibit");
-            c.args(["--what=idle:sleep", "--who=x-agents", "--why=Agent đang làm việc", "--mode=block"]);
+            c.args(["--what=idle:sleep", "--who=x-agents", t!("--why=An agent is working"), "--mode=block"]);
             c.args(["tail", "-f", "/dev/null", "--pid", &me]);
             c
         };

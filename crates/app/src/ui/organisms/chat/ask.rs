@@ -7,6 +7,7 @@ use crate::ui::tokens;
 use crate::ui::tokens::px;
 use std::collections::BTreeMap;
 use x_agents_core::chat::{Answer, Ask, Mode, Question, What};
+use x_agents_lang::t;
 
 pub struct Asking {
     pub item: ItemId,
@@ -37,7 +38,7 @@ impl ChatPane {
                 let others: Vec<_> = questions
                     .iter()
                     .map(|q| {
-                        let hint = if q.options.is_empty() { "Trả lời…" } else { "Khác…" };
+                        let hint = if q.options.is_empty() { t!("Reply…") } else { t!("Other…") };
                         cx.new(|cx| TextInput::new(hint, cx))
                     })
                     .collect();
@@ -57,11 +58,11 @@ impl ChatPane {
 
     pub(super) fn hint(&mut self, cx: &mut Context<Self>) {
         let hint = match self.open_ask().map(|(_, a)| &a.what) {
-            Some(What::Allow { .. }) => "Gõ lý do từ chối, hoặc cách làm khác…",
-            Some(What::Questions(_)) => "Hoặc gõ thẳng điều bạn muốn, bỏ qua câu hỏi…",
-            Some(What::Plan(_)) => "Gõ điều cần sửa trong kế hoạch…",
-            None if self.busy() => "Nhắn thêm, agent sẽ đọc ở bước nghỉ gần nhất…",
-            None => "Nhắn gì đó…",
+            Some(What::Allow { .. }) => t!("Type why you refuse, or what to do instead…"),
+            Some(What::Questions(_)) => t!("Or type what you want and skip the questions…"),
+            Some(What::Plan(_)) => t!("Type what to change in the plan…"),
+            None if self.busy() => t!("Add a message, the agent reads it at its next pause…"),
+            None => t!("Message…"),
         };
         self.area.update(cx, |a, cx| a.set_placeholder(hint, cx));
     }
@@ -69,9 +70,9 @@ impl ChatPane {
     /// Nút gửi lúc này nghĩa là gì, khi agent đang chờ trả lời.
     pub(super) fn words_mean(&self) -> Option<&'static str> {
         Some(match &self.open_ask()?.1.what {
-            What::Allow { .. } => "Từ chối kèm lời này",
-            What::Questions(_) => "Bỏ qua câu hỏi, gửi lời này",
-            What::Plan(_) => "Yêu cầu sửa kế hoạch",
+            What::Allow { .. } => t!("Deny with this message"),
+            What::Questions(_) => t!("Skip the questions, send this message"),
+            What::Plan(_) => t!("Ask to change the plan"),
         })
     }
 
@@ -180,16 +181,16 @@ impl ChatPane {
                             .child(title.clone()),
                     )
                     .when(!about.is_empty(), |d| d.child(note(about.clone())))
-                    .when(!why.is_empty(), |d| d.child(note(format!("Lý do phải hỏi: {why}")).text_xs()))
+                    .when(!why.is_empty(), |d| d.child(note(t!("Why it asks: {why}")).text_xs()))
                     .children(code.map(|c| diff_box(&c, 200)));
                 let buttons = vec![
-                    button_if(!waiting, "cho-phep", "Cho phép", accent)
+                    button_if(!waiting, "cho-phep", t!("Allow"), accent)
                         .tooltip(|_, cx| {
                             let keys = if cfg!(target_os = "macos") { "⌘↩" } else { "Ctrl+Enter" };
-                            cx.new(|_| Hint(format!("Cho phép lần này ({keys})").into())).into()
+                            cx.new(|_| Hint(t!("Allow this time ({keys})").into())).into()
                         })
                         .on_click(cx.listener(|this, _, _, cx| this.reply(Answer::Allow, cx))),
-                    button_if(!waiting, "tu-choi", "Từ chối", None)
+                    button_if(!waiting, "tu-choi", t!("Deny"), None)
                         .on_click(cx.listener(|this, _, _, cx| this.reply(Answer::Deny(String::new()), cx))),
                 ];
                 // Phạm vi của "luôn cho phép" phải đọc được trước khi bấm.
@@ -206,9 +207,9 @@ impl ChatPane {
                         .cursor_pointer()
                         .hover(|s| s.bg(tokens::hover()))
                         .child(div().flex_none().child(if *forever {
-                            "Từ nay luôn cho phép:"
+                            t!("Always allow from now on:")
                         } else {
-                            "Cho phép tới hết phiên:"
+                            t!("Allow for this session:")
                         }))
                         .child(note(scope.clone()).min_w_0().truncate())
                         .on_click(cx.listener(|this, _, _, cx| this.reply(Answer::AllowAlways, cx)))
@@ -226,9 +227,9 @@ impl ChatPane {
                     .flex()
                     .flex_wrap()
                     .gap_2()
-                    .child(go("lam-luon", "Làm luôn, tự sửa file", Mode::Edits, accent))
-                    .child(go("lam-hoi", "Làm, hỏi từng bước", Mode::Ask, None));
-                (row_head(icon::NOTE, "Agent đưa ra kế hoạch".into()), self.plan(plan), row)
+                    .child(go("lam-luon", t!("Go ahead, edit files automatically"), Mode::Edits, accent))
+                    .child(go("lam-hoi", t!("Go ahead, ask at each step"), Mode::Ask, None));
+                (row_head(icon::NOTE, t!("The agent proposes a plan").into()), self.plan(plan), row)
             }
             What::Questions(all) => {
                 let asking = self.asking.as_ref()?;
@@ -251,7 +252,9 @@ impl ChatPane {
                                     .flex()
                                     .gap_2()
                                     .child(strong(q.text.clone()).flex_1().min_w_0())
-                                    .when(q.many, |d| d.child(note("chọn nhiều được").flex_none().text_xs())),
+                                    .when(q.many, |d| {
+                                        d.child(note(t!("choose several")).flex_none().text_xs())
+                                    }),
                             )
                             .children(rows.collect::<Vec<_>>())
                             .children(
@@ -261,9 +264,9 @@ impl ChatPane {
                 }
                 let count = self.choices(cx).len();
                 let label = if count == all.len() || count == 0 {
-                    "Trả lời".to_owned()
+                    t!("Answer").to_owned()
                 } else {
-                    format!("Trả lời {count}/{} câu", all.len())
+                    t!("Answer {count}/{} questions", all.len())
                 };
                 let row = div()
                     .flex()
@@ -272,10 +275,10 @@ impl ChatPane {
                         button_if(!waiting && count > 0, "tra-loi", label, accent)
                             .on_click(cx.listener(|this, _, _, cx| this.send_choices(cx))),
                     )
-                    .child(button_if(!waiting, "bo-qua", "Bỏ qua", None).on_click(
+                    .child(button_if(!waiting, "bo-qua", t!("Skip"), None).on_click(
                         cx.listener(|this, _, _, cx| this.reply(Answer::Choices(BTreeMap::new()), cx)),
                     ));
-                (row_head(icon::ASK, "Agent hỏi bạn".into()), body, row)
+                (row_head(icon::ASK, t!("The agent asks you").into()), body, row)
             }
         };
         Some(

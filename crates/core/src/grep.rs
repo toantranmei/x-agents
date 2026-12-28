@@ -8,6 +8,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
+use x_agents_lang::t;
 
 /// Cần tìm gì.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -55,7 +56,7 @@ pub fn grep(place: &Path, query: &Query, asker: u64) -> Result<(Vec<Found>, bool
         RegexBuilder::new(&text).case_insensitive(!query.exact).multi_line(true).build().map_err(|e| {
             let why = e.to_string();
             let why = why.lines().last().unwrap_or_default();
-            format!("Mẫu tìm chưa đúng: {}", why.trim_start_matches("error: "))
+            t!("The search pattern is not valid: {}", why.trim_start_matches("error: "))
         })?;
     let names = crate::files::names(place, true);
     let (next, count) = (AtomicUsize::new(0), AtomicUsize::new(0));
@@ -82,7 +83,7 @@ pub fn grep(place: &Path, query: &Query, asker: u64) -> Result<(Vec<Found>, bool
         threads.into_iter().flat_map(|t| t.join().unwrap_or_default()).collect()
     });
     if stop.load(Relaxed) {
-        return Err("Đã có câu tìm mới hơn".into());
+        return Err(t!("Replaced by a newer search").into());
     }
     all.sort_unstable_by(|a, b| a.1.path.cmp(&b.1.path));
     let (mut out, mut room, mut more) = (Vec::new(), MOST_LINES, false);
@@ -221,7 +222,7 @@ mod tests {
         assert_eq!(ask("TÍNH", false).unwrap(), ["a.txt", "src/b.rs"]);
         assert_eq!(ask("(tiền)", false).unwrap(), ["a.txt"]);
         assert_eq!(ask(r"^fn \w+", true).unwrap(), ["src/b.rs"]);
-        assert!(ask("(", true).unwrap_err().contains("Mẫu tìm"));
+        assert!(ask("(", true).unwrap_err().contains("search pattern"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use windows_sys::Win32::System::Shutdown::LockWorkStation;
+use x_agents_lang::t;
 
 /// Rớt mạng (biết sau chừng 10 giây) thì chờ thêm chừng này xem người xem có quay lại không, kẻo màn hình đổi cỡ qua lại liên tục.
 const GRACE: Duration = Duration::from_secs(20);
@@ -56,7 +57,7 @@ impl Stay {
             own.spare.lock().unwrap_or_else(|e| e.into_inner()).unplug();
             // SAFETY: hàm không nhận gì.
             if lock && unsafe { LockWorkStation() } == 0 {
-                crate::log(&crate::place::why("không khoá được máy"));
+                crate::log(&crate::place::why(t!("could not lock the machine")));
             }
         });
     }

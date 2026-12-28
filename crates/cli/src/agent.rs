@@ -10,6 +10,7 @@ use x_agents_core::client::{Client, Incoming};
 use x_agents_core::paths::Paths;
 use x_agents_core::proto::{Event, Reply, Request, TermId, TermInfo};
 use x_agents_core::status::{State, claude_hook};
+use x_agents_lang::t;
 
 /// Chạy bên trong agent nên không bao giờ được làm phiền nó: lỗi gì cũng im lặng bỏ qua.
 pub fn hook(paths: &Paths, kind: &str) {
@@ -37,7 +38,10 @@ pub fn hook(paths: &Paths, kind: &str) {
 }
 
 pub fn launch(paths: &Paths, kind: &str, args: &[&str]) -> Res<()> {
-    let kind = KINDS.into_iter().find(|k| k.name() == kind).ok_or("Chỉ mở được claude, codex hoặc cursor")?;
+    let kind = KINDS
+        .into_iter()
+        .find(|k| k.name() == kind)
+        .ok_or(t!("Only claude, codex or cursor can be opened"))?;
     let (mut dir, mut model, mut effort) = (PathBuf::from("."), None, None);
     let mut rest = args;
     let words = loop {
@@ -100,21 +104,25 @@ pub fn wait(paths: &Paths, args: &[&str]) -> Res<()> {
         match *first {
             "--all" => all = true,
             "--timeout" => {
-                let [value, more @ ..] = rest else { return Err("--timeout cần số giây".into()) };
-                limit = Duration::from_secs(value.parse().map_err(|_| "--timeout cần số giây")?);
+                let [value, more @ ..] = rest else {
+                    return Err(t!("--timeout needs a number of seconds").into());
+                };
+                limit = Duration::from_secs(
+                    value.parse().map_err(|_| t!("--timeout needs a number of seconds"))?,
+                );
                 rest = more;
             }
-            id => ids.push(id.parse().map_err(|_| format!("\"{id}\" không phải số terminal"))?),
+            id => ids.push(id.parse().map_err(|_| t!("\"{id}\" is not a terminal number"))?),
         }
     }
     if ids.is_empty() {
-        return Err("Cách dùng: x-agents wait <số...> [--all] [--timeout <giây>]".into());
+        return Err(t!("Usage: x-agents wait <number...> [--all] [--timeout <seconds>]").into());
     }
     let (tx, rx) = channel();
     let client = connect_with(paths, move |m| drop(tx.send(m)))?;
     let Reply::Terms { mut terms } = client.call(Request::TermList)? else { return Err(odd()) };
     if let Some(id) = ids.iter().find(|id| !terms.iter().any(|t| t.id == **id)) {
-        return Err(format!("Không có terminal {id}"));
+        return Err(t!("There is no terminal {id}"));
     }
     let start = Instant::now();
     let mut shown = Vec::new();
@@ -142,11 +150,11 @@ pub fn wait(paths: &Paths, args: &[&str]) -> Res<()> {
                 terms.retain(|t| t.id != term);
             }
             Ok(Incoming::Closed) | Err(RecvTimeoutError::Disconnected) => {
-                return Err("Mất kết nối với daemon".into());
+                return Err(t!("Lost the connection to the daemon").into());
             }
             Ok(_) => {}
             Err(RecvTimeoutError::Timeout) => {
-                return Err(format!("Quá {} giây mà chưa xong", limit.as_secs()));
+                return Err(t!("Not finished after {} seconds", limit.as_secs()));
             }
         }
     }

@@ -9,6 +9,7 @@ use iroh::{EndpointId, SecretKey};
 use ring::rand::SecureRandom;
 use ring::{hmac, pbkdf2};
 use std::num::NonZeroU32;
+use x_agents_lang::t;
 
 /// Bỏ I, L, O, U để không đọc nhầm.
 const LETTERS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -18,7 +19,9 @@ const ROUNDS: NonZeroU32 = NonZeroU32::new(400_000).unwrap();
 
 pub(crate) fn new() -> Res<String> {
     let mut bytes = [0u8; LENGTH];
-    ring::rand::SystemRandom::new().fill(&mut bytes).map_err(|_| "Máy không sinh được số ngẫu nhiên")?;
+    ring::rand::SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| t!("The machine could not produce random numbers"))?;
     Ok(bytes.iter().map(|b| char::from(LETTERS[usize::from(b % 32)])).collect())
 }
 

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use x_agents_lang::t;
 
 /// Một file. `path` tính từ thư mục được chép, ngăn bằng `/`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,7 +50,7 @@ pub(crate) fn hear<T: DeserializeOwned>(from: &mut dyn Read) -> Res<T> {
     from.read_exact(&mut length).map_err(fail)?;
     let length = u32::from_le_bytes(length) as usize;
     if length > LONGEST_HEAD {
-        return Err("Máy kia nói lạ.".into());
+        return Err(t!("The other machine sent something unexpected.").into());
     }
     let mut body = vec![0; length];
     from.read_exact(&mut body).map_err(fail)?;
@@ -63,11 +64,11 @@ pub fn list(roots: &[PathBuf]) -> Res<Vec<(PathBuf, Item)>> {
     let mut todo: Vec<(PathBuf, String)> =
         roots.iter().filter_map(|r| Some((r.clone(), named(r)?))).rev().collect();
     while let Some((real, path)) = todo.pop() {
-        let about = std::fs::symlink_metadata(&real)
-            .map_err(|e| format!("Không đọc được {}: {e}", real.display()))?;
+        let about =
+            std::fs::symlink_metadata(&real).map_err(|e| t!("Could not read {}: {e}", real.display()))?;
         if about.is_dir() {
             let inside =
-                std::fs::read_dir(&real).map_err(|e| format!("Không đọc được {}: {e}", real.display()))?;
+                std::fs::read_dir(&real).map_err(|e| t!("Could not read {}: {e}", real.display()))?;
             for entry in inside.flatten() {
                 let name = entry.file_name().to_string_lossy().into_owned();
                 todo.push((entry.path(), format!("{path}/{name}")));
@@ -76,7 +77,7 @@ pub fn list(roots: &[PathBuf]) -> Res<Vec<(PathBuf, Item)>> {
             all.push((real, Item { path, size: about.len() }));
         }
         if all.len() + todo.len() > MOST_ITEMS {
-            return Err("Nhiều file quá. Hãy nén lại thành một file rồi chép.".into());
+            return Err(t!("Too many files. Compress them into one file, then copy.").into());
         }
     }
     Ok(all)
@@ -98,7 +99,7 @@ pub fn give_bytes(name: &str, bytes: &[u8], to: &mut dyn Write) -> Res<()> {
 pub(crate) fn pour(all: &[(PathBuf, Item)], to: &mut dyn Write, on: &mut dyn FnMut(u64)) -> Res<()> {
     let mut done = 0;
     for (real, item) in all {
-        let mut file = File::open(real).map_err(|e| format!("Không mở được {}: {e}", item.path))?;
+        let mut file = File::open(real).map_err(|e| t!("Could not open {}: {e}", item.path))?;
         copy(&mut file, to, item.size, &mut done, on).map_err(|e| format!("{}: {e}", item.path))?;
     }
     Ok(())
@@ -118,7 +119,7 @@ fn copy(
         let most = block.len().min(usize::try_from(left).unwrap_or(usize::MAX));
         let n = from.read(&mut block[..most]).map_err(fail)?;
         if n == 0 {
-            return Err("bị cắt ngang".into());
+            return Err(t!("interrupted").into());
         }
         to.write_all(&block[..n]).map_err(fail)?;
         left -= n as u64;
@@ -157,14 +158,14 @@ fn unused(into: &Path, name: &str) -> String {
 /// Ghi các file vào `into`, không đè lên gì đang có. Trả về những mục nằm ngay trong `into`.
 pub fn land(into: &Path, all: &[Item], from: &mut dyn Read, on: &mut dyn FnMut(u64)) -> Res<Vec<PathBuf>> {
     if all.len() > MOST_ITEMS {
-        return Err("Nhiều file quá.".into());
+        return Err(t!("Too many files.").into());
     }
-    std::fs::create_dir_all(into).map_err(|e| format!("Không tạo được {}: {e}", into.display()))?;
+    std::fs::create_dir_all(into).map_err(|e| t!("Could not create {}: {e}", into.display()))?;
     let mut tops: Vec<(String, PathBuf)> = Vec::new();
     let mut done = 0;
     for item in all {
         let mut parts = item.path.split('/');
-        let odd = || format!("Tên file lạ: {}", item.path);
+        let odd = || t!("Unexpected file name: {}", item.path);
         let first = parts.next().and_then(tame).ok_or_else(odd)?;
         let top = match tops.iter().find(|t| t.0 == first) {
             // Hai file trùng tên thì mới cần tên khác; cùng thư mục thì vào chung.
@@ -180,10 +181,10 @@ pub fn land(into: &Path, all: &[Item], from: &mut dyn Read, on: &mut dyn FnMut(u
             place.push(tame(part).ok_or_else(odd)?);
         }
         if let Some(dir) = place.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("Không tạo được {}: {e}", dir.display()))?;
+            std::fs::create_dir_all(dir).map_err(|e| t!("Could not create {}: {e}", dir.display()))?;
         }
         let mut file =
-            File::create_new(&place).map_err(|e| format!("Không ghi được {}: {e}", place.display()))?;
+            File::create_new(&place).map_err(|e| t!("Could not write {}: {e}", place.display()))?;
         if let Err(e) = copy(from, &mut file, item.size, &mut done, on) {
             // Nửa file thì đừng để lại, kẻo tưởng là đủ.
             drop(file);

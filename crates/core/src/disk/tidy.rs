@@ -3,6 +3,7 @@
 //! cũng phải tải lại.
 
 use super::*;
+use x_agents_lang::t;
 
 /// Lịch dọn của máy này, và lần dọn gần nhất.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -43,7 +44,7 @@ impl Disks {
         while disks.look(None).busy {
             if start.elapsed() > Duration::from_secs(1800) {
                 disks.close();
-                return Err("quét quá lâu".into());
+                return Err(t!("the scan took too long").into());
             }
             std::thread::sleep(Duration::from_millis(500));
         }
@@ -105,7 +106,7 @@ mod tests {
                 junk(Group::Models, None, None),
                 junk(Group::System, None, None),
             ],
-            light: vec![light(now - 86400, None), light(0, None), light(0, Some("đang mở"))],
+            light: vec![light(now - 86400, None), light(0, None), light(0, Some("open"))],
             big: vec![],
         };
         let names = |low| chosen(&finds, low, now).into_iter().map(|c| c.0).collect::<Vec<_>>();

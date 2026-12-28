@@ -63,7 +63,7 @@ fn pairs_measures_and_forgets() {
     // Bỏ khỏi danh sách là hết vào được, dù vẫn giữ khoá.
     host.forget(&view.peers[0].id);
     let why = measure(&me, &peer, |_| {}).unwrap_err();
-    assert!(why.contains("ghép lại"), "{why}");
+    assert!(why.contains("pair again"), "{why}");
     drop(host);
     for d in [home, away] {
         let _ = std::fs::remove_dir_all(d);
@@ -124,7 +124,7 @@ fn works_with_the_other_machine_and_its_ports() {
     let mut said = String::new();
     std::net::TcpStream::connect(("127.0.0.1", open.local)).unwrap().read_to_string(&mut said).unwrap();
     assert_eq!(said, "xin chao");
-    assert!(forward(me.clone(), &peer, 1).err().unwrap().contains("không có gì chạy"));
+    assert!(forward(me.clone(), &peer, 1).err().unwrap().contains("Nothing is running"));
 
     // Bị bỏ khỏi danh sách thì đang làm cũng phải dừng ngay.
     host.forget(&host.view().peers[0].id);

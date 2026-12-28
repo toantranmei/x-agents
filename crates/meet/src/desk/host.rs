@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
+use x_agents_lang::t;
 
 /// Màn hình, chuột và phím thật của máy này.
 pub trait Desk: Send + Sync + 'static {
@@ -25,19 +26,19 @@ pub trait Desk: Send + Sync + 'static {
     fn paste(&self, _text: String) {}
     /// Ctrl+Alt+Del. Không làm được thì nói lý do.
     fn secure(&self) -> Res<()> {
-        Err("Máy kia không gửi được Ctrl+Alt+Del.".into())
+        Err(t!("The other machine cannot send Ctrl+Alt+Del.").into())
     }
     /// Hình PNG vừa được chép bên máy đi xem.
     fn take_image(&self, _png: Vec<u8>) -> Res<()> {
-        Err("Máy kia chưa nhận được hình.".into())
+        Err(t!("The other machine cannot receive pictures yet.").into())
     }
     /// File vừa được chép bên máy đi xem; nội dung nối nhau trong `from`, theo đúng thứ tự.
     fn take_files(&self, _all: &[Item], _from: &mut dyn Read) -> Res<()> {
-        Err("Máy kia chưa nhận được file.".into())
+        Err(t!("The other machine cannot receive files yet.").into())
     }
     /// Đưa thứ đã mời bằng `Link::offer`, theo cách của `goods::give`.
     fn give(&self, _id: u32, _to: &mut dyn Write) -> Res<()> {
-        Err("Thứ này không còn nữa.".into())
+        Err(t!("This is no longer available.").into())
     }
 }
 
@@ -182,7 +183,7 @@ impl Link {
         // Tiếng tốn khoảng 0,25 Mbit/s, kể cả phần dự phòng. Đường hẹp thì để dành cho hình và chuột.
         if lock(&self.pace).rate < 900_000 {
             if !self.hushed.swap(true, Relaxed) {
-                self.tell("Mạng đang yếu nên tạm tắt tiếng.");
+                self.tell(t!("The network is weak, so sound is off for now."));
             }
             return;
         }
@@ -361,7 +362,7 @@ fn errand(desk: &dyn Desk, mut to: Pipe<SendStream>, mut from: Pipe<RecvStream>)
             let mut png = vec![0; size as usize];
             from.read_exact(&mut png).map_err(fail).and_then(|()| desk.take_image(png))
         }
-        Ok(Errand::Image(_)) => Err("Hình to quá.".into()),
+        Ok(Errand::Image(_)) => Err(t!("The picture is too large.").into()),
         Ok(Errand::Files(all)) => desk.take_files(&all, &mut from),
         Ok(Errand::Fetch(id)) => {
             let done = desk.give(id, &mut to);
@@ -457,7 +458,7 @@ async fn listen(
                     held.release();
                     // Máy kia tắt ngang hay mất sóng hẳn thì không ai báo. Nó còn sống thì đã tự nối lại rồi.
                     if heard.elapsed() > Duration::from_secs(15) {
-                        return Err("im lặng quá lâu".into());
+                        return Err(t!("silent for too long").into());
                     }
                 }
             }

@@ -15,6 +15,7 @@ use windows_sys::Win32::System::Threading::{
     CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, OpenProcess, POWER_REQUEST_CONTEXT_SIMPLE_STRING,
     PROCESS_QUERY_LIMITED_INFORMATION, REASON_CONTEXT, REASON_CONTEXT_0,
 };
+use x_agents_lang::t;
 use x_agents_pty::PtySession;
 
 /// Đưa cho tokio dùng tiếp.
@@ -108,9 +109,9 @@ pub(crate) fn to_trash(path: &Path) -> Result<(), String> {
     };
     match (done, given_up) {
         (0, 0) => Ok(()),
-        (0, _) => Err("đã thôi, chưa xoá".into()),
-        (32 | 1224, _) => Err("file đang được chương trình khác dùng".into()),
-        (code, _) => Err(format!("Windows không cho vào Thùng rác (lỗi {code})")),
+        (0, _) => Err(t!("canceled, not deleted").into()),
+        (32 | 1224, _) => Err(t!("the file is in use by another program").into()),
+        (code, _) => Err(t!("Windows did not accept it into the Recycle Bin (error {code})")),
     }
 }
 
@@ -132,11 +133,7 @@ pub fn empty_trash() -> Result<(), String> {
     let flags = SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND;
     // SAFETY: không truyền con trỏ nào; để trống là mọi ổ.
     let code = unsafe { SHEmptyRecycleBinW(std::ptr::null_mut(), std::ptr::null(), flags) };
-    if code == 0 {
-        Ok(())
-    } else {
-        Err(format!("Windows không dọn được Thùng rác (lỗi {code:#x})"))
-    }
+    if code == 0 { Ok(()) } else { Err(t!("Windows could not empty the Recycle Bin (error {code:#x})")) }
 }
 
 pub fn is_alive(id: i32) -> bool {
@@ -223,7 +220,7 @@ pub fn delete_as_admin(paths: &[PathBuf]) -> Result<(), String> {
         ask.fMask = SEE_MASK_NOCLOSEPROCESS;
         (ask.lpVerb, ask.lpFile, ask.lpParameters) = (verb.as_ptr(), exe.as_ptr(), args.as_ptr());
         if ShellExecuteExW(&mut ask) == 0 || ask.hProcess.is_null() {
-            return Err("bạn chưa cho quyền quản trị".into());
+            return Err(t!("you did not grant administrator rights").into());
         }
         let process = Open(ask.hProcess);
         WaitForSingleObject(process.0, INFINITE);
@@ -231,11 +228,7 @@ pub fn delete_as_admin(paths: &[PathBuf]) -> Result<(), String> {
         GetExitCodeProcess(process.0, &mut code);
         code
     };
-    if code == 0 {
-        Ok(())
-    } else {
-        Err("một phần đang được Windows dùng nên chưa xoá hết".into())
-    }
+    if code == 0 { Ok(()) } else { Err(t!("part of it is in use by Windows and was not deleted").into()) }
 }
 
 /// Phần chạy bằng quyền quản trị.
@@ -289,7 +282,7 @@ fn drop_old_windows(root: &Path) -> io::Result<()> {
     let flag = format!("StateFlags{SLOT:04}");
     let set = run("reg.exe", &["add", KEY, "/v", &flag, "/t", "REG_DWORD", "/d", "2", "/f"])?;
     if !set.status.success() {
-        return Err(io::Error::other("Windows này không có mục đó trong Disk Cleanup"));
+        return Err(io::Error::other(t!("this Windows has no such item in Disk Cleanup")));
     }
     let done = run("cleanmgr.exe", &[&format!("/sagerun:{SLOT}")]);
     let _ = run("reg.exe", &["delete", KEY, "/v", &flag, "/f"]);
@@ -301,7 +294,7 @@ fn drop_old_windows(root: &Path) -> io::Result<()> {
         }
         std::thread::sleep(std::time::Duration::from_secs(1));
     }
-    Err(io::Error::other("Disk Cleanup chưa xoá hết Windows.old"))
+    Err(io::Error::other(t!("Disk Cleanup did not delete all of Windows.old")))
 }
 
 /// Một app trong danh sách của Windows.
@@ -433,7 +426,7 @@ pub(crate) fn uninstall(key: &str) -> Result<(), String> {
         return super::store::remove(full);
     }
     let find = || installed().into_iter().find(|i| i.key == key);
-    let app = find().ok_or("không còn trong danh sách")?;
+    let app = find().ok_or(t!("no longer in the list"))?;
     let shell = std::env::var_os("ComSpec").unwrap_or_else(|| "cmd.exe".into());
     // Chuỗi này viết cho dòng lệnh của Windows, tách ra là sai dấu nháy.
     let line = if app.command.to_lowercase().ends_with(".exe") && Path::new(&app.command).is_file() {
@@ -462,7 +455,7 @@ pub(crate) fn uninstall(key: &str) -> Result<(), String> {
         }
         std::thread::sleep(std::time::Duration::from_millis(500));
     }
-    Err("trình gỡ của app chưa làm xong, hoặc bạn đã bấm huỷ".into())
+    Err(t!("the app's uninstaller did not finish, or you canceled it").into())
 }
 
 pub fn weigh_file(meta: &std::fs::Metadata) -> u64 {
@@ -816,7 +809,7 @@ unsafe impl Send for Asleep {}
 
 impl Asleep {
     pub fn hold() -> Option<Self> {
-        let mut why: Vec<u16> = "Agent đang làm việc".encode_utf16().chain([0]).collect();
+        let mut why: Vec<u16> = t!("An agent is working").encode_utf16().chain([0]).collect();
         let reason = REASON_CONTEXT {
             Version: 0,
             Flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING,
@@ -863,7 +856,7 @@ pub(crate) fn secret() -> io::Result<[u8; SECRET]> {
             BCRYPT_USE_SYSTEM_PREFERRED_RNG,
         )
     };
-    if bad == 0 { Ok(out) } else { Err(io::Error::other("Không tạo được mã bí mật")) }
+    if bad == 0 { Ok(out) } else { Err(io::Error::other(t!("Could not create a secret"))) }
 }
 
 #[derive(Debug)]

@@ -42,3 +42,5 @@ pub mod store;
 pub mod sync;
 pub mod usage;
 pub mod web;
+
+x_agents_lang::watch!();

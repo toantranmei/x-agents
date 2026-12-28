@@ -7,6 +7,7 @@ use crate::sync::{Net, network};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
+use x_agents_lang::t;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -18,11 +19,11 @@ fn address(typed: &str) -> Result<String> {
     let typed = typed.trim().trim_end_matches('/');
     let typed = typed.strip_prefix("git clone ").map_or(typed, str::trim);
     if typed.is_empty() {
-        return Err("Dán địa chỉ kho vào đã.".into());
+        return Err(t!("Paste a repository address first.").into());
     }
     // Bắt đầu bằng `-` thì git tưởng là tuỳ chọn; `ext::` thì git chạy hẳn một lệnh.
     if typed.starts_with('-') || typed.contains("::") || typed.contains(char::is_whitespace) {
-        return Err("Địa chỉ kho không hợp lệ.".into());
+        return Err(t!("The repository address is not valid.").into());
     }
     let mut parts = typed.split('/');
     let word = |p: Option<&str>| {
@@ -64,12 +65,12 @@ fn is_name(name: &str) -> bool {
 /// Chỗ trống để đặt dự án mới vào.
 fn room(into: &Path, name: &str) -> Result<PathBuf> {
     if !is_name(name) {
-        return Err(format!("Không đặt được tên thư mục là \"{name}\"."));
+        return Err(t!("A folder cannot be named \"{name}\"."));
     }
-    std::fs::create_dir_all(into).map_err(|e| format!("Không tạo được {}: {e}", into.display()))?;
+    std::fs::create_dir_all(into).map_err(|e| t!("Could not create {}: {e}", into.display()))?;
     let target = into.join(name);
     if target.symlink_metadata().is_ok() {
-        return Err(format!("Đã có {}. Đổi tên khác, hoặc mở thư mục đó.", target.display()));
+        return Err(t!("{} already exists. Choose another name, or open that folder.", target.display()));
     }
     Ok(target)
 }
@@ -77,7 +78,7 @@ fn room(into: &Path, name: &str) -> Result<PathBuf> {
 /// Tải kho về `into`. `tell` nhận tiến độ. Hỏng hay bị dừng thì không để lại gì.
 pub fn clone(into: &Path, typed: &str, stop: &AtomicBool, tell: &(dyn Fn(String) + Sync)) -> Result<PathBuf> {
     let url = address(typed)?;
-    let name = name_of(typed).ok_or("Không đoán được tên thư mục từ địa chỉ này.")?;
+    let name = name_of(typed).ok_or(t!("Could not guess a folder name from this address."))?;
     let target = room(into, &name)?;
     let to = target.display().to_string();
     let told = |line: &str| {
@@ -99,25 +100,25 @@ pub fn clone(into: &Path, typed: &str, stop: &AtomicBool, tell: &(dyn Fn(String)
 /// Những lỗi hay gặp lúc tải kho, nói theo hoàn cảnh này.
 fn explain(why: String) -> String {
     let has = |words: &[&str]| words.iter().any(|w| why.contains(w));
-    if has(&["chưa đăng nhập"]) {
+    if has(&[t!("not signed in")]) {
         // GitHub trả lời y như nhau cho kho không có và kho riêng tư.
-        return "Không vào được kho này. Xem lại địa chỉ; nếu là kho riêng tư thì chạy `git clone` với địa chỉ đó một \
-                lần trong terminal để đăng nhập, rồi thử lại."
-            .into();
+        return t!("Could not access this repository. Check the address; if it is private, run \
+         `git clone` with it once in a terminal to sign in, then try again.")
+        .into();
     }
     if has(&["does not exist", "not found", "does not appear to be a git repository"]) {
-        return "Không thấy kho nào ở địa chỉ này.".into();
+        return t!("There is no repository at this address.").into();
     }
     why
 }
 
-/// "Receiving objects:  45% (1/2), 3.2 MiB | 1.1 MiB/s" → "Đang tải 45% · 1.1 MiB/s".
+/// "Receiving objects:  45% (1/2), 3.2 MiB | 1.1 MiB/s" → "Downloading 45% · 1.1 MiB/s".
 fn progress(line: &str) -> Option<String> {
     let (what, rest) = line.trim().split_once(':')?;
     let what = match what.trim_start_matches("remote: ") {
-        "Receiving objects" => "Đang tải",
-        "Resolving deltas" => "Đang ghép",
-        "Updating files" => "Đang chép ra",
+        "Receiving objects" => t!("Downloading"),
+        "Resolving deltas" => t!("Joining"),
+        "Updating files" => t!("Checking out"),
         _ => return None,
     };
     let percent = rest.trim().split_once('%')?.0;
@@ -132,13 +133,13 @@ fn progress(line: &str) -> Option<String> {
 pub fn create(into: &Path, name: &str, with_git: bool) -> Result<PathBuf> {
     let name = name.trim();
     let target = room(into, name)?;
-    std::fs::create_dir(&target).map_err(|e| format!("Không tạo được {}: {e}", target.display()))?;
+    std::fs::create_dir(&target).map_err(|e| t!("Could not create {}: {e}", target.display()))?;
     if with_git {
         start_git(&target)?;
         std::fs::write(target.join("README.md"), format!("# {name}\n")).map_err(|e| e.to_string())?;
         git(&target, ["add", "README.md"])?;
         // Máy chưa khai tên với git thì commit không được. Dự án vẫn dùng bình thường, nên không coi là hỏng.
-        let _ = git(&target, ["commit", "-q", "-m", "Khởi tạo"]);
+        let _ = git(&target, ["commit", "-q", "-m", t!("Setting up")]);
     }
     Ok(target)
 }
@@ -197,8 +198,8 @@ mod tests {
     #[test]
     fn progress_is_short() {
         let line = "Receiving objects:  45% (45/100), 3.20 MiB | 1.10 MiB/s, done.";
-        assert_eq!(progress(line).unwrap(), "Đang tải 45% · 1.10 MiB/s");
-        assert_eq!(progress("Resolving deltas: 100% (3/3), done.").unwrap(), "Đang ghép 100%");
+        assert_eq!(progress(line).unwrap(), "Downloading 45% · 1.10 MiB/s");
+        assert_eq!(progress("Resolving deltas: 100% (3/3), done.").unwrap(), "Joining 100%");
         assert!(progress("Cloning into 'x'...").is_none());
     }
 
@@ -207,7 +208,7 @@ mod tests {
         let dir = room_for("tao");
         let made = create(&dir.join("moi"), "web", true).unwrap();
         assert!(made.join(".git").is_dir() && made.join("README.md").is_file());
-        assert!(create(&dir.join("moi"), "web", true).unwrap_err().contains("Đã có"));
+        assert!(create(&dir.join("moi"), "web", true).unwrap_err().contains("already exists"));
         assert!(create(&dir, "../ra-ngoai", false).is_err());
         let _ = git(&made, ["-c", "user.name=a", "-c", "user.email=a@a", "commit", "-qm", "a"]);
 
@@ -221,12 +222,12 @@ mod tests {
         // Địa chỉ sai: nói rõ, và không để lại thư mục rỗng.
         let gone = dir.join("khong-co").display().to_string();
         assert!(
-            clone(&dir, &gone, &on, &tell).unwrap_err().contains("Không thấy kho")
+            clone(&dir, &gone, &on, &tell).unwrap_err().contains("There is no repository")
                 && !dir.join("khong-co").exists()
         );
         on.store(true, Ordering::Relaxed);
         let why = clone(&dir.join("dung"), &from, &on, &tell).unwrap_err();
-        assert!(why.contains("dừng") && !dir.join("dung/web").exists(), "{why}");
+        assert!(why.contains("Stopped") && !dir.join("dung/web").exists(), "{why}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

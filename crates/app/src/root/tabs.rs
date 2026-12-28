@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::layout::Tab;
+use x_agents_lang::t;
 
 /// Tab vừa đóng, đủ để mở lại.
 pub(crate) struct Closed {
@@ -43,7 +44,7 @@ impl Root {
     pub(crate) fn start_rename(&mut self, focus: TermId, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.layout.all_tabs().find(|t| t.focus == focus);
         let Some(name) = now.map(|t| self.tab_name(t)) else { return };
-        let input = cx.new(|cx| TextInput::new("tên tab", cx).bare());
+        let input = cx.new(|cx| TextInput::new(t!("tab name"), cx).bare());
         input.update(cx, |i, cx| {
             i.set(&name, cx);
             i.select_all(cx);
@@ -106,7 +107,7 @@ impl Root {
                     if last.chat {
                         return match found {
                             Some(s) => this.open_chat(Slot::Tab, chat::Opening::resume(&s), window, cx),
-                            None => this.say("Cuộc chat đó chưa có câu nào để mở lại.", cx),
+                            None => this.say(t!("That chat has no messages to reopen yet."), cx),
                         };
                     }
                     let resume = found.map(|s| s.resume);
@@ -114,7 +115,7 @@ impl Root {
                 });
             }
         }
-        self.say("Không còn tab nào để mở lại.", cx);
+        self.say(t!("No closed tabs left to reopen."), cx);
     }
 
     pub(crate) fn toggle_zoom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -142,7 +143,7 @@ impl Root {
             return window.focus(&focus, cx);
         }
         self.close_find(window, cx);
-        let input = cx.new(|cx| TextInput::new("Tìm trong terminal", cx).bare());
+        let input = cx.new(|cx| TextInput::new(t!("Find in terminal"), cx).bare());
         let changes = cx.subscribe(&input, move |this, input, _: &Changed, cx| {
             let text = input.read(cx).text().to_owned();
             this.with_view(term, cx, |v, cx| v.find(&text, cx));

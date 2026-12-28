@@ -2,13 +2,14 @@
 
 use crate::{Res, digest, fail};
 use std::io::{Cursor, Read};
+use x_agents_lang::t;
 
 /// Chỉ đọc tới đúng cỡ đã khai, để dữ liệu hỏng không làm đầy bộ nhớ.
 fn exactly(from: impl Read, size: u64, sha256: &str) -> Res<Vec<u8>> {
     let mut out = Vec::with_capacity(usize::try_from(size).map_err(fail)?);
     from.take(size + 1).read_to_end(&mut out).map_err(fail)?;
     if out.len() as u64 != size || digest(&out) != sha256 {
-        return Err("Dữ liệu tải về không khớp tờ khai.".into());
+        return Err(t!("The downloaded data does not match the manifest.").into());
     }
     Ok(out)
 }
@@ -22,7 +23,7 @@ pub fn unpack(packed: &[u8], size: u64, sha256: &str) -> Res<Vec<u8>> {
 pub fn open(packed: &[u8], most: u64) -> Res<Vec<u8>> {
     let mut out = Vec::new();
     zstd::Decoder::new(packed).map_err(fail)?.take(most + 1).read_to_end(&mut out).map_err(fail)?;
-    if out.len() as u64 > most { Err("Gói lớn hơn mức cho phép.".into()) } else { Ok(out) }
+    if out.len() as u64 > most { Err(t!("The package is larger than allowed.").into()) } else { Ok(out) }
 }
 
 pub fn apply(old: &[u8], patch: &[u8], size: u64, sha256: &str) -> Res<Vec<u8>> {
@@ -64,7 +65,7 @@ mod tests {
         new.splice(1000..1010, *b"mot doan moi dai hon");
         new[500_000] ^= 0xff;
         let (patch, whole) = (make(&old, &new).unwrap(), pack(&new).unwrap());
-        assert!(patch.len() * 50 < whole.len(), "vá {} so với {}", patch.len(), whole.len());
+        assert!(patch.len() * 50 < whole.len(), "patch {} against {}", patch.len(), whole.len());
         let (size, sum) = (new.len() as u64, digest(&new));
         assert_eq!(apply(&old, &patch, size, &sum).unwrap(), new);
         assert_eq!(unpack(&whole, size, &sum).unwrap(), new);

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Component, Path};
+use x_agents_lang::t;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct News {
@@ -81,12 +82,14 @@ pub fn seal(what: &impl Serialize, key: &[u8; 32]) -> Res<Vec<u8>> {
 }
 
 pub fn unseal<T: for<'a> Deserialize<'a>>(sealed: &[u8], key: &[u8; 32]) -> Res<T> {
-    const BAD: &str = "Tờ khai của bản mới có chữ ký không đúng.";
-    let cut = sealed.iter().position(|b| *b == b'\n').ok_or(BAD)?;
+    fn bad() -> &'static str {
+        t!("The manifest of the new version has a wrong signature.")
+    }
+    let cut = sealed.iter().position(|b| *b == b'\n').ok_or(bad())?;
     let (seal, body) = (&sealed[..cut], &sealed[cut + 1..]);
-    let seal: [u8; 64] = std::str::from_utf8(seal).ok().and_then(unhex).ok_or(BAD)?;
-    let key = VerifyingKey::from_bytes(key).map_err(|_| BAD)?;
-    key.verify_strict(body, &Signature::from_bytes(&seal)).map_err(|_| BAD)?;
+    let seal: [u8; 64] = std::str::from_utf8(seal).ok().and_then(unhex).ok_or(bad())?;
+    let key = VerifyingKey::from_bytes(key).map_err(|_| bad())?;
+    key.verify_strict(body, &Signature::from_bytes(&seal)).map_err(|_| bad())?;
     serde_json::from_slice(body).map_err(fail)
 }
 
@@ -102,14 +105,14 @@ impl News {
             !p.path.is_empty() && Path::new(&p.path).components().all(|c| matches!(c, Component::Normal(_)))
         };
         if !news.files.values().flatten().all(safe) {
-            return Err("Tờ khai có đường dẫn lạ.".into());
+            return Err(t!("The manifest has an unexpected path.").into());
         }
         Ok(news)
     }
 
     pub fn pieces(&self) -> Res<&[Piece]> {
         let own = self.files.get(system()).map(Vec::as_slice);
-        own.ok_or_else(|| format!("Bản {} chưa có cho hệ máy này.", self.version))
+        own.ok_or_else(|| t!("Version {} is not available for this system yet.", self.version))
     }
 }
 

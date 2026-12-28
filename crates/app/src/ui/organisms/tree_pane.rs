@@ -14,6 +14,7 @@ use std::time::Duration;
 use x_agents_core::client::Client;
 use x_agents_core::files::{Dir, Entry};
 use x_agents_core::proto::{Change, Reply, Request};
+use x_agents_lang::t;
 
 pub enum TreeEvent {
     /// Đường dẫn tính từ chỗ làm việc.
@@ -185,8 +186,8 @@ impl TreePane {
 
     fn start(&mut self, naming: Naming, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let hint = match &naming {
-            Naming::New { folder: true, .. } => "tên thư mục",
-            _ => "tên file",
+            Naming::New { folder: true, .. } => t!("folder name"),
+            _ => t!("file name"),
         };
         let input = cx.new(|cx| TextInput::new(hint, cx).bare());
         input.update(cx, |i, cx| {
@@ -403,14 +404,18 @@ impl Render for TreePane {
                     )
                     .group(group.clone())
                     .child(
-                        icon_button(format!("chen-{i}"), icon::TERMINAL, "Gõ đường dẫn này vào terminal")
-                            .size(px(18.))
-                            .invisible()
-                            .group_hover(group, |s| s.visible())
-                            .on_click(move |_, _, cx| {
-                                cx.stop_propagation();
-                                let _ = put.update(cx, |_, cx| cx.emit(TreeEvent::Insert(insert.clone())));
-                            }),
+                        icon_button(
+                            format!("chen-{i}"),
+                            icon::TERMINAL,
+                            t!("Type this path into the terminal"),
+                        )
+                        .size(px(18.))
+                        .invisible()
+                        .group_hover(group, |s| s.visible())
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            let _ = put.update(cx, |_, cx| cx.emit(TreeEvent::Insert(insert.clone())));
+                        }),
                     )
                     .on_mouse_down(MouseButton::Right, move |e, _, cx| {
                         cx.stop_propagation();
@@ -442,19 +447,19 @@ impl Render for TreePane {
                     .pr_2()
                     .flex()
                     .items_center()
-                    .child(note("Thư mục").flex_1().text_xs())
+                    .child(note(t!("Folder")).flex_1().text_xs())
                     .child(
-                        icon_button("file-moi", icon::NOTE, "File mới").on_click(
+                        icon_button("file-moi", icon::NOTE, t!("New file")).on_click(
                             cx.listener(|this, _, w, cx| this.start_new(String::new(), false, w, cx)),
                         ),
                     )
                     .child(
-                        icon_button("thu-muc-moi", icon::FOLDER_NEW, "Thư mục mới").on_click(
+                        icon_button("thu-muc-moi", icon::FOLDER_NEW, t!("New folder")).on_click(
                             cx.listener(|this, _, w, cx| this.start_new(String::new(), true, w, cx)),
                         ),
                     )
                     .when(!self.open.is_empty(), |d| {
-                        d.child(icon_button("gap-het", icon::UP, "Gập hết").on_click(cx.listener(
+                        d.child(icon_button("gap-het", icon::UP, t!("Collapse all")).on_click(cx.listener(
                             |this, _, _, cx| {
                                 this.open.clear();
                                 cx.emit(TreeEvent::Opened(BTreeSet::new()));
@@ -477,9 +482,9 @@ impl Render for TreePane {
                     .text_xs()
                     .border_t_1()
                     .border_color(tokens::line())
-                    .child(div().flex_1().min_w_0().truncate().child(format!("Đã xoá {name}")))
+                    .child(div().flex_1().min_w_0().truncate().child(t!("Deleted {name}")))
                     .child(
-                        chip("lay-lai", "Lấy lại", false)
+                        chip("lay-lai", t!("Restore"), false)
                             .flex_none()
                             .text_color(tokens::accent())
                             .on_click(cx.listener(|this, _, _, cx| this.bring_back(cx))),

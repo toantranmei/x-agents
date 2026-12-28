@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use ureq::http::StatusCode;
+use x_agents_lang::t;
 
 /// Bản mới tìm thấy, chưa tải gì ngoài tờ khai.
 #[derive(Clone, Debug)]
@@ -21,7 +22,7 @@ pub(crate) fn base() -> Res<String> {
     if let Ok(own) = std::env::var("X_AGENTS_NOI_TAI") {
         return Ok(own.trim_end_matches('/').to_owned());
     }
-    let place = address().ok_or("Bản này chưa có nơi phát hành.")?;
+    let place = address().ok_or(t!("This build has no release source."))?;
     Ok(format!("https://github.com/{place}/releases"))
 }
 
@@ -79,7 +80,7 @@ pub(crate) fn get(
             StatusCode::PARTIAL_CONTENT => {}
             StatusCode::NOT_FOUND => return Ok(None),
             other => {
-                why = format!("GitHub trả lời {other}");
+                why = t!("GitHub answered {other}");
                 continue;
             }
         }
@@ -91,7 +92,7 @@ pub(crate) fn get(
                 Ok(n) => {
                     body.extend_from_slice(&some[..n]);
                     if body.len() as u64 > most {
-                        return Err("File tải về lớn hơn đã khai.".into());
+                        return Err(t!("The download is larger than declared.").into());
                     }
                     on(body.len() as u64);
                 }
@@ -102,7 +103,7 @@ pub(crate) fn get(
             }
         }
     }
-    Err(format!("Không tải được: {why}"))
+    Err(t!("Could not download: {why}"))
 }
 
 /// Tải thẳng xuống đĩa. Tắt máy giữa chừng thì lần sau tải tiếp từ chỗ dở. Xong mới đối chiếu dấu của cả file.
@@ -145,7 +146,7 @@ pub(crate) fn save(url: &str, to: &Path, size: u64, sha256: &str, mut on: impl F
                 StatusCode::OK => 0,
                 StatusCode::PARTIAL_CONTENT => got,
                 other => {
-                    why = format!("nơi tải trả lời {other}");
+                    why = t!("the download source answered {other}");
                     continue;
                 }
             };
@@ -160,7 +161,7 @@ pub(crate) fn save(url: &str, to: &Path, size: u64, sha256: &str, mut on: impl F
                     Ok(0) => break,
                     Ok(n) => {
                         // Hết chỗ trống thì tải lại cũng vô ích.
-                        file.write_all(&some[..n]).map_err(|e| format!("Không ghi được: {e}"))?;
+                        file.write_all(&some[..n]).map_err(|e| t!("Could not write: {e}"))?;
                         got += n as u64;
                         on(got.min(size));
                     }
@@ -177,15 +178,15 @@ pub(crate) fn save(url: &str, to: &Path, size: u64, sha256: &str, mut on: impl F
         if sum()? == sha256 {
             return Ok(());
         }
-        why = "file tải về không khớp dấu đã khai".into();
+        why = t!("the download does not match its declared hash").into();
         let _ = std::fs::remove_file(to);
     }
-    Err(format!("Không tải được: {why}"))
+    Err(t!("Could not download: {why}"))
 }
 
 /// Có bản mới hơn `now` không. Bản từng làm app sập trên máy này thì bỏ qua.
 pub fn look(home: &Path, now: &str) -> Res<Option<Found>> {
-    let key = key().ok_or("Bản này không có khoá phát hành.")?;
+    let key = key().ok_or(t!("This build has no release key."))?;
     let url = format!("{}/latest/download/{LATEST}", base()?);
     let Some(sealed) = get(&agent(), &url, 4 << 20, |_| {})? else { return Ok(None) };
     let news = News::open(&sealed, &key)?;
@@ -229,14 +230,14 @@ pub fn bring(place: &Place, home: &Path, found: &Found, mut on: impl FnMut(u64, 
     let mut fetch = |asset: &Asset, total: u64| {
         let got = get(&agent, &format!("{from}/{}", asset.name), asset.size, |now| on(before + now, total))?;
         before += asset.size;
-        got.ok_or_else(|| format!("Nơi phát hành thiếu file {}.", asset.name))
+        got.ok_or_else(|| t!("The release is missing the file {}.", asset.name))
     };
     // Tải và dựng xong hết rồi mới đụng tới bản đang cài.
     let mut ready = HashMap::new();
     for (sum, job) in plan {
         let patched = job.patch.and_then(|(old, asset)| {
             let made = fetch(&asset, total).and_then(|got| patch::apply(&old, &got, job.size, &sum));
-            made.inspect_err(|e| eprintln!("vá hỏng, tải nguyên file: {e}")).ok()
+            made.inspect_err(|e| eprintln!("patch failed, downloading the whole file: {e}")).ok()
         });
         let file = match patched {
             Some(file) => file,
@@ -248,6 +249,9 @@ pub fn bring(place: &Place, home: &Path, found: &Found, mut on: impl FnMut(u64, 
         ready.insert(sum, file);
     }
     swap::install(place, home, &found.news, &found.sealed, |sum| {
-        ready.get(sum).cloned().ok_or_else(|| fail("Bản đang cài vừa bị đổi, hãy thử lại."))
+        ready
+            .get(sum)
+            .cloned()
+            .ok_or_else(|| fail(t!("The installed version was just changed, please try again.")))
     })
 }

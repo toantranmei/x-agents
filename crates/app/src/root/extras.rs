@@ -11,6 +11,7 @@ use crate::ui::organisms::tree_pane::TreePane;
 use crate::ui::organisms::web_pane::{WebEvent, WebPane};
 use std::collections::HashSet;
 use x_agents_core::web::{Action, Aim, WebState, WebTab};
+use x_agents_lang::t;
 
 #[derive(Clone)]
 pub(crate) enum ExtraView {
@@ -82,7 +83,7 @@ fn fresh_page() -> String {
 
 fn page_name(tab: &WebTab) -> String {
     match (tab.title.as_str(), tab.url.as_str()) {
-        ("", "" | "about:blank") => "Tab mới".into(),
+        ("", "" | "about:blank") => t!("New tab").into(),
         ("", url) => url.split("://").last().unwrap_or(url).trim_end_matches('/').to_owned(),
         (title, _) => title.to_owned(),
     }
@@ -93,7 +94,7 @@ impl Root {
         self.close_tab_menu(window, cx);
         // File ở máy nào thì mở trong chỗ làm việc đang xem của máy đó.
         let Some(place) = self.layout.selected.clone() else {
-            return self.say("Chọn hoặc tạo một worktree trước đã.", cx);
+            return self.say(t!("Choose or create a worktree first."), cx);
         };
         self.layout.show_extra(&place, extra);
         self.changed(window, cx);
@@ -128,7 +129,7 @@ impl Root {
     ) {
         let beside = after.and_then(|id| self.layout.extras.get(&id)).map(|(place, _)| place.clone());
         let Some(place) = beside.or(self.layout.selected.clone()) else {
-            return self.say("Chọn hoặc tạo một worktree trước đã.", cx);
+            return self.say(t!("Choose or create a worktree first."), cx);
         };
         let extra = Extra::Page { id: fresh_page() };
         let id = match (show, after) {
@@ -357,14 +358,14 @@ impl Root {
     pub(crate) fn extra_name(&self, id: TermId, cx: &App) -> Option<String> {
         Some(match &self.layout.extras.get(&id)?.1 {
             Extra::File { path } => folder_name(path),
-            Extra::Changes => "Thay đổi".into(),
-            Extra::Search => "Tìm".into(),
-            Extra::History { file: None } => "Lịch sử".into(),
-            Extra::History { file: Some(file) } => format!("Lịch sử {}", folder_name(Path::new(file))),
-            Extra::Page { .. } => self.page_tab(id).map_or_else(|| "Tab mới".into(), page_name),
+            Extra::Changes => t!("Changes").into(),
+            Extra::Search => t!("Search").into(),
+            Extra::History { file: None } => t!("History").into(),
+            Extra::History { file: Some(file) } => t!("History of {}", folder_name(Path::new(file))),
+            Extra::Page { .. } => self.page_tab(id).map_or_else(|| t!("New tab").into(), page_name),
             Extra::Web => match self.extras.get(&id) {
                 Some((ExtraView::Web(view), _)) => view.read(cx).title(),
-                _ => "Trình duyệt".into(),
+                _ => t!("Browser").into(),
             },
         })
     }
@@ -518,7 +519,7 @@ impl Root {
                     return;
                 }
             }
-            let _ = this.update(cx, |this, cx| this.say(format!("Không thấy file {shown}."), cx));
+            let _ = this.update(cx, |this, cx| this.say(t!("File not found: {shown}."), cx));
         })
         .detach();
     }
