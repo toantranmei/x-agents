@@ -25,6 +25,25 @@ jobs:
           & "$root\bin\x-agents.exe" --version
           if ($LASTEXITCODE -ne 0) { throw 'The x-agents command does not start.' }
           Get-Process x-agents -ErrorAction SilentlyContinue | Format-Table Id, ProcessName, Path
+      - name: Find out why it failed
+        if: failure()
+        shell: powershell
+        run: |
+          $root = "$env:LOCALAPPDATA\Programs\x-agents"
+          Get-ChildItem $root, "$env:USERPROFILE\.x-agents" -Recurse -ErrorAction Continue | Select-Object FullName, Length | Format-Table -AutoSize | Out-String -Width 200
+          foreach ($n in 'Programs', 'Desktop') { $d = [Environment]::GetFolderPath($n); "$n = $d, exists: $(if ($d) { Test-Path $d })" }
+          foreach ($run in @('x-agents.exe', '--build'), @('may-nha.exe', '--build'), @('bin\x-agents.exe', '--build'), @('may-nha.exe', '--dang-ky')) {
+            foreach ($dir in $root, "$env:USERPROFILE\.x-agents\cap-nhat\moi") {
+              $exe = Join-Path $dir $run[0]
+              if (Test-Path $exe) {
+                $p = Start-Process $exe $run[1] -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+                $null = $p.Handle
+                if (-not $p.WaitForExit(15000)) { $p.Refresh(); "still open, window: $($p.MainWindowTitle)"; $p.Kill() }
+                "$exe $($run[1]) -> $($p.ExitCode)"; Get-Content out.txt, err.txt
+              }
+            }
+          }
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 2; StartTime = (Get-Date).AddMinutes(-5) } -ErrorAction SilentlyContinue | Format-List Message
 
   mac:
     name: macOS
