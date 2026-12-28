@@ -13,7 +13,7 @@ Bấm đúp `Phat hanh.command`. Nó hỏi số phiên bản và một dòng "c�
 
 Sửa trong `plugins/`, tăng `version` của plugin đó trong `plugins/plugins.json`, giữ nguyên số trong `Cargo.toml`, rồi đẩy lên `main`. GitHub đóng gói, ký và thay danh sách plugin của bản phát hành gần nhất, mất vài phút; máy đang dùng tự lấy. Plugin mới cần app mới hơn thì ghi số app vào `needs`: máy chưa lên app đó sẽ giữ plugin cũ.
 
-Lần đầu nó tạo kho và hai khoá. **Giữ kỹ `~/.x-agents-khoa`**, chép thêm một bản ra chỗ an toàn:
+Lần đầu nó tạo kho và hai khoá, gửi vào GitHub Secrets (`X_AGENTS_KHOA`, `X_AGENTS_KY`). Từ đó phát hành chỉ dùng bản trên GitHub. `~/.x-agents-khoa` là bản dự phòng, vì GitHub Secrets không đọc ra lại được: cất nó vào trình quản lý mật khẩu, rồi xoá khỏi máy cũng được.
 
 | File | Dùng để | Mất thì |
 |---|---|---|

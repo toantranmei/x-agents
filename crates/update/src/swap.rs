@@ -202,6 +202,12 @@ fn prove(next: &Path, pieces: &[crate::Piece], folder: &Path, version: &str) -> 
 
 fn save(folder: &Path, trial: &Trial) -> Res<()> {
     let path = folder.join(TRIAL);
+    // Cài lần đầu, hoặc cài đè đúng bản đang có: không có bản nào để quay về, "trả lại" lúc này là xoá mất app.
+    if trial.from.is_empty() || trial.from == trial.to {
+        let _ = fs::remove_file(&path);
+        clear(&trial.old);
+        return Ok(());
+    }
     write(&path, &serde_json::to_vec(trial).map_err(fail)?, false)
 }
 
@@ -326,7 +332,10 @@ mod tests {
         };
         fs::create_dir_all(&place.root).unwrap();
         assert_eq!(put("0.1.0", "một", "phu"), (Ok(()), 3));
-        fine(&home, "0.1.0");
+        // Bản đầu tiên có sập bao nhiêu lần cũng phải còn đó: chẳng có gì để thay.
+        assert_eq!([(); 4].map(|()| note_start(&home)), [(); 4].map(|()| Start::Normal));
+        assert_eq!((read(mark), read("bin/chinh")), ("0.1.0".into(), "một".into()));
+        assert!(put_back(&home).is_err());
         // Chỉ hỏi những file đã đổi.
         assert_eq!(put("0.2.0", "hai", "phu"), (Ok(()), 2));
         assert_eq!((read(mark), read("bin/chinh")), ("0.2.0".into(), "hai".into()));
