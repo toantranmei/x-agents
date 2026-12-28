@@ -97,8 +97,10 @@ jobs:
       - run: |
           sudo apt-get update
           sudo apt-get install -y mingw-w64
-          pipx install cargo-zigbuild==0.25.1
-          pipx inject cargo-zigbuild ziglang==0.17.1
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install -q cargo-zigbuild==0.25.1 ziglang==0.17.1
+          # cargo-zigbuild tìm zig qua `python3 -m ziglang`, nên python của chỗ này phải đứng trước.
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
           rustup toolchain install stable --profile minimal --target x86_64-pc-windows-gnu
           rustup default stable
       - uses: Swatinem/rust-cache@v2
