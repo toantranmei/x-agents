@@ -19,7 +19,7 @@ sha2 = { version = "0.11", default-features = false }
 flate2 = "1.1"
 # Chạy kịch bản của agent cạnh trình duyệt, không có file hay mạng.
 rquickjs = { version = "0.9", default-features = false }
-ruzstd = { version = "0.8", default-features = false, features = ["std"] }
+ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
