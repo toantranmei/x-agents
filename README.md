@@ -87,7 +87,7 @@ The agent receives your note, the selector, a screenshot and, when the page expo
 Agents can drive the same browser from the command line with `x-agents web`, or over MCP with `x-agents mcp`.
 
 </td>
-<td width="52%" valign="top"><img src="docs/anh/chi-cho-agent.webp" alt="A button on a web page is selected and a note to the agent is being written"></td>
+<td width="52%" valign="top"><img width="440" src="docs/anh/chi-cho-agent.webp" alt="A button on a web page is selected and a note to the agent is being written"></td>
 </tr>
 </table>
 
@@ -101,7 +101,7 @@ Syntax-coloured diffs, history, push and pull. x-agents never force pushes, keep
 
 <table>
 <tr>
-<td width="46%" valign="top"><img src="docs/anh/han-muc.webp" alt="Usage panel with five-hour and weekly bars for two accounts"></td>
+<td width="46%" valign="top"><img width="400" src="docs/anh/han-muc.webp" alt="Usage panel with five-hour and weekly bars for two accounts"></td>
 <td valign="top">
 
 Usage for every Claude and Codex account, with the time each window resets and when you will run out at the current pace.
@@ -151,14 +151,10 @@ The first build takes several minutes because it compiles the GPUI interface lib
 
 ## How it fits together
 
-```mermaid
-flowchart LR
-  app["app<br/>window, GPUI"] --> daemon
-  cli["cli<br/>x-agents command"] --> daemon
-  agent["agents<br/>Claude, Codex, Cursor"] --> cli
-  daemon["core<br/>terminals, git, projects"] --> pty["pty"]
-  daemon <-->|"SSH, or a direct encrypted link"| other["core<br/>on your other machine"]
-  daemon --> web["browser plugin"]
+```text
+ app (window) ────┐
+                  ├──▶ core (background process) ◀── SSH or direct link ──▶ core on your other machine
+ x-agents (CLI) ──┘      terminals, git, projects, chat
 ```
 
 The window is only a client. Everything that must survive lives in the background process, and a remote machine speaks the same protocol. More in [docs/kien-truc.md](docs/kien-truc.md) (in Vietnamese).

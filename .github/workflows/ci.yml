@@ -15,6 +15,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Ghim số để một bản clippy mới không làm hỏng pull request của người khác. Tăng số thì sửa luôn các nhắc mới.
+  RUST: "1.97.0"
 
 jobs:
   linux:
@@ -26,8 +28,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang libssl-dev libfontconfig-dev libfreetype-dev libvulkan-dev libwayland-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libxcb-render0-dev libxcb-shm0-dev libxcb-xkb-dev
-          rustup toolchain install stable --profile minimal --component rustfmt,clippy
-          rustup default stable
+          rustup toolchain install $RUST --profile minimal --component rustfmt,clippy
+          rustup default $RUST
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
@@ -41,8 +43,8 @@ jobs:
       - run: |
           sudo apt-get update
           sudo apt-get install -y mingw-w64
-          rustup toolchain install stable --profile minimal --component clippy --target x86_64-pc-windows-gnu
-          rustup default stable
+          rustup toolchain install $RUST --profile minimal --component clippy --target x86_64-pc-windows-gnu
+          rustup default $RUST
       - uses: Swatinem/rust-cache@v2
       - env:
           CXXSTDLIB_x86_64_pc_windows_gnu: ""
@@ -54,7 +56,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: |
-          rustup toolchain install stable --profile minimal --component clippy
-          rustup default stable
+          rustup toolchain install $RUST --profile minimal --component clippy
+          rustup default $RUST
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace -- -D warnings

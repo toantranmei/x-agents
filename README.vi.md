@@ -83,7 +83,7 @@ Agent nhận lời dặn, selector, hình chụp, và component React hay Vue c�
 Agent tự lái được trình duyệt này bằng `x-agents web`, hoặc qua MCP bằng `x-agents mcp`.
 
 </td>
-<td width="52%" valign="top"><img src="docs/anh/chi-cho-agent.webp" alt="Một nút trên trang đang được chọn, bên dưới là ô viết lời dặn cho agent"></td>
+<td width="52%" valign="top"><img width="440" src="docs/anh/chi-cho-agent.webp" alt="Một nút trên trang đang được chọn, bên dưới là ô viết lời dặn cho agent"></td>
 </tr>
 </table>
 
@@ -97,7 +97,7 @@ Diff tô màu theo ngữ pháp, lịch sử, đẩy và kéo. Không bao giờ f
 
 <table>
 <tr>
-<td width="46%" valign="top"><img src="docs/anh/han-muc.webp" alt="Bảng hạn mức với thanh 5 giờ và thanh tuần của hai tài khoản"></td>
+<td width="46%" valign="top"><img width="400" src="docs/anh/han-muc.webp" alt="Bảng hạn mức với thanh 5 giờ và thanh tuần của hai tài khoản"></td>
 <td valign="top">
 
 Hạn mức của từng tài khoản Claude và Codex, giờ làm mới, và theo đà này thì hết lúc nào.
