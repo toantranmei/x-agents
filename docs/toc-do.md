@@ -90,4 +90,4 @@ Trên Mac của bạn, zsh không cấu hình mở mất 27 ms, có cấu hình 
 
 ## Chưa đo
 
-Cửa sổ Orca (Electron) không chạy được ở máy đo. `So toc do.command` đo cả hai app ngay trên Mac. Đo lại phần đọc chữ: `cargo run --release -p x-agents-app --example toc_do_man_hinh -- FILE…`, mẫu lấy từ `terminal-pipeline-bench.mjs` của Orca.
+Cửa sổ Orca (Electron) không chạy được ở máy đo. `scripts/mac/So toc do.command` đo cả hai app ngay trên Mac. Đo lại phần đọc chữ: `cargo run --release -p x-agents-app --example toc_do_man_hinh -- FILE…`, mẫu lấy từ `terminal-pipeline-bench.mjs` của Orca.

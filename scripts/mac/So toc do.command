@@ -1,6 +1,6 @@
 #!/bin/bash
 # Bấm đúp khi Orca và x-agents đang cùng mở: so dung lượng, bộ nhớ và CPU lúc để yên. Chỉ đọc, không đổi gì.
-cd "$(dirname "$0")" || exit 1
+cd "$(dirname "$0")/../.." || exit 1
 mkdir -p target
 orca=$(ls -d /Applications/Orca.app "$HOME/Applications/Orca.app" 2>/dev/null | head -1)
 seconds=20

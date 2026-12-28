@@ -1,6 +1,6 @@
 #!/bin/bash
 # Bấm đúp trong Finder: build (lần đầu lâu) rồi mở x-agents.app.
-cd "$(dirname "$0")" || exit 1
+cd "$(dirname "$0")/../.." || exit 1
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
 stop() { echo; echo "$1"; echo "$1" >> target/build.log; read -r -p "Bấm Enter để đóng."; exit 1; }
 mkdir -p target; : > target/build.log

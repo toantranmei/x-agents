@@ -5,7 +5,7 @@
 # Lần đầu nó tạo kho trên GitHub và hai chìa khoá, gửi vào phần bí mật của kho; các lần sau chỉ dùng bản trên GitHub.
 # ~/.x-agents-khoa là bản dự phòng vì GitHub không cho đọc bí mật ra lại. Cất nó vào trình quản lý mật khẩu rồi xoá khỏi
 # máy cũng được. Mất cả hai nơi là các máy đã cài không nhận bản mới được nữa.
-cd "$(dirname "$0")" || exit 1
+cd "$(dirname "$0")/../.." || exit 1
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 # Đặt sẵn X_AGENTS_PHAT=c thì không hỏi gì, câu nào cũng lấy câu trả lời mặc định; BAN và GHI_CHU là số và dòng "có gì mới".
