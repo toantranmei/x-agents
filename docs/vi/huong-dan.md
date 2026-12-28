@@ -1,6 +1,6 @@
 # Hướng dẫn dùng x-agents
 
-Mọi chức năng, phím tắt và những điều cần biết trước khi dùng. Cài đặt lần đầu xem ở [README](../README.vi.md#cài).
+Mọi chức năng, phím tắt và những điều cần biết trước khi dùng. Cài đặt lần đầu xem ở [README](../../README.vi.md#cài).
 
 **Mục lục:** [Phím tắt](#phím-tắt-và-xếp-chỗ) · [Cây thư mục](#cây-thư-mục) · [Tìm chữ](#tìm-chữ-trong-cả-dự-án) · [File và diff](#xem-file-và-diff) · [Hạn mức](#hạn-mức) · [Ổ đĩa](#ổ-đĩa) · [Trạng thái agent](#trạng-thái-agent) · [Chat](#chat) · [Nhiều tài khoản](#nhiều-tài-khoản) · [Máy khác](#máy-khác) · [Tài nguyên](#đang-chạy-gì-tốn-bao-nhiêu) · [Trình duyệt](#trình-duyệt) · [Git](#git) · [Chuột phải](#chuột-phải) · [Cài đặt](#cài-đặt) · [Dữ liệu và dự án mới](#dữ-liệu-và-dự-án-mới) · [Giới hạn](#giới-hạn-hiện-tại)
 

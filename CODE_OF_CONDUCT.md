@@ -2,7 +2,7 @@
 
 This project follows the [Contributor Covenant, version 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/).
 
-In short: be kind, assume good intent, criticise the work and not the person. Harassment, insults and sharing someone's private information are not accepted. Beginners and questions in Vietnamese or English are welcome.
+In short: be kind, assume good intent, criticise the work and not the person. Harassment, insults and sharing someone's private information are not accepted. Beginners are welcome, in English or Vietnamese.
 
 This applies in issues, pull requests, discussions and anywhere someone represents the project.
 

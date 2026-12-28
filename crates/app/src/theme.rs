@@ -38,7 +38,7 @@ pub struct Theme {
     pub tame: bool,
 }
 
-/// Bộ màu riêng của x-agents, và là mặc định. Căn cứ và cách tính: `docs/mau.md`.
+/// Bộ màu riêng của x-agents, và là mặc định. Căn cứ và cách tính: `docs/vi/mau.md`.
 pub const OWN: Theme = Theme {
     id: "x-agents",
     name: "Mặc định",
@@ -229,7 +229,7 @@ mod tests {
         }
     }
 
-    /// Khoảng nghiên cứu ủng hộ cho chữ sáng trên nền tối, xem `docs/mau.md`.
+    /// Khoảng nghiên cứu ủng hộ cho chữ sáng trên nền tối, xem `docs/vi/mau.md`.
     #[test]
     fn own_text_is_neither_glaring_nor_faint() {
         assert!((7. ..=10.).contains(&contrast(OWN.text, OWN.base)));

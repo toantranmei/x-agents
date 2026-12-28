@@ -33,7 +33,7 @@ Git worktrees, terminals that outlive the window, and your other machine, in one
 | **Linux**, Intel Macs | [Build from source](#build-from-source) |
 
 ```sh
-curl -fsSL https://github.com/toantranmei/x-agents/releases/latest/download/cai-dat.sh | sh
+curl -fsSL https://github.com/toantranmei/x-agents/releases/latest/download/install.sh | sh
 ```
 
 You install once. After that x-agents looks for a new version every six hours, downloads only what changed, and installs it without stopping your terminals.
@@ -120,7 +120,7 @@ x-agents never reads or stores your passwords or tokens.
 
 **Also included:** a chat view for Claude, Codex and Cursor, split panes and separate windows, jump-to-anything (<kbd>⌘J</kbd> / <kbd>Ctrl+Shift+J</kbd>), search across a project, memory and CPU per project, and a disk cleaner for old worktrees, caches and agent sessions.
 
-The [user guide](docs/huong-dan.md) covers everything, including all shortcuts (in Vietnamese).
+See the [user guide](docs/guide.md) for shortcuts and setup, and the [changelog](CHANGELOG.md) for what is new.
 
 ## How light is it?
 
@@ -134,7 +134,7 @@ Measured on the same two-core Linux machine against the background service of [O
 | Printing 30 MB in a terminal | 1,347–2,462 ms | 398–495 ms |
 | Opening a terminal | 60 ms | 37 ms |
 
-Orca's service does more (accounts, bots), so its memory and start time are not a like-for-like comparison. Method and the remaining numbers: [docs/toc-do.md](docs/toc-do.md).
+Orca's service does more (accounts, bots), so its memory and start time are not a like-for-like comparison. Method and the remaining numbers: [benchmarks](docs/vi/toc-do.md) (in Vietnamese).
 
 ## Build from source
 
@@ -157,7 +157,7 @@ The first build takes several minutes because it compiles the GPUI interface lib
  x-agents (CLI) ──┘      terminals, git, projects, chat
 ```
 
-The window is only a client. Everything that must survive lives in the background process, and a remote machine speaks the same protocol. More in [docs/kien-truc.md](docs/kien-truc.md) (in Vietnamese).
+The window is only a client. Everything that must survive lives in the background process, and a remote machine speaks the same protocol. More in [docs/architecture.md](docs/architecture.md).
 
 ## Current limits
 

@@ -11,7 +11,7 @@ Git worktree, terminal vẫn sống khi đóng cửa sổ, và cả máy kia c�
 [![CI](https://github.com/toantranmei/x-agents/actions/workflows/ci.yml/badge.svg)](https://github.com/toantranmei/x-agents/actions/workflows/ci.yml)
 [![Giấy phép MIT](https://img.shields.io/badge/gi%E1%BA%A5y%20ph%C3%A9p-MIT-3f7f5b)](LICENSE)
 
-[Cài](#cài) · [Có gì](#có-gì) · [Hướng dẫn dùng](docs/huong-dan.md) · [Đóng góp](docs/dong-gop.md) · [English](README.md)
+[Cài](#cài) · [Có gì](#có-gì) · [Hướng dẫn dùng](docs/vi/huong-dan.md) · [Đóng góp](docs/vi/dong-gop.md) · [English](README.md)
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/anh/tong-quan-sang.webp">
@@ -29,7 +29,7 @@ Git worktree, terminal vẫn sống khi đóng cửa sổ, và cả máy kia c�
 | **Linux**, Mac Intel | [Tự build](#tự-build) |
 
 ```sh
-curl -fsSL https://github.com/toantranmei/x-agents/releases/latest/download/cai-dat.sh | sh
+curl -fsSL https://github.com/toantranmei/x-agents/releases/latest/download/install.sh | sh
 ```
 
 Cài một lần thôi. Từ đó x-agents tự tìm bản mới mỗi 6 tiếng, chỉ tải phần đã đổi, và cài mà không dừng terminal nào.
@@ -116,11 +116,11 @@ x-agents không đọc và không giữ mật khẩu hay token.
 
 **Ngoài ra:** chat với Claude, Codex và Cursor, chia khung và tách cửa sổ, nhảy nhanh tới mọi thứ (<kbd>⌘J</kbd> / <kbd>Ctrl+Shift+J</kbd>), tìm chữ trong cả dự án, bộ nhớ và CPU theo từng dự án, dọn ổ đĩa.
 
-Đầy đủ chức năng, phím tắt và giới hạn: [hướng dẫn dùng](docs/huong-dan.md). Số đo tốc độ: [docs/toc-do.md](docs/toc-do.md).
+Đầy đủ chức năng, phím tắt và giới hạn: [hướng dẫn dùng](docs/vi/huong-dan.md). Số đo tốc độ: [docs/vi/toc-do.md](docs/vi/toc-do.md).
 
 ## Tự build
 
-Cần Rust 1.95 trở lên. Trên Mac thì dùng bản Rust ổn định mới nhất (`rustup update stable`) và chạy thêm `xcode-select --install`. Gói cần cho Linux nằm ở [hướng dẫn đóng góp](docs/dong-gop.md#chuẩn-bị).
+Cần Rust 1.95 trở lên. Trên Mac thì dùng bản Rust ổn định mới nhất (`rustup update stable`) và chạy thêm `xcode-select --install`. Gói cần cho Linux nằm ở [hướng dẫn đóng góp](docs/vi/dong-gop.md#chuẩn-bị).
 
 ```sh
 git clone https://github.com/toantranmei/x-agents
@@ -133,7 +133,7 @@ Lần đầu mất nhiều phút vì phải dựng thư viện giao diện GPUI.
 
 ## Đóng góp
 
-Báo lỗi, sửa lỗi hay góp ý đều được, bằng tiếng Việt hoặc tiếng Anh. Xem [hướng dẫn đóng góp](docs/dong-gop.md) và [cách các phần khớp với nhau](docs/kien-truc.md). Lỗi bảo mật thì [báo riêng](SECURITY.md).
+Báo lỗi, sửa lỗi hay góp ý đều được, bằng tiếng Việt hoặc tiếng Anh. Xem [hướng dẫn đóng góp](docs/vi/dong-gop.md) và [cách các phần khớp với nhau](docs/architecture.md). Lỗi bảo mật thì [báo riêng](SECURITY.md).
 
 ## Giấy phép
 

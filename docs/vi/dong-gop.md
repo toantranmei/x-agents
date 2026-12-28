@@ -1,12 +1,12 @@
 # Đóng góp cho x-agents
 
-Issue và pull request viết bằng tiếng Việt hay tiếng Anh đều được. [English version](../CONTRIBUTING.md).
+Issue và pull request viết bằng tiếng Việt hay tiếng Anh đều được. [English version](../../CONTRIBUTING.md).
 
 ## Trước khi bắt tay
 
 - **Sửa nhỏ:** mở pull request luôn.
 - **Chức năng mới hoặc đổi cách hoạt động:** mở issue trước. x-agents cố ý giữ gọn, nên thống nhất ý tưởng trước thì bạn đỡ phí công.
-- **Lỗi bảo mật:** đừng mở issue, làm theo [SECURITY.md](../SECURITY.md).
+- **Lỗi bảo mật:** đừng mở issue, làm theo [SECURITY.md](../../SECURITY.md).
 
 Chưa làm lúc này: sửa file trong app, bot, tự động theo lịch, nối với GitHub hay Linear, app điện thoại, tài khoản đám mây.
 
@@ -59,14 +59,25 @@ Thử chat với agent thật: đặt `X_AGENTS_THU_CLAUDE=claude`, `X_AGENTS_TH
 - **Màu:** dùng tên có trong `ui/tokens.rs` (`hover`, `chosen`, `line`…), không tự pha màu hay độ mờ. Có bài thử canh cả màu lẫn thứ tự tầng.
 - **Tốc độ:** nhẹ là lý do dự án này tồn tại. Tránh việc phải làm ở mỗi khung hình, tránh hỏi đi hỏi lại, tránh thêm thư viện khi thư viện chuẩn đủ dùng. Thêm thư viện thì nói lý do.
 - **Mọi hệ máy:** sửa `core` hay `app` thì phải build được trên Linux, macOS, Windows, và nên chạy được khi dự án nằm ở máy khác.
-- **Mã của người khác:** không chép mã GPL hay AGPL. Chép từ dự án MIT, BSD hay Apache thì ghi vào [THIRD-PARTY.md](../THIRD-PARTY.md) kèm giấy phép.
+- **Mã của người khác:** không chép mã GPL hay AGPL. Chép từ dự án MIT, BSD hay Apache thì ghi vào [THIRD-PARTY.md](../../THIRD-PARTY.md) kèm giấy phép.
 - **Dùng AI thì được.** Bạn chịu trách nhiệm về kết quả: đọc, chạy thử và giải thích được nó.
+
+## Lời commit
+
+Theo [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), viết bằng tiếng Anh: `<loại>(<phần>): <tóm tắt>`, ví dụ `fix(core): keep scrollback after a reconnect`.
+
+- **Loại:** `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, `revert`.
+- **Tóm tắt:** câu mệnh lệnh, chữ thường, không dấu chấm cuối, cả dòng tối đa 72 ký tự.
+- Thay đổi làm hỏng cách dùng cũ thì thêm `!` trước dấu hai chấm.
+
+Mỗi pull request được gộp thành một commit mang tên của pull request, nên GitHub kiểm tên đó. Các commit trong nhánh của bạn viết sao cũng được.
 
 ## Pull request
 
 1. Tách nhánh từ `main`, mỗi pull request một việc.
 2. Nói vấn đề trước, rồi tới cách sửa. Thứ gì nhìn thấy được thì kèm ảnh trước và sau.
 3. Sửa lỗi thì thêm bài thử, nếu thử được.
-4. Đừng đổi số phiên bản trong `Cargo.toml` và `plugins/plugins.json`: số tăng trên `main` là phát hành ngay, nên người giữ kho làm việc đó. Cách phát hành: [phat-hanh.md](phat-hanh.md).
+4. Người dùng nhận ra được thay đổi thì thêm một dòng vào mục **Unreleased** của [CHANGELOG.md](../../CHANGELOG.md).
+5. Đừng đổi số phiên bản trong `Cargo.toml` và `plugins/plugins.json`: số tăng trên `main` là phát hành ngay, nên người giữ kho làm việc đó. Cách phát hành: [releasing.md](../releasing.md).
 
-Gửi mã nghĩa là bạn đồng ý phát hành nó theo [giấy phép MIT](../LICENSE) và theo [quy tắc ứng xử](../CODE_OF_CONDUCT.md).
+Gửi mã nghĩa là bạn đồng ý phát hành nó theo [giấy phép MIT](../../LICENSE) và theo [quy tắc ứng xử](../../CODE_OF_CONDUCT.md).

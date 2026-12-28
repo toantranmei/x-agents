@@ -1,6 +1,6 @@
 # Contributing to x-agents
 
-Thanks for helping. Issues and pull requests are welcome in English or Vietnamese. [Bản tiếng Việt](docs/dong-gop.md).
+Thanks for helping. Issues and pull requests are welcome in English or Vietnamese. [Bản tiếng Việt](docs/vi/dong-gop.md).
 
 ## Before you start
 
@@ -82,7 +82,7 @@ If you changed the interface, also run `scripts/do-cua-so.sh`. It opens the real
 | `crates/update`, `crates/setup` | Updates and the Windows installer |
 | `plugins/trinh-duyet` | Browser plugin (Electron) |
 
-The reasoning behind this split is in [docs/kien-truc.md](docs/kien-truc.md). Comments and documents in the repository are mostly in Vietnamese. New ones may be in either language.
+The reasoning behind this split is in [docs/architecture.md](docs/architecture.md). Many existing code comments are in Vietnamese. Write new ones in English.
 
 ## Conventions
 
@@ -98,11 +98,33 @@ The reasoning behind this split is in [docs/kien-truc.md](docs/kien-truc.md). Co
 
 **AI help is fine.** You are responsible for the result: read it, run it and be able to explain it.
 
+## Commit messages
+
+Commits follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), in English:
+
+```text
+<type>(<optional scope>): <summary>
+```
+
+- **Types:** `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, `revert`.
+- **Scope:** the part you changed, such as `app`, `core`, `cli`, `browser`, `remote` or `update`.
+- **Summary:** imperative, lower case, no full stop, 72 characters at most for the whole line.
+- **Breaking change:** add `!` before the colon and explain it in the body.
+
+```text
+feat(browser): add device emulation
+fix(core): keep scrollback after a reconnect
+docs: explain how to pair two machines
+```
+
+Pull requests are squashed into one commit whose message is the pull request title, so CI checks the title. Commits inside your branch can be as rough as you like.
+
 ## Pull requests
 
 1. Branch from `main` and keep one topic per pull request.
 2. Describe the problem, then the change. Add before and after images for anything visible.
 3. Add a test when you fix a bug, if it can be tested.
-4. Leave the version number in `Cargo.toml` alone. Raising it on `main` publishes a release, so maintainers do that. The same goes for plugin versions in `plugins/plugins.json`.
+4. Add a line under **Unreleased** in [CHANGELOG.md](CHANGELOG.md) if users will notice the change.
+5. Leave the version number in `Cargo.toml` alone. Raising it on `main` publishes a release, so maintainers do that. The same goes for plugin versions in `plugins/plugins.json`.
 
 By contributing you agree that your work is released under the [MIT license](LICENSE), and to follow our [code of conduct](CODE_OF_CONDUCT.md).
