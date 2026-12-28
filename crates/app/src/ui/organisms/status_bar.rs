@@ -1,0 +1,119 @@
+//! Thanh dưới cùng: đang nối với máy nào, ở nhánh nào, thư mục nào.
+
+use crate::fresh::{self, State, Updates};
+use crate::root::clean::bytes;
+use crate::root::disk::Tab;
+use crate::root::quota::span;
+use crate::root::*;
+use crate::ui::atoms::*;
+use crate::ui::molecules::{quota, signal_mark, status_item};
+use crate::ui::tokens;
+use crate::ui::tokens::px;
+use gpui::{prelude::*, *};
+use x_agents_core::scope::{machine_of_path, plain};
+
+impl Root {
+    pub(crate) fn render_status(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let place = self.layout.selected.as_ref();
+        let host = self.host(place.map_or(0, |p| machine_of_path(p))).unwrap_or(&self.hosts[0]);
+        let tree = self.projects.iter().flat_map(|p| &p.worktrees).find(|w| Some(&w.path) == place);
+        div()
+            .flex_none()
+            .w_full()
+            .h(tokens::status())
+            .pl_4()
+            .pr_2()
+            .flex()
+            .items_center()
+            .gap_4()
+            .text_xs()
+            .text_color(tokens::dim())
+            .child(host_state(host))
+            .children(tree.map(|w| {
+                status_item(icon::BRANCH, branch_name(w))
+                    .id("nhanh")
+                    .min_w_0()
+                    .max_w(px(260.))
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(tokens::text()))
+                    .tooltip(|_, cx| cx.new(|_| Hint("Đổi nhánh".into())).into())
+                    .on_click(cx.listener(|this, _, w, cx| this.open_branches(w, cx)))
+            }))
+            .children(
+                place
+                    .filter(|_| self.room(window) >= 600.)
+                    .map(|p| status_item(icon::FOLDER, plain(p).display().to_string())),
+            )
+            .child(div().flex_1())
+            .children(self.quotas(host.id).into_iter().map(|(kind, account)| {
+                let (machine, time) = (host.id, x_agents_core::status::now());
+                let mut spans: Vec<_> = account.windows.iter().map(|w| span(w, time)).collect();
+                // Chật chỗ thì giữ khung sắp hết hơn.
+                if self.room(window) < 620. {
+                    spans.sort_by(|a, b| b.used.total_cmp(&a.used));
+                    spans.truncate(1);
+                }
+                quota(kind, &spans, self.quota_panel.is_some(), "Hạn mức đã dùng, bấm để xem chi tiết")
+                    .on_click(cx.listener(move |this, _, w, cx| this.toggle_quota(machine, w, cx)))
+            }))
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .gap_1()
+                    .child(self.load_button(host.id, cx))
+                    .children(self.port_button(host.id, cx)),
+            )
+            .children(self.low_volume(host.id).map(|v| {
+                chip("o-day", format!("Ổ chỉ còn {}", bytes(v.free)), true)
+                    .flex_none()
+                    .text_color(tokens::calling())
+                    .on_click(cx.listener(|this, _, w, cx| this.open_clean(Tab::Junk, w, cx)))
+            }))
+            .children(fresh_chip(cx.global::<Updates>()))
+            .child(
+                icon_button("cai-dat", icon::GEAR, "Cài đặt")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
+            )
+    }
+}
+
+/// Chỉ hiện khi có việc cho người dùng: đã cài xong và chờ mở lại.
+fn fresh_chip(updates: &Updates) -> Option<impl IntoElement> {
+    let State::Ready(version) = &updates.state else { return None };
+    let hint = "Terminal đang chạy vẫn giữ nguyên";
+    Some(
+        chip("ban-moi", format!("Mở lại để dùng bản {version}"), true)
+            .flex_none()
+            .tooltip(move |_, cx| cx.new(|_| Hint(hint.into())).into())
+            .on_click(|_, _, cx| fresh::restart(cx)),
+    )
+}
+
+/// Đang nối tới máy đó thế nào.
+fn host_state(host: &Host) -> Stateful<Div> {
+    let line = |tint: Hsla, text: String| {
+        div().flex().items_center().gap_1p5().child(dot(tint).size(px(6.))).child(text)
+    };
+    let (body, about) = match &host.link {
+        Link::Ready(_) if host.id == 0 => (line(tokens::good(), host.name.clone()), None),
+        Link::Ready(_) => {
+            let body = div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(host.name.clone())
+                .child(signal_mark(Some(&host.signal)));
+            (body, Some(host.signal.about(&host.name)))
+        }
+        Link::Connecting => (line(tokens::dim(), format!("{} · đang nối", host.name)), None),
+        Link::Lost(why) => {
+            (line(tokens::danger(), format!("{} · mất kết nối", host.name)), Some(why.clone()))
+        }
+    };
+    div()
+        .id("may")
+        .flex_none()
+        .child(body)
+        .when_some(about, |d, about| d.tooltip(move |_, cx| cx.new(|_| Hint(about.clone().into())).into()))
+}

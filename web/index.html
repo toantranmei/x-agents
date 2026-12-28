@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>x-agents</title>
+<meta name="claude:search" content="Trang giới thiệu x-agents, app máy tính viết bằng Rust để chạy nhiều agent lập trình song song. Một con vật 3D một mắt nhìn theo con trỏ, bản app thu nhỏ kéo tab chia khung được ngay trên trang, cuộc đua khởi động chạy theo thời gian thật, và ô gõ thử độ trễ khi làm từ xa. Landing page, product page, nền xanh bạc hà.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Unbounded:wght@500;700;800&display=swap">
+<style>
+:root{color-scheme:light;--mint:#7fcbb2;--mint2:#a9dfcb;--ink:#1a221e;--eye:#f6f1e2;--yolk:#edb850;--clay:#e2674a;
+--base:#1b211e;--side:#141916;--panel:#28312c;--raised:#37433d;--line:#35403a;--text:#d4c6a2;--dim:#b0ad99;--good:#8bc487;--busy:#83afe5;
+--big:"Unbounded","Be Vietnam Pro",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,Menlo,monospace}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--mint);color:var(--ink);font:17px/1.6 "Be Vietnam Pro",system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:var(--big);font-weight:800;line-height:1.14;letter-spacing:-.02em;margin:0;text-wrap:balance}
+h1{font-size:clamp(33px,5.3vw,74px)}h2{font-size:clamp(28px,4vw,54px)}
+h3{font-size:20px;line-height:1.35;margin:0}p{margin:0;max-width:62ch}a{color:inherit}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:3px solid var(--clay);outline-offset:3px;border-radius:8px}
+.band{position:relative;z-index:1;padding:clamp(72px,9vw,136px) max(5vw,18px)}
+.in{max-width:1240px;margin:auto}
+#san{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="san" aria-hidden="true"></canvas>
+
+<style>
+header{position:sticky;top:0;z-index:20;height:64px;display:flex;align-items:center;gap:28px;padding:0 max(5vw,18px);font-weight:600;font-size:15px}
+header .ten{display:flex;align-items:center;gap:10px;font:700 17px var(--big);text-decoration:none;margin-right:auto}
+header svg{width:30px;height:30px}
+header nav{display:flex;gap:24px}header nav a{text-decoration:none;padding:10px 0}header nav a:hover{text-decoration:underline;text-underline-offset:5px}
+.nut{display:inline-flex;align-items:center;min-height:52px;padding:0 26px;border-radius:26px;border:0;background:var(--ink);color:var(--eye);font-weight:600;text-decoration:none;transition:transform .15s}
+.nut:hover{transform:translateY(-2px)}.nut:active{transform:translateY(1px) scale(.98)}
+header .nut{min-height:42px;padding:0 18px;font-size:14px}
+.mo{position:relative;z-index:1;min-height:calc(100svh - 64px);padding:0 max(5vw,18px) 48px;display:grid}
+.mo .in{width:100%;display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:24px;align-items:center}
+.mo p{font-size:clamp(17px,1.5vw,20px);margin:26px 0 34px;max-width:46ch}
+.mo small{display:block;margin-top:18px;font-size:14.5px;max-width:44ch}
+.cho{aspect-ratio:1;width:100%;max-height:74svh;justify-self:center}
+.cho svg{width:100%;height:100%}.co3d .cho svg{visibility:hidden}
+@media(max-width:820px){header nav{display:none}.mo .in{grid-template-columns:minmax(0,1fr);align-content:start;gap:4px}.mo .cho{order:-1;width:min(76vw,42svh)}.mo p{margin:16px 0 22px}}
+</style>
+<header>
+  <a class="ten" href="#dau"><svg viewBox="100 100 824 824" aria-hidden="true"><use href="#con"/></svg>x-agents</a>
+  <nav aria-label="Các phần"><a href="#dan">Cách làm việc</a><a href="#thu">Thử app</a><a href="#nhanh">Tốc độ</a><a href="#xa">Hai máy</a></nav>
+  <a class="nut" href="#tai">Tải về</a>
+</header>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <g id="con"><g stroke="currentColor" stroke-linecap="round" fill="none" stroke-width="150"><path d="M512 512C430 430 350 420 268 318"/><path d="M512 512C600 440 640 340 760 246"/><path d="M512 512C440 600 400 650 262 716"/><path d="M512 512C600 580 680 620 716 772"/></g><circle cx="512" cy="512" r="196" fill="currentColor"/><circle cx="512" cy="506" r="128" fill="#f6f1e2"/><circle cx="552" cy="470" r="62" fill="#1a221e"/><circle cx="574" cy="446" r="20" fill="#f6f1e2"/><circle cx="760" cy="246" r="34" fill="#edb850"/></g>
+</defs></svg>
+
+<main>
+<section class="mo" id="dau"><div class="in">
+  <div>
+    <h1>Một con mắt trông cả đàn agent</h1>
+    <p>x-agents là app máy tính để chạy Claude Code, Codex và Cursor cùng lúc, mỗi agent một bản sao code riêng. Viết lại từ đầu bằng Rust, nên phần chạy nền chỉ chiếm khoảng 7 MB.</p>
+    <a class="nut" href="#thu">Thử ngay trên trang này</a>
+    <small>Bản cài cho macOS và Windows đang chuẩn bị phát hành. Chọc thử vào con mắt đi, nó biết nhột.</small>
+  </div>
+  <div class="cho" data-cho="dau"><svg viewBox="100 100 824 824" role="img" aria-label="Con vật hình chữ X có một con mắt, biểu tượng của x-agents"><use href="#con"/></svg></div>
+</div></section>
+
+<style>
+#dan{position:relative;z-index:1;height:460vh}
+.khung{position:sticky;top:0;height:100svh;overflow:hidden}
+.khung .giua{position:absolute;left:50%;top:54%;width:min(30vw,38svh);aspect-ratio:1;transform:translate(-50%,-50%)}
+.loi{position:absolute;inset:84px 0 auto;text-align:center;padding:0 18px}
+.loi li{list-style:none;position:absolute;inset:0 18px auto;opacity:0;transition:opacity .35s}
+.loi li.on{opacity:1}.loi ul{margin:0;padding:0}
+.loi p{text-wrap:balance;margin:12px auto 0;font-size:18px;max-width:52ch}
+.loi h2{font-size:clamp(24px,3.3vw,44px)}
+.the{position:absolute;width:min(330px,43vw);background:var(--base);color:var(--text);border-radius:16px;font:13.5px/1.55 var(--mono);overflow:hidden;box-shadow:0 18px 0 -8px rgba(26,34,30,.18);transition:background .3s}
+.the header{all:unset;display:flex;align-items:center;gap:8px;padding:10px 14px;background:var(--side);font:600 14px "Be Vietnam Pro",sans-serif}
+.the i{width:9px;height:9px;border-radius:50%;background:var(--busy);flex:none}
+.the em{margin-left:auto;font-style:normal;font-weight:500;color:var(--dim);font-size:13px}
+.the pre{margin:0;padding:12px 14px 14px;white-space:pre-wrap;min-height:112px}
+.the[data-s=goi]{background:#3a3320}.the[data-s=goi] i{background:var(--yolk)}.the[data-s=xong] i{background:var(--good)}
+.t0{left:max(5vw,14px);top:31%}.t1{right:max(5vw,14px);top:27%}.t2{left:max(7vw,14px);bottom:7%}.t3{right:max(7vw,14px);bottom:9%}
+@media(max-width:820px){.the{width:44vw;font-size:11.5px;border-radius:12px}.the pre{min-height:86px;padding:9px 10px}.the header{padding:8px 10px;font-size:13px}.the em{display:none}.t0,.t1{top:36%}.t2,.t3{bottom:4%}.t2{left:14px}.t3{right:14px}.t0{left:14px}.t1{right:14px}.khung .giua{top:66%;width:27vw}.loi{inset:72px 0 auto}.loi p{font-size:16px}}
+.tinh #dan{height:auto}.tinh .khung{position:static;height:auto;overflow:visible;padding:40px 18px;display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr))}.tinh .loi,.tinh .loi li,.tinh .the,.tinh .khung .giua{position:static;opacity:1;transform:none;width:auto}.tinh .loi{grid-column:1/-1}.tinh .loi li{margin-bottom:28px}.tinh .khung .giua{display:none}
+</style>
+<section id="dan" aria-label="Cách làm việc"><div class="khung">
+  <div class="giua" data-cho="dan"></div>
+  <div class="loi"><ul>
+    <li class="on"><h2>Mỗi tay cầm một việc</h2><p>Mỗi agent làm trong một worktree riêng của git, nên không ai ghi đè lên ai.</p></li>
+    <li><h2>Ai đang làm, ai đã xong, nhìn là biết</h2><p>Trạng thái lấy từ chính Claude, Codex và Cursor, hiện ngay ở cột bên trái.</p></li>
+    <li><h2>Agent nào cần bạn thì nó gọi</h2><p>Bạn không phải mở từng tab để xem có ai đang chờ câu trả lời.</p></li>
+    <li><h2>Đóng app, việc vẫn chạy</h2><p>Terminal nằm ở phần chạy nền. Máy có tắt đột ngột thì mở lại vẫn đủ tab cũ, Claude và Codex tiếp đúng cuộc trò chuyện.</p></li>
+  </ul></div>
+  <div class="the t0" data-the><header><i></i>Claude<em>dang-nhap</em></header><pre></pre></div>
+  <div class="the t1" data-the><header><i></i>Codex<em>gio-hang</em></header><pre></pre></div>
+  <div class="the t2" data-the><header><i></i>Terminal<em>main</em></header><pre></pre></div>
+  <div class="the t3" data-the><header><i></i>Cursor<em>co-so-du-lieu</em></header><pre></pre></div>
+</div></section>
+
+<style>
+#thu{background:var(--eye)}
+.dau{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:20px 56px;align-items:end;margin-bottom:40px}
+@media(max-width:820px){.dau{grid-template-columns:minmax(0,1fr)}}
+.app{position:relative;height:min(660px,82svh);min-height:460px;background:#252d29;color:var(--text);border-radius:14px;display:grid;grid-template:minmax(0,1fr) 28px/232px minmax(0,1fr);overflow:hidden;font-size:13.5px;line-height:1.45;user-select:none;-webkit-user-select:none;box-shadow:0 34px 0 -18px rgba(26,34,30,.14)}
+.app .cot{padding:12px 10px;overflow:hidden}
+.den{display:flex;gap:8px;padding:2px 6px 14px}.den b{width:12px;height:12px;border-radius:50%;background:#ee6a5f}.den b+b{background:#f5bd4f}.den b+b+b{background:#61c454}
+.may{display:flex;align-items:center;gap:8px;background:#2c3530;border-radius:8px;padding:6px 10px;font-weight:600;margin:10px 0 6px}
+.may span{margin-left:auto;font-weight:500;font-size:13px;color:var(--good)}
+.wt{border-radius:8px;padding:6px 10px;color:var(--text)}.wt.on{background:var(--raised)}.wt small{display:flex;align-items:center;gap:7px;color:var(--dim);font-size:13px}
+.wt small::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--c,var(--busy))}
+.vung{position:relative;background:var(--base);border-left:1px solid var(--line);border-bottom-left-radius:10px;overflow:hidden}
+.day{grid-column:1/-1;display:flex;gap:18px;align-items:center;padding:0 14px;font-size:13px;color:var(--dim)}.day span:last-child{margin-left:auto}
+.nhom,.chia{position:absolute;overflow:hidden}
+.hang{height:36px;display:flex;align-items:center;gap:4px;padding:0 6px;background:var(--side)}
+.tab{position:relative;display:flex;align-items:center;gap:7px;height:28px;padding:0 12px;border:0;border-radius:8px;background:none;color:var(--dim);font-size:13px;white-space:nowrap;touch-action:none;cursor:grab;flex:none}
+.tab.on{background:var(--raised);color:var(--text)}.tab::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--m,transparent);border:1.5px solid var(--m,#7d8176)}
+.hang .cong{border:0;background:none;color:var(--dim);width:28px;height:28px;border-radius:8px;font-size:18px;line-height:1;flex:none}.hang .cong:hover{background:var(--raised)}
+.o{position:absolute;inset:36px 0 0;padding:10px 12px;font:13px/1.6 var(--mono);overflow:auto;white-space:pre-wrap;user-select:text;-webkit-user-select:text;scrollbar-width:none;cursor:text}
+.nhom:not(.nhin) .o{opacity:.72}
+.o input{all:unset;font:inherit;color:inherit;width:calc(100% - 3ch);caret-color:var(--yolk);font-size:16px}
+.vach{position:absolute;z-index:3;touch-action:none}.vach::after{content:"";position:absolute;background:var(--yolk);opacity:0;transition:opacity .12s}.vach:hover::after,.vach.keo::after{opacity:1}
+.vach.d{width:12px;margin-left:-6px;cursor:col-resize}.vach.d::after{left:5px;width:2px;height:100%}.vach.n{height:12px;margin-top:-6px;cursor:row-resize}.vach.n::after{top:5px;height:2px;width:100%}
+.dich{position:absolute;z-index:4;border:1.5px solid var(--yolk);background:rgba(237,184,80,.17);border-radius:8px;pointer-events:none;display:grid;align-content:end;padding:10px;font-size:13px;transition:all .13s}
+.dich:empty{border-width:1.5px}
+.bong{position:fixed;z-index:60;pointer-events:none;background:var(--raised);color:var(--text);border:1px solid #8f8d74;border-radius:8px;padding:5px 12px;font-size:13px;transform:translate(10px,8px)}
+.tay{position:absolute;z-index:9;width:26px;height:26px;pointer-events:none;left:0;top:0}
+.vua{position:absolute;z-index:8;left:50%;top:18%;width:min(300px,80%);transform:translateX(-50%);background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:5px;box-shadow:0 16px 40px rgba(0,0,0,.35)}
+.vua div{padding:7px 12px;border-radius:8px}.vua .on{background:var(--raised)}
+.meo{display:flex;flex-wrap:wrap;gap:12px 30px;margin-top:34px;font-size:15.5px}.meo kbd{font:600 13px var(--mono);background:var(--ink);color:var(--eye);border-radius:6px;padding:3px 8px;margin-right:6px}
+.meo button{border:0;background:none;padding:0;text-decoration:underline;text-underline-offset:4px;min-height:32px}
+@media(max-width:820px){.app{grid-template-columns:minmax(0,1fr);height:560px}.app .cot{display:none}.vung{border-left:0;border-radius:0}.tab{padding:0 9px}}
+</style>
+<section class="band" id="thu"><div class="in">
+  <div class="dau"><h2>Đây là app, kéo thử đi</h2><p>Nắm một tab, thả vào mép để tách khung. Kéo vạch giữa hai khung để đổi cỡ. Gõ vào terminal, nó trả lời thật (trong phạm vi một trang web). Nội dung bên trong là ví dụ.</p></div>
+  <div class="app" id="app">
+    <div class="cot">
+      <div class="den" aria-hidden="true"><b></b><b></b><b></b></div>
+      <div class="may">Máy này</div>
+      <div class="wt on">cửa-hàng / main<small style="--c:var(--good)">Claude: xong</small></div>
+      <div class="wt">gio-hang<small>Codex: đang viết test</small></div>
+      <div class="wt">co-so-du-lieu<small style="--c:var(--yolk)">Cursor: chờ bạn duyệt</small></div>
+      <div class="may">Máy ở nhà <span>38 ms</span></div>
+      <div class="wt">huấn-luyện / main<small>Terminal: đang chạy</small></div>
+    </div>
+    <div class="vung" id="vung"></div>
+    <div class="day"><span>main</span><span>~/Code/cua-hang</span><span id="dem"></span></div>
+  </div>
+  <div class="meo"><span><kbd>Ctrl Q</kbd>giữ Ctrl, bấm Q để đi qua các tab vừa dùng (trong app là Ctrl Tab, trình duyệt giữ mất phím đó)</span><span><kbd>chuột phải</kbd>đổi màu tab</span><button type="button" id="lai">Xếp lại từ đầu</button></div>
+</div></section>
+
+<style>
+#nhanh{background:var(--yolk)}
+.dua{margin:44px 0 0;display:grid;gap:14px}
+.lan{display:grid;grid-template-columns:110px minmax(0,1fr) 168px;gap:18px;align-items:center;font-weight:600}
+.duong{position:relative;height:64px;border-radius:32px;background:rgba(26,34,30,.12);overflow:hidden}
+.duong div{position:absolute;inset:0;transform-origin:left;transform:scaleX(0);background:var(--ink);border-radius:32px}
+.lan+.lan .duong div{background:#8a6a24}
+.lan output{font:700 clamp(18px,2vw,26px) var(--big);font-variant-numeric:tabular-nums;white-space:nowrap}
+.dua .nut{justify-self:start;margin-top:8px}
+.o2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:48px 64px;margin-top:88px;align-items:center}
+.o2 h3{font:700 clamp(22px,2.4vw,32px)/1.25 var(--big);margin-bottom:12px}
+#luoi{width:100%;display:block;touch-action:pan-y}
+.so{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:34px 40px;margin-top:84px}
+.so b{display:block;font:800 clamp(34px,4.4vw,58px)/1.1 var(--big);letter-spacing:-.03em}
+.chu{font-size:14.5px;margin-top:56px;max-width:84ch}
+@media(max-width:820px){.lan{grid-template-columns:minmax(0,1fr) auto}.lan .duong{grid-column:1/-1;grid-row:2;height:44px}.o2{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band" id="nhanh"><div class="in">
+  <div class="dau"><h2>Cuộc đua này chạy theo thời gian thật</h2><p>Hai thanh dưới đây mất đúng ngần ấy thời gian như lúc đo: từ khi gọi phần chạy nền tới khi nó nhận lệnh đầu tiên. Bên kia là Orca, app đã gợi ý cho x-agents ra đời.</p></div>
+  <div class="dua" id="dua">
+    <div class="lan"><span>x-agents</span><div class="duong"><div></div></div><output>3,1 ms</output></div>
+    <div class="lan"><span>Orca</span><div class="duong"><div></div></div><output>3.653 ms</output></div>
+    <button class="nut" type="button" id="chay">Đua lại</button>
+  </div>
+  <div class="o2">
+    <div><h3>Mỗi ô vuông là 1 MB</h3><p>Phần chạy nền của Orca lúc chưa mở terminal nào chiếm 262 MB. Của x-agents là 7, bảy ô đậm ở góc. Rê chuột qua để đếm thử.</p></div>
+    <canvas id="luoi" role="img" aria-label="262 ô vuông, trong đó 7 ô tô đậm: bộ nhớ phần chạy nền của x-agents so với Orca"></canvas>
+  </div>
+  <div class="so">
+    <div><b>0,61 ms</b>để app dựng một khung hình khi terminal đang vẽ liên tục. Màn hình 120 Hz cho mỗi khung 8,3 ms.</div>
+    <div><b>2,5 ms</b>cho một lệnh <code>x-agents ls</code>. Lệnh tương tự của Orca mất 199 ms.</div>
+    <div><b>54 MB</b>là cả app trên macOS, gồm terminal, xem code có tô màu, chat, git và điều khiển từ xa.</div>
+  </div>
+  <p class="chu">Đo ngày 24 và 27/12/2026 trên máy Linux 2 nhân, Orca bản 1.4.214 tự dựng phần máy chủ. Phần nền của Orca làm nhiều việc hơn (bot, tài khoản), nên hai con số không phải cùng một lượng việc. Có chỗ x-agents chỉ nhanh hơn 1,6 đến 5 lần, như mở terminal hay in file lớn, vì phần còn lại là của hệ điều hành.</p>
+</div></section>
+
+<style>
+#xa{background:var(--mint)}
+.tre{background:var(--ink);color:var(--text);border-radius:22px;padding:clamp(18px,3vw,36px);display:grid;gap:22px}
+.tre label{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:baseline;font-weight:600}
+.tre label output{font:700 24px var(--big);color:var(--yolk)}
+.tre input[type=range]{width:100%;height:44px;accent-color:var(--yolk);margin:0}
+.dong{display:grid;grid-template-columns:170px minmax(0,1fr);gap:6px 20px;align-items:center;font:clamp(15px,1.7vw,20px)/1.4 var(--mono)}
+.dong>span{font:500 15px "Be Vietnam Pro",sans-serif;color:var(--dim)}
+.dong div{background:var(--base);border-radius:10px;padding:14px 16px;min-height:58px;white-space:pre-wrap;overflow-wrap:anywhere}
+.dong div::after{content:"";display:inline-block;width:.6em;height:1.15em;vertical-align:-.2em;background:var(--yolk)}
+.dong u{text-decoration-color:#7d8176;text-underline-offset:5px;color:var(--dim)}
+#go{font:16px var(--mono);background:var(--base);border:2px solid var(--line);color:var(--text);border-radius:10px;padding:13px 16px;width:100%}
+.ba{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:36px 48px;margin-top:60px}.ba p{margin-top:8px}
+@media(max-width:700px){.dong{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band" id="xa"><div class="in">
+  <div class="dau"><h2>Ngồi quán, gõ vào máy ở nhà</h2><p>Mang laptop nhẹ ra ngoài, để máy mạnh ở nhà chạy agent. Mạng chậm thì chữ vẫn hiện ngay lúc bạn gõ, gạch chân mờ cho tới khi máy kia xác nhận. Kéo thanh trượt rồi gõ thử.</p></div>
+  <div class="tre">
+    <label for="ms">Mỗi phím đi và về mất <output id="msra">400 ms</output></label>
+    <input type="range" id="ms" min="20" max="1600" step="20" value="400">
+    <div class="dong"><span>Chờ máy kia trả lời</span><div id="cham"></div><span>x-agents</span><div id="ngay"></div></div>
+    <input id="go" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Gõ vào đây" aria-label="Gõ để so hai cách hiện chữ">
+  </div>
+  <div class="ba">
+    <div><h3>Ghép một lần bằng mã</h3><p>Hai máy nối thẳng với nhau, không cần tài khoản hay mở cổng ở modem. Dùng SSH cũng được.</p></div>
+    <div><h3>Phím luôn đi trước</h3><p>Máy kia đổ log ào ạt thì phím bạn gõ vẫn chen lên. Hình và log chờ một nhịp, chữ thì không.</p></div>
+    <div><h3>Cần thì mở cả màn hình</h3><p>Điều khiển nguyên máy Windows ở nhà từ Mac: chuột, phím, âm thanh, chép dán hai chiều.</p></div>
+  </div>
+</div></section>
+
+<style>
+#gon{background:var(--eye)}
+.hai{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:48px 72px;margin-top:52px}
+.hai ul{margin:18px 0 0;padding:0;list-style:none}.hai li{padding:13px 0;border-top:2px solid rgba(26,34,30,.14)}
+.hai h3{font:700 24px var(--big)}
+.hai .bo li span{background:linear-gradient(var(--clay),var(--clay)) 0 55%/100% 2.5px no-repeat}
+@media(max-width:700px){.hai{grid-template-columns:minmax(0,1fr)}}
+#tai{position:relative;z-index:1;min-height:100svh;padding:72px max(5vw,18px) 0;color:var(--eye);display:grid;grid-template-rows:1fr auto;gap:40px}
+#tai .in{width:100%;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:28px;align-items:center}
+#tai p{margin:22px 0 30px;font-size:18px}
+.ban{display:grid;gap:12px;max-width:440px}.ban div{display:flex;justify-content:space-between;gap:16px;border-radius:14px;background:#28312c;padding:15px 18px;font-weight:600}.ban span{font-weight:500;color:var(--yolk)}
+#tai .cho{color:var(--mint);max-height:66svh}
+footer{border-top:1px solid #35403a;padding:22px 0 30px;font-size:14.5px;display:flex;flex-wrap:wrap;gap:8px 28px;color:#c9c6b4}footer a{padding:4px 0}
+@media(max-width:820px){#tai .in{grid-template-columns:minmax(0,1fr)}#tai .cho{order:-1;width:min(70vw,38svh)}}
+</style>
+<section class="band" id="gon"><div class="in">
+  <h2>Ít thứ hơn, và cố ý như vậy</h2>
+  <div class="hai">
+    <div><h3>Có</h3><ul><li>Terminal sống lâu, chia khung, tách cửa sổ</li><li>Chat với Claude, Codex, Cursor, đổi qua lại với terminal</li><li>Worktree, diff, commit, kéo và đẩy</li><li>Trình duyệt mà agent tự mở và bấm được</li><li>Bảng RAM, CPU, cổng theo từng dự án</li><li>Quét ổ đĩa, dọn worktree cũ</li></ul></div>
+    <div class="bo"><h3>Không</h3><ul><li><span>Bot trong Slack</span></li><li><span>Lịch chạy tự động</span></li><li><span>App điện thoại</span></li><li><span>Cài sẵn trình duyệt (là plugin, cần mới cài)</span></li><li><span>Đọc chính tả bằng giọng nói</span></li><li><span>Bắt đăng nhập</span></li></ul></div>
+  </div>
+</div></section>
+
+<section id="tai"><div class="in">
+  <div><h2>Nó ngủ rồi, bạn đánh thức đi</h2><p>Hai bản cài đầu tiên sẽ lên cùng lúc, kèm tự cập nhật. Bạn không phải thuê máy chủ hay tạo tài khoản.</p>
+  <div class="ban"><div>macOS, chip Apple<span>Sắp phát hành</span></div><div>Windows 10 và 11<span>Sắp phát hành</span></div></div></div>
+  <div class="cho" data-cho="tai"><svg viewBox="100 100 824 824" aria-hidden="true"><use href="#con"/></svg></div>
+</div>
+<footer><span>x-agents, làm bởi <a href="https://toantranmei.com">toantranmei.com</a></span><span>Lấy ý tưởng từ Orca (giấy phép MIT), viết lại từ đầu. Không liên kết với Stably AI.</span></footer>
+</section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/ScrollTrigger.min.js"></script>
+<script>
+{
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+const kep=(v,a,b)=>Math.min(b,Math.max(a,v)),tron=(a,b,t)=>a+(b-a)*t;
+const lang=matchMedia('(prefers-reduced-motion:reduce)').matches;
+
+/* ── Con vật 3D ── */
+const tay={x:innerWidth*.7,y:innerHeight*.4,luc:0};           // con trỏ, và lần cuối nó nhúc nhích
+addEventListener('pointermove',e=>{tay.x=e.clientX;tay.y=e.clientY;tay.luc=performance.now()},{passive:true});
+const canh={buoc:0,tien:0,nhin:null,tinh:0};                    // trạng thái của cảnh "Cách làm việc"
+let nhot=()=>{};
+const the=$$('[data-the]');
+if(window.THREE&&!lang)try{dung3d()}catch(e){console.warn(e)}
+function dung3d(){
+  const T=THREE,cv=$('#san'),ve=new T.WebGLRenderer({canvas:cv,alpha:true,antialias:true,powerPreference:'high-performance'});
+  ve.setPixelRatio(Math.min(devicePixelRatio,2));ve.shadowMap.enabled=true;ve.shadowMap.type=T.PCFSoftShadowMap;ve.toneMapping=T.NoToneMapping;
+  const sc=new T.Scene(),cam=new T.PerspectiveCamera(32,1,.1,60);cam.position.z=13;
+  const cao=2*13*Math.tan(16*Math.PI/180);
+  // Phòng chụp tự dựng: vài tấm đèn để nhựa có vệt sáng.
+  const phong=new T.Scene();phong.background=new T.Color(0x5f8f80);
+  for(const[x,y,z,w,h,c]of[[-6,7,6,7,4,3.4],[8,3,5,3,8,1.6],[0,-8,3,12,4,.35],[0,2,-9,14,8,.7]]){const m=new T.Mesh(new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({color:new T.Color(c,c,c*.96),side:2}));m.position.set(x,y,z);m.lookAt(0,0,0);phong.add(m)}
+  const pm=new T.PMREMGenerator(ve);sc.environment=pm.fromScene(phong,.03).texture;
+  const den=new T.DirectionalLight(0xffffff,1.5);den.position.set(-4,7,9);den.castShadow=true;den.shadow.mapSize.set(2048,2048);den.shadow.radius=9;
+  Object.assign(den.shadow.camera,{left:-13,right:13,top:12,bottom:-12,near:1,far:40});sc.add(den,new T.HemisphereLight(0xffffff,0x4b7a6b,.7));
+  const tuong=new T.Mesh(new T.PlaneGeometry(60,40),new T.ShadowMaterial({color:0x12382c,opacity:.24}));tuong.position.z=-1.5;tuong.receiveShadow=true;sc.add(tuong);
+  const muc=new T.Color(0x1a221e),xanh=new T.Color(0x7fcbb2);
+  const da=new T.MeshPhysicalMaterial({color:muc.clone(),roughness:.42,clearcoat:.7,clearcoatRoughness:.28,envMapIntensity:.8});
+  const trang=new T.MeshPhysicalMaterial({color:0xf6f1e2,roughness:.18,clearcoat:1,clearcoatRoughness:.06,envMapIntensity:.55});
+  const den2=new T.MeshPhysicalMaterial({color:0x131a17,roughness:.12,clearcoat:1,envMapIntensity:.9});
+  const than=new T.Group();sc.add(than);
+  const cau=(r,m,g=than)=>{const o=new T.Mesh(new T.SphereGeometry(r,48,36),m);o.castShadow=true;g.add(o);return o};
+  const bung=cau(1.1,da);bung.scale.z=.8;
+  // Mắt: lòng trắng nhô ra trước, con ngươi trượt trên mặt cầu, hai mí khép lại khi chớp.
+  const mat=new T.Group();mat.position.set(0,.03,.3);than.add(mat);
+  cau(.74,trang,mat).castShadow=false;
+  const nguoi=new T.Group();mat.add(nguoi);
+  const tron2=cau(.37,den2,nguoi);tron2.scale.z=.34;tron2.position.z=.66;tron2.castShadow=false;
+  const sao=cau(.11,new T.MeshBasicMaterial({color:0xf6f1e2}),nguoi);sao.scale.z=.3;sao.position.set(.13,.15,.79);sao.castShadow=false;
+  const nua=new T.SphereGeometry(.88,40,20,0,Math.PI*2,0,Math.PI/2);
+  const mi=[1,-1].map(d=>{const o=new T.Mesh(nua,da);const g=new T.Group();if(d<0)o.rotation.x=Math.PI;g.add(o);mat.add(g);return g});
+  // Tay chân: ống mềm tự tính đỉnh mỗi khung hình, đầu tròn.
+  const DOC=26,MU=7,VONG=18,goc=[[-1.4,1.1,-.62,.46],[1.42,1.5,.74,.86],[-1.42,-1.16,-.64,-.78],[1.16,-1.46,.98,-.62]];
+  const chi=goc.map(([x,y,cx,cy],i)=>{
+    const n=(DOC+MU)*(VONG+1),g=new T.BufferGeometry(),p=new Float32Array(n*3),q=new Float32Array(n*3),ix=[];
+    for(let a=0;a<DOC+MU-1;a++)for(let b=0;b<VONG;b++){const k=a*(VONG+1)+b,l=k+VONG+1;ix.push(k,k+1,l,k+1,l+1,l)}
+    g.setAttribute('position',new T.BufferAttribute(p,3));g.setAttribute('normal',new T.BufferAttribute(q,3));g.setIndex(ix);
+    const m=new T.Mesh(g,da);m.castShadow=true;m.frustumCulled=false;than.add(m);
+    return{g,p,q,nha:new T.Vector3(x,y,0),bam:new T.Vector2(cx,cy),dau:new T.Vector3(0,0,0),van:new T.Vector3(),pha:i*1.7};
+  });
+  const cham=cau(.19,new T.MeshPhysicalMaterial({color:0xedb850,roughness:.25,clearcoat:1,emissive:0x5a3c00,emissiveIntensity:.35}));cham.castShadow=false;
+  const P=new T.Vector3(),C=new T.Vector3(),D=new T.Vector3(),N=new T.Vector3(),B=new T.Vector3(),Z=new T.Vector3(0,0,1),E=new T.Vector3();
+  function uon(c,t){
+    const dai=c.dau.length(),xa=Math.max(0,dai/2-1),r=.41/(1+xa*.42);
+    C.set(c.bam.x,c.bam.y,.05).multiplyScalar(1+xa*.55);
+    let o=0;
+    for(let a=0;a<DOC+MU;a++){
+      const u=Math.min(1,a/(DOC-1)),v=1-u,mu=a<DOC?0:(a-DOC+1)/MU*Math.PI/2;
+      P.set(2*v*u*C.x+u*u*c.dau.x,2*v*u*C.y+u*u*c.dau.y,2*v*u*C.z+u*u*c.dau.z);
+      D.set(2*v*C.x+2*u*(c.dau.x-C.x),2*v*C.y+2*u*(c.dau.y-C.y),2*v*C.z+2*u*(c.dau.z-C.z)).normalize();
+      N.crossVectors(Z,D).normalize();B.crossVectors(D,N);
+      const phong=r*(1+.55*v*v*v)*(xa?1+.32*u*u*Math.min(1,xa):1),co=Math.cos(mu),si=Math.sin(mu);
+      if(xa>.05&&u>.1&&u<1){const s=Math.sin(u*9-t*2.2+c.pha)*.05*Math.min(1.6,xa);P.addScaledVector(N,s)}
+      for(let b=0;b<=VONG;b++){const w=b/VONG*Math.PI*2,x=Math.cos(w),y=Math.sin(w);
+        E.copy(N).multiplyScalar(x*co).addScaledVector(B,y*co).addScaledVector(D,si);
+        c.p[o]=P.x+E.x*phong;c.p[o+1]=P.y+E.y*phong;c.p[o+2]=P.z+E.z*phong*.9;c.q[o]=E.x;c.q[o+1]=E.y;c.q[o+2]=E.z;o+=3}
+    }
+    c.g.attributes.position.needsUpdate=c.g.attributes.normal.needsUpdate=true;
+  }
+  let W=0,H=0;const co=()=>{W=cv.clientWidth;H=cv.clientHeight;ve.setSize(W,H,false);cam.aspect=W/H;cam.updateProjectionMatrix()};co();addEventListener('resize',co);
+  const ra=(px,py,v)=>v.set((px/W-.5)*cao*cam.aspect,-(py/H-.5)*cao,0);
+  const cho=$$('[data-cho]').map(e=>({e,ten:e.dataset.cho}));
+  const la=new T.Vector3(0,-9,0),vi=new T.Vector3(),nham=new T.Vector3(),g2=new T.Vector3();
+  let co2=.01,bop={y:0,v:0},ngu=1,chop=2,mo=0,xoay=0,cu=performance.now(),lan=true,tinh=0;
+  nhot=()=>{bop.v=-9;chop=0;chi.forEach(c=>c.van.set((Math.random()-.5)*26,(Math.random()-.5)*26,8))};
+  addEventListener('pointerdown',e=>{ra(e.clientX,e.clientY,vi);if(vi.distanceTo(than.position)<than.scale.x*1.5&&e.target.closest('.mo,.khung,#tai')&&!e.target.closest('a,button,.the'))nhot()});
+  document.documentElement.classList.add('co3d');
+  function khung(luc){
+    requestAnimationFrame(khung);
+    // Phần nào che kín hình rồi thì thôi vẽ, để dành pin.
+    let dang=null,gan=1e9;
+    for(const c of cho){const r=c.e.getBoundingClientRect();if(r.bottom<-120||r.top>H+120)continue;const d=Math.abs(r.top+r.height/2-H/2);if(d<gan){gan=d;dang=c;c.r=r}}
+    cv.style.visibility=dang?'visible':'hidden';
+    const dt=kep((luc-cu)/1000,0,.033);cu=luc;if(!dang||document.hidden)return;
+    const t=luc/1000,r=dang.r;ra(r.left+r.width/2,r.top+r.height/2,la);
+    const to=Math.min(r.width,r.height)/H*cao/4.75;
+    if(lan){than.position.copy(la);lan=false}
+    than.position.lerp(la,1-Math.pow(.0000001,dt));co2=tron(co2,to,1-Math.pow(.002,dt));
+    // Thức hay ngủ: ở cuối trang nó ngủ cho tới khi có người lại gần.
+    ra(tay.x,tay.y,vi);const xa=vi.distanceTo(than.position),yen=luc-tay.luc;
+    const muonNgu=dang.ten==='tai'&&(xa>than.scale.x*2.6||yen>4500)?1:0;ngu=tron(ngu,muonNgu,1-Math.pow(muonNgu?.3:.004,dt));
+    if(mo<1)mo=Math.min(1,mo+dt*1.4);
+    da.color.copy(muc).lerp(xanh,dang.ten==='tai'?1:0);tuong.material.opacity=dang.ten==='tai'?.0:.24;
+    bop.v+=(-bop.y*190-bop.v*9)*dt;bop.y+=bop.v*dt;
+    const tho=Math.sin(t*(1.6-ngu*.7))*(.018+ngu*.02),ep=1+bop.y*.35+tho;
+    than.scale.set(co2*(2-ep),co2*ep,co2);
+    tinh=tron(tinh,dang.ten==='dan'?canh.tien:0,1-Math.pow(.004,dt));
+    // Tay với ra thẻ của mình; lúc rảnh thì nhún nhảy quanh dáng chữ X.
+    chi.forEach((c,i)=>{
+      nham.copy(c.nha);nham.x+=Math.sin(t*1.1+c.pha)*.07*(1-ngu);nham.y+=Math.cos(t*1.35+c.pha*1.3)*.09*(1-ngu)-ngu*.42*(c.nha.y>0?1:.1);
+      if(i===1&&dang.ten==='dau')nham.applyAxisAngle(Z,Math.sin(t*2.4)*.1);
+      if(tinh>.002){const q=the[i].getBoundingClientRect(),trai=q.left+q.width/2<W/2;ra(trai?q.right-6:q.left+6,q.top+Math.min(q.height*.5,60),g2);g2.sub(than.position).divide(than.scale);nham.lerp(g2,tinh)}
+      nham.multiplyScalar(mo<1?1-Math.pow(1-mo,3):1);
+      c.van.addScaledVector(E.copy(nham).sub(c.dau),150*dt).multiplyScalar(Math.pow(.0006,dt));c.dau.addScaledVector(c.van,dt);uon(c,t);
+    });
+    cham.position.copy(chi[1].dau);cham.position.z+=.3;
+    // Nhìn theo con trỏ, hoặc theo agent đang gọi.
+    if(dang.ten==='dan'&&canh.nhin!=null&&tinh>.5){const q=the[canh.nhin].getBoundingClientRect();ra(q.left+q.width/2,q.top+q.height/2,vi)}
+    else if(yen>3500&&dang.ten!=='tai')vi.set(than.position.x+Math.sin(t*.7)*4,than.position.y+Math.sin(t*1.1)*2,0);
+    const dx=(vi.x-than.position.x)/than.scale.x,dy=(vi.y-than.position.y)/than.scale.y,xx=kep(dx*.22,-.62,.62),yy=kep(-dy*.22,-.55,.55);
+    nguoi.rotation.y=tron(nguoi.rotation.y,xx,1-Math.pow(.00005,dt));nguoi.rotation.x=tron(nguoi.rotation.x,yy+ngu*.3,1-Math.pow(.00005,dt));
+    xoay=tron(xoay,xx*.32,1-Math.pow(.02,dt));than.rotation.y=xoay;than.rotation.x=nguoi.rotation.x*.22;than.rotation.z=Math.sin(t*.8)*.025;
+    chop-=dt;if(chop<-.16)chop=1.6+Math.random()*3.6;const kin=Math.max(chop<0?1:0,ngu>.5?1:ngu*1.2,Math.max(0,-bop.y)*3);
+    const m=tron(1.16,.02,kep(kin,0,1));mi[0].rotation.x=tron(mi[0].rotation.x,-m,.45);mi[1].rotation.x=tron(mi[1].rotation.x,m*.92,.45);
+    ve.render(sc,cam);
+  }
+  requestAnimationFrame(khung);
+}
+
+/* ── Cảnh cuộn ── */
+const VIET=[
+  ["› Sửa lỗi đăng nhập\n  Đọc auth.ts\n  Sửa 2 file","› Sửa lỗi đăng nhập\n  Chạy test: 14 đạt","› Sửa lỗi đăng nhập\n  Xong, đã commit","› Sửa lỗi đăng nhập\n  Xong, đã commit"],
+  ["› Thêm trang giỏ hàng\n  Tạo Cart.tsx","› Thêm trang giỏ hàng\n  Đang viết test","› Thêm trang giỏ hàng\n  Đang viết test","› Thêm trang giỏ hàng\n  Xong, 9 test đạt"],
+  ["$ npm run dev\n  localhost:3000","$ npm run dev\n  localhost:3000\n  GET / 200","$ npm run dev\n  GET /cart 200","$ npm run dev\n  vẫn chạy dù app đã đóng"],
+  ["› Đổi cấu trúc bảng\n  Đọc schema.sql","› Đổi cấu trúc bảng\n  Viết migration","Chạy migration này?\n  ALTER TABLE don_hang\n  [Cho phép]  [Không]","› Đổi cấu trúc bảng\n  Xong, 3 bảng"]];
+const TT=[["","","xong","xong"],["","","","xong"],["","","",""],["","","goi","xong"]];
+const loi=$$('.loi li');
+function buoc(b){canh.buoc=b;canh.nhin=[0,1,3,2][b];loi.forEach((l,i)=>l.classList.toggle('on',i===b));the.forEach((t,i)=>{$('pre',t).textContent=VIET[i][b];t.dataset.s=TT[i][b]})}
+buoc(0);
+const coGsap=window.gsap&&window.ScrollTrigger&&!lang;
+if(!coGsap)document.documentElement.classList.add('tinh');
+else{
+  gsap.registerPlugin(ScrollTrigger);
+  gsap.set(the,{autoAlpha:0,scale:.7});let hien=false;
+  ScrollTrigger.create({trigger:'#dan',start:'top 45%',end:'bottom bottom',onUpdate:s=>{
+    const p=s.progress,nen=p>.035;canh.tien=nen?1:0;
+    if(nen!==hien){hien=nen;gsap.to(the,{autoAlpha:nen?1:0,scale:nen?1:.7,duration:.5,stagger:.06,ease:nen?'back.out(1.7)':'power2.in',overwrite:true})}
+    const b=kep(Math.floor((p-.05)/.95*4),0,3);if(b!==canh.buoc)buoc(b);
+  }});
+  ScrollTrigger.create({trigger:'#tai',start:'top 60%',onToggle:s=>gsap.to(document.body,{backgroundColor:s.isActive||s.progress===1?'#1a221e':'#7fcbb2',duration:.4})});
+}
+// Đầu trang đổi màu chữ khi nằm trên nền tối.
+const dauTrang=$('body>header'),xemNen=()=>{const e=document.elementsFromPoint(innerWidth/2,70).find(x=>x.closest&&x.closest('section'))?.closest('section');if(!e)return;const c={thu:'#f6f1e2',gon:'#f6f1e2',nhanh:'#edb850',xa:'#7fcbb2',tai:'#1a221e'}[e.id]||'#7fcbb2';dauTrang.style.background=c;dauTrang.style.color=e.id==='tai'?'#f6f1e2':''};
+addEventListener('scroll',xemNen,{passive:true});
+if(!coGsap)$('#tai').style.background='#1a221e';
+
+/* ── App thu nhỏ: cây khung thật, kéo thả thật ── */
+const vung=$('#vung'),MAU=[null,'#4a90f0','#e5609f','#43b364','#d9ad2b'];
+let tabs,cay,nhin,vet,soTab;
+const la=(...t)=>({tabs:t,mo:t[0]}),moiTab=(ten,chu,mau)=>{const id=++soTab;const o=document.createElement('div');o.className='o';o.dataset.id=id;tabs[id]={id,ten,mau,o};viet(id,chu);hoi(id);return id};
+function viet(id,s){const o=tabs[id].o,i=$('label',o),d=document.createElement('div');d.textContent=s;o.insertBefore(d,i);o.scrollTop=1e6}
+function hoi(id){const l=document.createElement('label');l.innerHTML='$ <input autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Dòng lệnh">';tabs[id].o.append(l);
+  $('input',l).addEventListener('keydown',e=>{if(e.key!=='Enter')return;const v=e.target.value.trim();e.target.value='';viet(id,'$ '+v);const r=lenh(v,id);if(r)viet(id,r)})}
+function lenh(v,id){const[a]=v.split(' ');switch(a){
+  case'':return'';case'help':case'giup':return'ls, git status, claude, toc-do, nhot, clear';
+  case'ls':return'Cart.tsx  auth.ts  package.json  schema.sql  src/';case'git':return'Trên nhánh main\nKhông có gì để commit, cây làm việc sạch';
+  case'claude':tabs[id].ten='Claude';xep();return'Claude ở đây chỉ là chữ. Trong app thì là Claude Code thật của bạn.';
+  case'toc-do':return'phần nền mở trong 3,1 ms\nmột khung hình 0,61 ms';case'nhot':nhot();return'(nó vừa giật mình, cuộn lên mà xem)';
+  case'clear':$$('div',tabs[id].o).forEach(d=>d.remove());return'';default:return a+': không có lệnh này. Gõ help'}}
+function dau(){tabs={};soTab=0;vung.replaceChildren();
+  const a=moiTab('Claude','› Sửa lỗi đăng nhập\n\n  Đọc auth.ts, session.ts\n  Token hết hạn bị so bằng giây với mili giây.\n  Sửa 2 file, 14 test đạt.\n',MAU[3]),b=moiTab('npm run dev','$ npm run dev\n  sẵn sàng ở localhost:3000\n'),c=moiTab('Codex','› Thêm trang giỏ hàng\n\n  Tạo Cart.tsx\n  Đang viết test…\n',MAU[1]);
+  cay=la(a,b,c);nhin=cay;vet=[a,b,c];xep()}
+const moiLa=(n=cay)=>n.tabs?[n]:n.con.flatMap(moiLa);
+function xep(){ // dựng lại khung từ cây; nội dung terminal giữ nguyên phần tử nên không mất chữ đang gõ
+  const giu=document.activeElement;vung.replaceChildren();
+  (function dat(n,x,y,w,h){
+    if(n.tabs){const g=document.createElement('div');g.className='nhom'+(n===nhin?' nhin':'');g._n=n;g.style.cssText=`left:${x}%;top:${y}%;width:${w}%;height:${h}%;${x?'border-left:1px solid var(--line);':''}${y?'border-top:1px solid var(--line)':''}`;
+      const s=document.createElement('div');s.className='hang';n.tabs.forEach(id=>{const t=tabs[id],b=document.createElement('button');b.type='button';b.className='tab'+(id===n.mo?' on':'');b.dataset.t=id;b.textContent=t.ten;if(t.mau)b.style.setProperty('--m',t.mau);s.append(b)});
+      const c=document.createElement('button');c.type='button';c.className='cong';c.textContent='+';c.setAttribute('aria-label','Mở terminal mới');c.onclick=()=>{const id=moiTab('Terminal','');n.tabs.push(id);chon(n,id);dungDien();$('input',tabs[id].o).focus({preventScroll:true})};s.append(c);
+      g.append(s,tabs[n.mo].o);g.addEventListener('pointerdown',()=>{if(nhin!==n){nhin=n;$$('.nhom',vung).forEach(k=>k.classList.toggle('nhin',k._n===n))}});vung.append(g);return}
+    let p=0;const tong=n.phan.reduce((a,b)=>a+b);n.con.forEach((c,i)=>{const q=n.phan[i]/tong*100;n.doc?dat(c,x,y+h*p/100,w,h*q/100):dat(c,x+w*p/100,y,w*q/100,h);p+=q;
+      if(i<n.con.length-1){const v=document.createElement('div');v.className='vach '+(n.doc?'n':'d');v.style.cssText=n.doc?`left:${x}%;width:${w}%;top:${y+h*p/100}%`:`top:${y}%;height:${h}%;left:${x+w*p/100}%`;v._k={n,i,x,y,w,h};vung.append(v)}})
+  })(cay,0,0,100,100);
+  if(giu&&vung.contains(giu))giu.focus({preventScroll:true});$('#dem').textContent=Object.keys(tabs).length+' terminal'}
+function chon(n,id){n.mo=id;nhin=n;vet=[id,...vet.filter(v=>v!==id)];xep()}
+function cat(n){ // bỏ khung rỗng, gộp khung chỉ còn một con
+  if(n.tabs)return n.tabs.length?n:null;const c=[],p=[];n.con.forEach((k,i)=>{const r=cat(k);if(r){c.push(r);p.push(n.phan[i])}});n.con=c;n.phan=p;return c.length>1?n:c[0]||null}
+function tha(id,d){const tu=moiLa().find(n=>n.tabs.includes(id));if(!d||!tu)return;
+  if(d.ben&&d.n===tu&&tu.tabs.length===1)return;
+  let cho=d.o;if(d.n===tu&&cho!=null&&tu.tabs.indexOf(id)<cho)cho--;
+  tu.tabs=tu.tabs.filter(t=>t!==id);if(tu.mo===id)tu.mo=tu.tabs[0];
+  if(d.ben){const moi=la(id),doc=d.ben==='tren'||d.ben==='duoi',truoc=d.ben==='trai'||d.ben==='tren',cu={...d.n};
+    const cha=(function tim(n){if(n.tabs)return null;return n.con.includes(d.n)?n:n.con.map(tim).find(Boolean)})(cay);
+    if(cha&&cha.doc===doc){const i=cha.con.indexOf(d.n);cha.phan[i]/=2;cha.con.splice(truoc?i:i+1,0,moi);cha.phan.splice(i,0,cha.phan[i])}
+    else{const m={doc,con:truoc?[moi,d.n]:[d.n,moi],phan:[1,1]};if(cha)cha.con[cha.con.indexOf(d.n)]=m;else cay=m}
+    nhin=moi}
+  else{d.n.tabs.splice(cho??d.n.tabs.length,0,id);d.n.mo=id;nhin=d.n}
+  cay=cat(cay);vet=[id,...vet.filter(v=>v!==id)];xep()}
+function dich(x,y,id){ // con trỏ đang ở đâu thì thả sẽ ra gì
+  for(const g of $$('.nhom',vung)){const r=g.getBoundingClientRect();if(x<r.left||x>r.right||y<r.top||y>r.bottom)continue;const n=g._n;
+    if(y<r.top+36){let o=0;$$('.tab',g).forEach(t=>{const q=t.getBoundingClientRect();if(x>q.left+q.width/2)o++});return{n,o,r:{l:r.left,t:r.top+2,w:r.width,h:32}}}
+    const a=(x-r.left)/r.width,b=(y-r.top-36)/(r.height-36),nha=n.tabs.includes(id);
+    const ben=a<.22?'trai':a>.78?'phai':b<.22?'tren':b>.78?'duoi':null,q={l:r.left,t:r.top+36,w:r.width,h:r.height-36};
+    if(ben&&nha&&n.tabs.length===1)return null;if(!ben)return nha?null:{n,r:q};
+    if(ben==='trai'||ben==='phai'){q.w/=2;if(ben==='phai')q.l+=q.w}else{q.h/=2;if(ben==='duoi')q.t+=q.h}return{n,ben,r:q}}
+  return null}
+let o1=null;function toDich(d){if(!d){o1?.remove();o1=null;return}const v=vung.getBoundingClientRect();if(!o1){o1=document.createElement('div');o1.className='dich';vung.append(o1)}
+  o1.textContent=d.ben?'Khung mới':'';o1.style.cssText=`left:${d.r.l-v.left+3}px;top:${d.r.t-v.top+3}px;width:${d.r.w-6}px;height:${d.r.h-6}px`}
+let keo=null;
+vung.addEventListener('pointerdown',e=>{const t=e.target.closest('.tab'),v=e.target.closest('.vach');if(e.button)return;dungDien();
+  if(v){keo={v};v.classList.add('keo');e.preventDefault()}else if(t)keo={id:+t.dataset.t,x:e.clientX,y:e.clientY};if(keo)vung.setPointerCapture?.(e.pointerId)});
+vung.addEventListener('pointermove',e=>{if(!keo)return;
+  if(keo.v)return doiVach(keo.v._k,e.clientX,e.clientY);
+  if(!keo.bong){if(Math.hypot(e.clientX-keo.x,e.clientY-keo.y)<6)return;keo.bong=document.createElement('div');keo.bong.className='bong';keo.bong.textContent=tabs[keo.id].ten;document.body.append(keo.bong)}
+  keo.bong.style.left=e.clientX+'px';keo.bong.style.top=e.clientY+'px';toDich(keo.d=dich(e.clientX,e.clientY,keo.id))});
+function doiVach(k,x,y){const r=vung.getBoundingClientRect(),s=k.n.phan.reduce((a,b)=>a+b);let f=k.n.doc?((y-r.top)/r.height*100-k.y)/k.h:((x-r.left)/r.width*100-k.x)/k.w;
+  const truoc=k.n.phan.slice(0,k.i).reduce((a,b)=>a+b,0),cap=k.n.phan[k.i]+k.n.phan[k.i+1],m=kep(f*s-truoc,.14*s,cap-.14*s);k.n.phan[k.i]=m;k.n.phan[k.i+1]=cap-m;xep();const v=$$('.vach',vung).find(q=>q._k.n===k.n&&q._k.i===k.i);v.classList.add('keo');if(keo)keo.v=v}
+const buong=()=>{if(!keo)return;const k=keo;keo=null;k.bong?.remove();toDich(null);if(k.v)return xep();if(k.bong)tha(k.id,k.d);else{const n=moiLa().find(n=>n.tabs.includes(k.id));if(n)chon(n,k.id)}};
+vung.addEventListener('pointerup',buong);vung.addEventListener('pointercancel',()=>{if(keo)keo.d=null;buong()});
+vung.addEventListener('click',e=>{const o=e.target.closest('.o');if(o&&!String(getSelection()))$('input',o).focus({preventScroll:true});const t=e.target.closest('.tab');if(t&&!e.detail){const n=moiLa().find(n=>n.tabs.includes(+t.dataset.t));chon(n,+t.dataset.t);$(`.tab[data-t="${t.dataset.t}"]`,vung).focus()}});
+vung.addEventListener('contextmenu',e=>{const t=e.target.closest('.tab');if(!t)return;e.preventDefault();dungDien();const o=tabs[t.dataset.t];o.mau=MAU[(MAU.indexOf(o.mau??null)+1)%MAU.length];xep()});
+// Giữ Ctrl, bấm Q: đi qua các tab vừa dùng, thả Ctrl là tới.
+let bang=null;const toiTab=()=>{if(!bang)return;const id=bang.ds[bang.i];bang.e.remove();bang=null;chon(moiLa().find(n=>n.tabs.includes(id)),id)};
+addEventListener('keydown',e=>{if(!(e.ctrlKey&&!e.metaKey&&e.key.toLowerCase()==='q'))return;const r=vung.getBoundingClientRect();if(r.bottom<0||r.top>innerHeight)return;e.preventDefault();dungDien();
+  if(!bang){bang={ds:vet.filter(v=>tabs[v]),i:0,e:document.createElement('div')};bang.e.className='vua';vung.append(bang.e)}
+  bang.i=(bang.i+(e.shiftKey?bang.ds.length-1:1))%bang.ds.length;bang.e.replaceChildren(...bang.ds.map((v,i)=>{const d=document.createElement('div');d.textContent=tabs[v].ten;if(i===bang.i)d.className='on';return d}))});
+addEventListener('keyup',e=>{if(e.key==='Control')toiTab()});addEventListener('blur',toiTab);
+$('#lai').onclick=()=>{dungDien();dau()};
+dau();
+// Bàn tay ma diễn trước một lượt; bạn chạm vào là nó nhường ngay.
+let dien=null;const banTay=document.createElementNS('http://www.w3.org/2000/svg','svg');banTay.setAttribute('viewBox','0 0 24 24');banTay.setAttribute('class','tay');banTay.innerHTML='<path d="M5 2l14 10.500-6.200 1.100 3.500 7-3 1.400-3.400-7L5 19.500z" fill="#f6f1e2" stroke="#1a221e" stroke-width="1.500" stroke-linejoin="round"/>';
+function dungDien(){if(dien==='thoi')return;dien?.kill?.();dien='thoi';banTay.remove();$('.bong')?.remove();toDich(null)}
+function dienThu(){if(dien)return;const a=$('#app'),R=()=>a.getBoundingClientRect(),v={x:R().width*.6,y:R().height*.7};a.append(banTay);
+  const di=()=>{gsap.set(banTay,{x:v.x,y:v.y})},goc=(f)=>{const r=R(),q=f();return{x:q[0]-r.left,y:q[1]-r.top}};let b=null;
+  const tab=t=>()=>{const e=$$('.tab',vung).find(k=>k.textContent===t);const r=e.getBoundingClientRect();return[r.left+r.width/2,r.top+14]},cho=(x,y)=>()=>{const r=vung.getBoundingClientRect();return[r.left+r.width*x,r.top+r.height*y]};
+  const toi=(f,d)=>new Promise(xong=>{const p=goc(f);dien=gsap.to(v,{x:p.x,y:p.y,duration:d,ease:'power2.inOut',onUpdate:()=>{di();if(b){const r=R(),x=v.x+r.left,y=v.y+r.top;b.style.left=x+'px';b.style.top=y+'px';b.d=dich(x,y,b.id);toDich(b.d)}},onComplete:xong})}),nghi=s=>new Promise(x=>dien=gsap.delayedCall(s,x));
+  const cam=t=>{const id=Object.values(tabs).find(k=>k.ten===t).id;b=document.createElement('div');b.className='bong';b.textContent=t;b.id2=id;b.id=id;document.body.append(b);b.id=id},buongTay=()=>{const d=b.d,id=+b.id;b.remove();b=null;toDich(null);tha(id,d);a.append(banTay)};
+  (async()=>{const con=()=>dien!=='thoi';di();
+    await toi(tab('Codex'),1);if(!con())return;cam('Codex');await toi(cho(.9,.5),1.2);await nghi(.35);if(!con())return;buongTay();
+    await nghi(.4);await toi(tab('npm run dev'),.9);if(!con())return;cam('npm run dev');await toi(cho(.75,.93),1.2);await nghi(.35);if(!con())return;buongTay();
+    await nghi(.5);await toi(cho(.5,.45),.7);if(!con())return;
+    const k=$('.vach.d',vung)._k,r=vung.getBoundingClientRect(),m={f:.5};await new Promise(x=>dien=gsap.to(m,{f:.36,duration:.9,ease:'power2.inOut',yoyo:true,repeat:1,onUpdate:()=>{const q=vung.getBoundingClientRect();doiVach(k,q.left+q.width*m.f,0);v.x=q.left-R().left+q.width*m.f;di()},onComplete:x}));
+    if(!con())return;xep();await toi(cho(.8,.2),.6);if(con())gsap.to(banTay,{autoAlpha:0,duration:.4,onComplete:dungDien})})()}
+if(coGsap)ScrollTrigger.create({trigger:'#app',start:'top 45%',once:true,onEnter:dienThu});
+
+/* ── Cuộc đua, theo đồng hồ thật ── */
+const [l1,l2]=$$('.lan').map(l=>({t:$('.duong div',l),o:$('output',l)})),dot=n=>String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g,'.');
+let duaId=0;function dua(){const me=++duaId,b=performance.now(),A=3.1,O=3653;(function n(){if(me!==duaId)return;const t=performance.now()-b;l1.t.style.transform=`scaleX(${Math.min(1,t/A)})`;l1.o.textContent=t>=A?'3,1 ms':'0 ms';l2.t.style.transform=`scaleX(${Math.min(1,t/O)})`;l2.o.textContent=dot(Math.min(t,O))+' ms';if(t<O)requestAnimationFrame(n)})()}
+$('#chay').onclick=dua;
+if(lang){l1.t.style.transform=l2.t.style.transform='scaleX(1)'}else{l1.t.style.transform=l2.t.style.transform='scaleX(1)';new IntersectionObserver((e,o)=>{if(e[0].isIntersecting){o.disconnect();dua()}},{threshold:.8}).observe($('#dua'))}
+
+/* ── 262 ô ── */
+const luoi=$('#luoi'),lx=luoi.getContext('2d'),oo=[];let chuot={x:-1e3,y:-1e3},lw=0,lh=0,cot=0,dangVe=false;
+function chiaO(){lw=luoi.clientWidth;cot=lw<420?20:24;const c=lw/cot;lh=Math.ceil(262/cot)*c;const d=Math.min(devicePixelRatio,2);luoi.width=lw*d;luoi.height=lh*d;luoi.style.height=lh+'px';lx.setTransform(d,0,0,d,0,0);for(let i=0;i<262;i++)oo[i]={x:(i%cot+.5)*c,y:((i/cot|0)+.5)*c,k:oo[i]?.k||0,c};veO()}
+function veO(){lx.clearRect(0,0,lw,lh);let con=false;oo.forEach((o,i)=>{const d=Math.hypot(o.x-chuot.x,o.y-chuot.y),k=Math.max(0,1-d/110);o.k+=(k-o.k)*.16;if(Math.abs(k-o.k)>.004)con=true;const s=o.c*(.74-.34*o.k*(i<7?-.5:1));lx.save();lx.translate(o.x+(o.x-chuot.x)/(d||1)*o.k*9,o.y+(o.y-chuot.y)/(d||1)*o.k*9);lx.rotate(o.k*.7);lx.fillStyle=i<7?'#1a221e':'#b98a2f';lx.beginPath();lx.roundRect(-s/2,-s/2,s,s,s*.24);lx.fill();lx.restore()});if(con)requestAnimationFrame(veO);else dangVe=false}
+const goiVe=()=>{if(!dangVe){dangVe=true;requestAnimationFrame(veO)}};
+luoi.addEventListener('pointermove',e=>{const r=luoi.getBoundingClientRect();chuot={x:e.clientX-r.left,y:e.clientY-r.top};goiVe()});luoi.addEventListener('pointerleave',()=>{chuot={x:-1e3,y:-1e3};goiVe()});
+new ResizeObserver(chiaO).observe(luoi.parentElement);
+
+/* ── Gõ qua mạng chậm ── */
+const ms=$('#ms'),go=$('#go'),cham=$('#cham'),ngay=$('#ngay');let ve2='',den3='',tuGo=true;
+ms.oninput=()=>{$('#msra').textContent=dot(+ms.value)+' ms'};
+function hienChu(){let i=0;while(i<den3.length&&den3[i]===ve2[i])i++;cham.textContent='$ '+den3;ngay.textContent='$ '+ve2.slice(0,i);if(i<ve2.length){const u=document.createElement('u');u.textContent=ve2.slice(i);ngay.append(u)}}
+function gui(v){ve2=v;hienChu();setTimeout(()=>{den3=v;hienChu()},+ms.value)}
+go.addEventListener('focus',()=>{if(tuGo){tuGo=false;go.value='';gui('')}});go.addEventListener('input',()=>gui(go.value.slice(-60)));
+if(lang){gui('git status')}else{const cau=['git status','claude --resume','npm test'];let c=0,k=0;(function n(){if(!tuGo)return;const s=cau[c];if(k<=s.length){gui(s.slice(0,k++));setTimeout(n,90+Math.random()*90)}else{k=0;c=(c+1)%cau.length;setTimeout(n,1700)}})()}
+xemNen();
+}
+</script>
+</body>
+</html>

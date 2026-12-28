@@ -1,0 +1,23 @@
+[package]
+name = "x-agents-meet"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+x-agents-core.workspace = true
+# Nối thẳng hai máy qua Internet bằng khoá, không cần VPN hay mở cổng.
+iroh = { version = "1.7", default-features = false, features = ["portmapper", "tls-ring", "fast-apple-datapath", "unstable-net-report"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "io-util", "net"] }
+bytes = "1"
+# Đặt cách giữ nhịp riêng cho QUIC.
+noq-proto = "1.7"
+# Gói dự phòng: rơi vài gói thì dựng lại tại chỗ, không phải chờ gửi lại.
+reed-solomon-simd = "3.1"
+ring = "0.17"
+# Opus viết lại bằng Rust: không cần cài CMake hay thư viện C.
+unsafe-libopus = "0.2"
+serde.workspace = true
+serde_json.workspace = true

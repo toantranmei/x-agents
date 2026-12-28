@@ -1,0 +1,1 @@
+{ "name": "x-agents-browser", "productName": "x-agents browser", "version": "0.4.0", "main": "main.js", "license": "MIT", "private": true }

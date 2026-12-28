@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <rect x="100" y="100" width="824" height="824" rx="190" fill="#7FCBB2"/>
+  <!-- Con X một mắt: bốn tay chân là bốn agent, con mắt ở giữa là chỗ điều phối. -->
+  <g stroke="#1A221E" stroke-linecap="round" fill="none" stroke-width="150">
+    <path d="M512 512 C430 430 350 420 268 318"/>
+    <path d="M512 512 C600 440 640 340 760 246"/>
+    <path d="M512 512 C440 600 400 650 262 716"/>
+    <path d="M512 512 C600 580 680 620 716 772"/>
+  </g>
+  <circle cx="512" cy="512" r="196" fill="#1A221E"/>
+  <circle cx="512" cy="506" r="128" fill="#F6F1E2"/>
+  <circle cx="552" cy="470" r="62" fill="#1A221E"/>
+  <circle cx="574" cy="446" r="20" fill="#F6F1E2"/>
+  <circle cx="760" cy="246" r="34" fill="#EDB850"/>
+</svg>

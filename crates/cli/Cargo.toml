@@ -1,0 +1,25 @@
+[package]
+name = "x-agents-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "x-agents"
+path = "src/main.rs"
+
+[dependencies]
+x-agents-core.workspace = true
+x-agents-link.workspace = true
+x-agents-update.workspace = true
+x-agents-pty.workspace = true
+serde_json.workspace = true
+base64 = "0.22"
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
