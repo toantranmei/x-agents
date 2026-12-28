@@ -31,6 +31,7 @@ sudo apt-get install -y build-essential clang pkg-config libssl-dev \
 
 ```sh
 xcode-select --install
+rustup update stable   # GPUI on macOS needs a recent Rust
 ```
 
 </details>

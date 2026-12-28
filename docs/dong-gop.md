@@ -23,7 +23,7 @@ sudo apt-get install -y build-essential clang pkg-config libssl-dev \
   libxcb1-dev libxcb-render0-dev libxcb-shm0-dev libxcb-xkb-dev
 ```
 
-**Mac:** `xcode-select --install`
+**Mac:** `xcode-select --install`, rồi `rustup update stable` (GPUI trên Mac cần Rust mới)
 
 **Bản Windows, build từ Linux hay Mac** (cần `mingw-w64`, đây cũng là cách dựng bản phát hành):
 

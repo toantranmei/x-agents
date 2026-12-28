@@ -120,7 +120,7 @@ x-agents không đọc và không giữ mật khẩu hay token.
 
 ## Tự build
 
-Cần Rust 1.95 trở lên. Trên Mac chạy thêm `xcode-select --install`. Gói cần cho Linux nằm ở [hướng dẫn đóng góp](docs/dong-gop.md#chuẩn-bị).
+Cần Rust 1.95 trở lên. Trên Mac thì dùng bản Rust ổn định mới nhất (`rustup update stable`) và chạy thêm `xcode-select --install`. Gói cần cho Linux nằm ở [hướng dẫn đóng góp](docs/dong-gop.md#chuẩn-bị).
 
 ```sh
 git clone https://github.com/toantranmei/x-agents

@@ -138,7 +138,7 @@ Orca's service does more (accounts, bots), so its memory and start time are not 
 
 ## Build from source
 
-You need Rust 1.95 or newer. On macOS, also run `xcode-select --install`. For Linux packages, see [CONTRIBUTING.md](CONTRIBUTING.md#set-up).
+You need Rust 1.95 or newer. On macOS, use the latest stable Rust (`rustup update stable`) and run `xcode-select --install`. For Linux packages, see [CONTRIBUTING.md](CONTRIBUTING.md#set-up).
 
 ```sh
 git clone https://github.com/toantranmei/x-agents
