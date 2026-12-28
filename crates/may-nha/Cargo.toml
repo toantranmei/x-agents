@@ -26,7 +26,7 @@ serde_json.workspace = true
 openh264 = "0.9"
 # Hình trong clipboard.
 png = "0.18"
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
