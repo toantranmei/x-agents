@@ -1,27 +1,27 @@
-name: Đề xuất · Feature request
-description: Một ý tưởng hoặc điều còn bất tiện · An idea, or something that gets in your way
+name: Feature request
+description: An idea, or something that gets in your way
 labels: [enhancement]
 body:
   - type: textarea
     id: problem
     attributes:
-      label: Bạn đang vướng gì · What gets in your way
-      description: Tả tình huống trước, giải pháp để sau. · Describe the situation before the solution.
+      label: What gets in your way
+      description: Describe the situation before the solution. English or Vietnamese.
     validations:
       required: true
   - type: textarea
     id: idea
     attributes:
-      label: Bạn muốn nó thế nào · What you would like
+      label: What you would like
     validations:
       required: true
   - type: textarea
     id: others
     attributes:
-      label: App khác làm thế nào · How other apps do it
+      label: How other apps do it
   - type: checkboxes
     id: help
     attributes:
-      label: Góp sức · Helping out
+      label: Helping out
       options:
-        - label: Tôi muốn tự làm phần này · I would like to build this
+        - label: I would like to build this

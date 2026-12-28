@@ -1,8 +1,9 @@
-# Kiểm mỗi pull request và mỗi lần đẩy lên main. Phát hành nằm riêng ở phat-hanh.yml.
+# Checks every pull request and every push to main. Publishing is separate, see release.yml.
 name: CI
 
 on:
   pull_request:
+    types: [opened, edited, synchronize, reopened]
   push:
     branches: [main]
 
@@ -15,10 +16,24 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # Ghim số để một bản clippy mới không làm hỏng pull request của người khác. Tăng số thì sửa luôn các nhắc mới.
+  # Pinned so a new clippy cannot break unrelated pull requests. Fix the new warnings when raising it.
   RUST: "1.97.0"
 
 jobs:
+  title:
+    name: Pull request title
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          rule='^(feat|fix|perf|refactor|docs|test|build|ci|chore|revert)(\([a-z0-9-]+\))?!?: [^A-Z ].*[^.]$'
+          if [[ ! "$TITLE" =~ $rule ]] || [ "${#TITLE}" -gt 72 ]; then
+            echo "::error::Use a title like 'fix(core): keep scrollback after a reconnect', 72 characters at most. See CONTRIBUTING.md."
+            exit 1
+          fi
+
   linux:
     name: Linux
     runs-on: ubuntu-24.04
@@ -59,5 +74,5 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
       - uses: Swatinem/rust-cache@v2
-      # GPUI trên Mac cần Rust mới hơn bản ghim ở trên, nên ở đây dùng bản ổn định mới nhất, chỉ kiểm có dựng được không.
+      # GPUI on macOS needs a newer Rust than the one pinned above, so this uses the latest stable and only checks the build.
       - run: cargo check --workspace

@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Hỏi đáp · Questions
+  - name: Questions and ideas
     url: https://github.com/toantranmei/x-agents/discussions
-    about: Hỏi cách dùng hoặc bàn ý tưởng · Ask how something works or talk an idea through
-  - name: Lỗi bảo mật · Security problem
+    about: Ask how something works or talk an idea through
+  - name: Security problem
     url: https://github.com/toantranmei/x-agents/security/advisories/new
-    about: Báo riêng, đừng mở issue công khai · Report privately, not in a public issue
+    about: Report it privately, not in a public issue

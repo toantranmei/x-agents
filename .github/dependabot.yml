@@ -3,10 +3,12 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }
+    commit-message: { prefix: ci }
     groups:
       actions: { patterns: ["*"] }
-  # Thư viện Rust chỉ nhận bản vá bảo mật; lên bản mới thì làm tay vì còn phải đo lại tốc độ.
+  # Security fixes only. Other Rust updates are done by hand, because speed has to be measured again.
   - package-ecosystem: cargo
     directory: /
     schedule: { interval: monthly }
     open-pull-requests-limit: 0
+    commit-message: { prefix: build }

@@ -69,8 +69,8 @@ if ! git remote get-url origin >/dev/null 2>&1; then
   ask "Tên kho [x-agents]: "; name=${said:-x-agents}
   yes "Tạo kho công khai $me/$name?" || stop "Chưa tạo gì."
   echo "$me/$name" > "$place"
-  git add -A && git commit -qm "x-agents" || true
-  gh repo create "$me/$name" --public --description "App nhẹ viết bằng Rust để chạy nhiều agent (Claude Code, Codex, Cursor) trên nhiều dự án và nhiều máy" ||
+  git add -A && git commit -qm "feat: initial import" || true
+  gh repo create "$me/$name" --public --description "A light, native workspace for running coding agents side by side" ||
     stop "Không tạo được kho."
   git remote add origin "https://github.com/$me/$name.git"
 else
@@ -90,18 +90,18 @@ echo
 ask "Số phiên bản [$next]: "; ban=${said:-${BAN:-$next}}
 echo "$ban" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || stop "Số phiên bản phải có dạng 0.2.0"
 git rev-parse -q --verify "refs/tags/v$ban" >/dev/null && stop "Bản $ban đã phát hành rồi."
-ask "Có gì mới, một dòng (Enter: lấy từ các commit): "; note=${said:-${GHI_CHU:-}}
-if [ -n "$note" ]; then mkdir -p ghi-chu && echo "- $note" > "ghi-chu/$ban.md"; fi
+ask "Có gì mới, một dòng tiếng Anh (Enter: lấy từ CHANGELOG.md và các commit feat, fix): "; note=${said:-${GHI_CHU:-}}
+python3 scripts/new-release.py "$ban" "$note" || stop "Chưa viết được CHANGELOG.md."
 sed -i '' "1,/^version = /s/^version = .*/version = \"$ban\"/" Cargo.toml
 cargo update -q --workspace || stop "Không cập nhật được Cargo.lock."
-git add -A; git commit --allow-empty -qm "${note:-Bản $ban}"
+git add -A; git commit --allow-empty -qm "chore(release): v$ban"
 echo; git --no-pager show --stat --oneline HEAD | tail -5
 yes "Đẩy bản $ban lên $where và phát hành?" || stop "Chưa đẩy gì lên."
 git push -u origin main || stop "Không đẩy lên được."
 echo; echo "GitHub đang dựng. Đóng cửa sổ này cũng không sao."
 [ -n "$auto" ] && exit 0
 sleep 8
-run=$(gh run list --workflow phat-hanh.yml --commit "$(git rev-parse HEAD)" --limit 1 --json databaseId -q '.[0].databaseId')
+run=$(gh run list --workflow release.yml --commit "$(git rev-parse HEAD)" --limit 1 --json databaseId -q '.[0].databaseId')
 if gh run watch "$run" --exit-status --interval 20; then
   open "https://github.com/$where/releases/latest"
 else
