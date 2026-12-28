@@ -41,7 +41,7 @@ pub fn quota(kind: Kind, spans: &[Span], open: bool, hint: &'static str) -> Stat
         div()
             .flex()
             .items_center()
-            .gap_1()
+            .gap_1p5()
             .child(s.name)
             .child(track(s, px(40.).into(), px(5.)))
             .child(div().text_color(tint).child(percent(s.used)))

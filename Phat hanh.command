@@ -2,8 +2,9 @@
 # Bấm đúp để phát hành một bản mới lên GitHub. GitHub Actions dựng app cho Mac và Windows (khoảng 20 tới 40 phút),
 # rồi mọi máy đang cài x-agents tự lên bản đó.
 #
-# Lần đầu nó tạo kho trên GitHub và hai chìa khoá. Khoá nằm ở ~/.x-agents-khoa trên máy này và trong phần bí mật của kho,
-# không bao giờ vào mã nguồn. GIỮ KỸ thư mục đó: mất khoá là các máy đã cài không nhận bản mới được nữa.
+# Lần đầu nó tạo kho trên GitHub và hai chìa khoá, gửi vào phần bí mật của kho; các lần sau chỉ dùng bản trên GitHub.
+# ~/.x-agents-khoa là bản dự phòng vì GitHub không cho đọc bí mật ra lại. Cất nó vào trình quản lý mật khẩu rồi xoá khỏi
+# máy cũng được. Mất cả hai nơi là các máy đã cài không nhận bản mới được nữa.
 cd "$(dirname "$0")" || exit 1
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -22,25 +23,32 @@ gh auth status 2>&1 | grep -q workflow || gh auth refresh --hostname github.com 
 
 vault="$HOME/.x-agents-khoa"
 public=crates/update/khoa-cong-khai
-if [ ! -f "$vault/khoa" ]; then
-  [ -s "$public" ] && stop "Mã nguồn đã có khoá công khai nhưng máy này không giữ khoá riêng ($vault/khoa). Chép nó từ máy từng phát hành sang."
-  echo "Đang tạo khoá phát hành (dựng công cụ mất vài phút)…"
-  mkdir -p "$vault" && chmod 700 "$vault"
-  cargo run --release -q -p x-agents-update --features pack --bin x-agents-dong-goi -- khoa "$vault/khoa" > "$public.moi" || stop "Không tạo được khoá."
-  mv "$public.moi" "$public"
-  cp "$public" "$vault/khoa-cong-khai"
+# Khoá đã nằm trong phần bí mật của kho thì máy này không cần giữ bản nào.
+kept=
+if git remote get-url origin >/dev/null 2>&1 && [ -s "$public" ]; then
+  [ "$(gh secret list 2>/dev/null | grep -cE '^X_AGENTS_(KHOA|KY)[[:space:]]')" = 2 ] && kept=c
 fi
-# Chép mã nguồn mới về có thể đè mất file này.
-[ -s "$public" ] || cp "$vault/khoa-cong-khai" "$public"
-cmp -s "$public" "$vault/khoa-cong-khai" || stop "Khoá công khai trong mã nguồn khác khoá ở $vault. Dừng lại vì phát hành thế này thì không máy nào nhận."
-if [ ! -f "$vault/ky.pem" ]; then
-  # Chứng chỉ tự tạo: macOS nhận ra các bản sau là cùng một app nên không bắt cấp lại quyền.
-  printf '%s\n' '[req]' 'distinguished_name=ten' 'x509_extensions=dung' 'prompt=no' '[ten]' 'CN=x-agents' '[dung]' \
-    'basicConstraints=critical,CA:false' 'keyUsage=critical,digitalSignature' 'extendedKeyUsage=critical,codeSigning' > "$vault/k.cnf"
-  (umask 077; openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 7300 -config "$vault/k.cnf" \
-    -keyout "$vault/k.pem" -out "$vault/c.pem" 2>/dev/null &&
-    cat "$vault/k.pem" "$vault/c.pem" > "$vault/ky.pem") || stop "Không tạo được chứng chỉ ký."
-  rm -f "$vault/k.pem" "$vault/c.pem" "$vault/k.cnf"
+if [ -z "$kept" ]; then
+  if [ ! -f "$vault/khoa" ]; then
+    [ -s "$public" ] && stop "Mã nguồn đã có khoá công khai nhưng máy này không giữ khoá riêng ($vault/khoa). Chép nó từ máy từng phát hành sang."
+    echo "Đang tạo khoá phát hành (dựng công cụ mất vài phút)…"
+    mkdir -p "$vault" && chmod 700 "$vault"
+    cargo run --release -q -p x-agents-update --features pack --bin x-agents-dong-goi -- khoa "$vault/khoa" > "$public.moi" || stop "Không tạo được khoá."
+    mv "$public.moi" "$public"
+    cp "$public" "$vault/khoa-cong-khai"
+  fi
+  # Chép mã nguồn mới về có thể đè mất file này.
+  [ -s "$public" ] || cp "$vault/khoa-cong-khai" "$public"
+  cmp -s "$public" "$vault/khoa-cong-khai" || stop "Khoá công khai trong mã nguồn khác khoá ở $vault. Dừng lại vì phát hành thế này thì không máy nào nhận."
+  if [ ! -f "$vault/ky.pem" ]; then
+    # Chứng chỉ tự tạo: macOS nhận ra các bản sau là cùng một app nên không bắt cấp lại quyền.
+    printf '%s\n' '[req]' 'distinguished_name=ten' 'x509_extensions=dung' 'prompt=no' '[ten]' 'CN=x-agents' '[dung]' \
+      'basicConstraints=critical,CA:false' 'keyUsage=critical,digitalSignature' 'extendedKeyUsage=critical,codeSigning' > "$vault/k.cnf"
+    (umask 077; openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 7300 -config "$vault/k.cnf" \
+      -keyout "$vault/k.pem" -out "$vault/c.pem" 2>/dev/null &&
+      cat "$vault/k.pem" "$vault/c.pem" > "$vault/ky.pem") || stop "Không tạo được chứng chỉ ký."
+    rm -f "$vault/k.pem" "$vault/c.pem" "$vault/k.cnf"
+  fi
 fi
 
 [ -d .git ] || git init -q -b main
@@ -69,7 +77,7 @@ else
   gh repo view --json nameWithOwner -q .nameWithOwner > "$place"
 fi
 where=$(cat "$place")
-gh secret set X_AGENTS_KHOA < "$vault/khoa" && gh secret set X_AGENTS_KY < "$vault/ky.pem" || stop "Không gửi được khoá lên phần bí mật của kho."
+[ -n "$kept" ] || { gh secret set X_AGENTS_KHOA < "$vault/khoa" && gh secret set X_AGENTS_KY < "$vault/ky.pem" || stop "Không gửi được khoá lên phần bí mật của kho."; }
 
 git fetch -q --tags origin 2>/dev/null
 now=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
