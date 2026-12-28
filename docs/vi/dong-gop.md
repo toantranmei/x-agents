@@ -33,6 +33,8 @@ CXXSTDLIB_x86_64_pc_windows_gnu= cargo build --release \
   -p x-agents-app -p x-agents-cli -p may-nha --target x86_64-pc-windows-gnu
 ```
 
+Bản Windows phải dựng bằng Rust 1.97: bản mới hơn làm mingw ghi ra file sập ngay khi mở trên Windows thật. Kiểm bằng `python3 scripts/check-relocs.py <file.exe>`.
+
 Chạy thử với thư mục dữ liệu riêng để không đụng bản bạn dùng hằng ngày:
 
 ```sh

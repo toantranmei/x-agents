@@ -4,6 +4,16 @@ Notable changes to x-agents. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-28
+
+### Added
+
+- Install on Windows with one PowerShell command, without the SmartScreen warning.
+
+### Fixed
+
+- The Windows app and its installer crashed as soon as they started. Versions 0.1.0 and 0.1.1 do not run on Windows.
+
 ## [0.1.1] - 2026-12-28
 
 ### Changed
@@ -26,6 +36,7 @@ First public release.
 - Browser plugin shared by you and your agents.
 - Signed automatic updates for Windows and macOS.
 
-[Unreleased]: https://github.com/toantranmei/x-agents/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/toantranmei/x-agents/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/toantranmei/x-agents/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/toantranmei/x-agents/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/toantranmei/x-agents/releases/tag/v0.1.0

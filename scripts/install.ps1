@@ -24,11 +24,16 @@
         # Not Start-Process -Wait: that would also wait for the app the installer opens.
         $start = New-Object Diagnostics.ProcessStartInfo $file
         $start.UseShellExecute = $false
+        # The installer writes why it failed here instead of opening a window.
+        $start.EnvironmentVariables['X_AGENTS_SETUP_LOG'] = "$file.txt"
         $setup = [Diagnostics.Process]::Start($start)
         $setup.WaitForExit()
-        if ($setup.ExitCode -ne 0) { throw 'The installer stopped before it finished.' }
+        if ($setup.ExitCode -ne 0) {
+            $why = Get-Content -LiteralPath "$file.txt" -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+            throw ('The installer stopped before it finished (0x{0:X}). {1}' -f $setup.ExitCode, $why)
+        }
         Write-Host 'Done. x-agents is open, and it is in the Start menu.'
     } finally {
-        Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $file, "$file.txt" -Force -ErrorAction SilentlyContinue
     }
 }

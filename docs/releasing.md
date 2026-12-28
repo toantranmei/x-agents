@@ -13,9 +13,10 @@ On a Mac, double-clicking `scripts/mac/Phat hanh.command` does all three.
 [`release.yml`](../.github/workflows/release.yml) then takes 20 to 40 minutes:
 
 1. Builds the Windows programs and the Linux command on Linux.
-2. Builds, signs and starts the Mac app on macOS.
+2. Starts the Windows programs on a real Windows machine, and builds, signs and starts the Mac app on macOS.
 3. Makes patches from the five previous versions and signs the release sheet.
 4. Uploads everything to a draft and publishes it last, so no one sees a release with files missing.
+5. Installs the new release on Windows and macOS the way a user would.
 
 If the version in `Cargo.toml` was already released, nothing is published.
 

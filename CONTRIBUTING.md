@@ -47,7 +47,7 @@ CXXSTDLIB_x86_64_pc_windows_gnu= cargo build --release \
   -p x-agents-app -p x-agents-cli -p may-nha --target x86_64-pc-windows-gnu
 ```
 
-This is how the released Windows version is built.
+This is how the released Windows version is built. Use Rust 1.97: with newer versions, mingw writes files that crash on real Windows. `python3 scripts/check-relocs.py <file.exe>` tells you whether a file is affected.
 
 </details>
 

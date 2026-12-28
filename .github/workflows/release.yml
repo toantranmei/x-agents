@@ -19,6 +19,9 @@ env:
   CARGO_TERM_COLOR: always
   # How many earlier versions get a patch. Older copies download whole files.
   SO_BAN_CU: 5
+  # Windows programs are linked with mingw. Newer Rust versions make it write broken relocations, and the programs crash as
+  # soon as real Windows starts them. scripts/check-relocs.py catches that. Raise this only when it still passes.
+  RUST_WINDOWS: "1.97.0"
 
 jobs:
   xem:
@@ -102,8 +105,8 @@ jobs:
           "$RUNNER_TEMP/zig/bin/pip" install -q cargo-zigbuild==0.25.1 ziglang==0.17.1
           # cargo-zigbuild finds zig through `python3 -m ziglang`, so this Python has to come first.
           echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
-          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-gnu
-          rustup default stable
+          rustup toolchain install $RUST_WINDOWS --profile minimal --target x86_64-pc-windows-gnu
+          rustup default $RUST_WINDOWS
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: windows
@@ -116,6 +119,7 @@ jobs:
         run: |
           t=x86_64-pc-windows-gnu
           cargo build --release -p x-agents-app -p x-agents-cli -p may-nha --target $t
+          python3 scripts/check-relocs.py target/$t/release/{x-agents-app,x-agents,may-nha}.exe
           mkdir -p cay/windows/bin cay/linux
           cp target/$t/release/x-agents-app.exe cay/windows/x-agents.exe
           cp target/$t/release/may-nha.exe cay/windows/
@@ -129,6 +133,26 @@ jobs:
         with:
           name: cay-windows
           path: cay
+
+  start:
+    name: Start the Windows programs
+    needs: windows
+    runs-on: windows-2025
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: cay-windows
+          path: cay
+      # Only a real Windows machine shows whether they run.
+      - shell: powershell
+        run: |
+          foreach ($exe in 'x-agents.exe', 'may-nha.exe', 'bin\x-agents.exe') {
+            $p = Start-Process "cay\windows\$exe" '--build' -PassThru -RedirectStandardOutput out.txt
+            $null = $p.Handle
+            if (-not $p.WaitForExit(30000)) { $p.Kill(); throw "$exe does not finish" }
+            '{0}: exit 0x{1:X}, build {2}' -f $exe, $p.ExitCode, (Get-Content out.txt)
+            if ($p.ExitCode -ne 0) { throw "$exe does not start" }
+          }
 
   mac:
     name: macOS
@@ -178,7 +202,7 @@ jobs:
 
   phat:
     name: Sign and publish
-    needs: [windows, mac]
+    needs: [windows, start, mac]
     runs-on: ubuntu-24.04
     env:
       GH_TOKEN: ${{ github.token }}
@@ -198,8 +222,8 @@ jobs:
       - run: |
           sudo apt-get update
           sudo apt-get install -y mingw-w64
-          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-gnu
-          rustup default stable
+          rustup toolchain install $RUST_WINDOWS --profile minimal --target x86_64-pc-windows-gnu
+          rustup default $RUST_WINDOWS
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: phat
@@ -238,6 +262,7 @@ jobs:
               shutil.copy("goi/" + piece["whole"]["name"], "goi-win/")
           P
           X_AGENTS_GOI="$PWD/goi-win" cargo build --release -p x-agents-setup --target x86_64-pc-windows-gnu
+          python3 scripts/check-relocs.py target/x86_64-pc-windows-gnu/release/x-agents-setup.exe
           cp target/x86_64-pc-windows-gnu/release/x-agents-setup.exe ra/x-agents-setup.exe
           scripts/fill-installers.sh "$GITHUB_REPOSITORY" "$BAN" ra
       - name: Publish

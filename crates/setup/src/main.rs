@@ -8,7 +8,11 @@ include!(concat!(env!("OUT_DIR"), "/goi.rs"));
 #[cfg(windows)]
 fn main() {
     if let Err(why) = windows::install() {
-        windows::alarm(&format!("Chưa cài được x-agents.\n\n{why}"));
+        // Cài bằng dòng lệnh thì ghi lý do ra file để `scripts/install.ps1` in lại, thay vì mở hộp thoại.
+        let told = std::env::var_os("X_AGENTS_SETUP_LOG").is_some_and(|to| std::fs::write(to, &why).is_ok());
+        if !told {
+            windows::alarm(&format!("Chưa cài được x-agents.\n\n{why}"));
+        }
         std::process::exit(1);
     }
 }
