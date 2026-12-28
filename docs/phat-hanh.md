@@ -2,7 +2,7 @@
 
 ## Phát hành một bản
 
-Bấm đúp `Phat hanh.command`. Nó hỏi số phiên bản và một dòng "có gì mới", rồi đẩy lên nhánh `main`. Ai có quyền đẩy vào kho thì chỉ cần tăng số trong `Cargo.toml` rồi đẩy, không cần mở file này; số đã phát hành thì GitHub bỏ qua. GitHub Actions (`.github/workflows/phat-hanh.yml`) làm phần còn lại, khoảng 20 tới 40 phút:
+Bấm đúp `scripts/mac/Phat hanh.command`. Nó hỏi số phiên bản và một dòng "có gì mới", rồi đẩy lên nhánh `main`. Ai có quyền đẩy vào kho thì chỉ cần tăng số trong `Cargo.toml` rồi đẩy, không cần mở file này; số đã phát hành thì GitHub bỏ qua. GitHub Actions (`.github/workflows/phat-hanh.yml`) làm phần còn lại, khoảng 20 tới 40 phút:
 
 1. Dựng ba chương trình Windows và lệnh `x-agents` cho Linux trên máy Linux.
 2. Dựng, ký và chạy thử `x-agents.app` trên máy Mac.

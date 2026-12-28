@@ -1,5 +1,7 @@
 # Nối MacBook tới máy bàn ở nhà, trễ thấp nhất có thể
 
+> Ghi chú nghiên cứu ngày 24/12/2026, trước khi x-agents tự nối thẳng được hai máy (Cài đặt › Máy này). Giữ lại vì các số đo; cách dùng hiện tại nằm ở [hướng dẫn](../huong-dan.md#máy-khác).
+
 Viết ngày 24/12/2026. Chưa chạm vào máy nào của bạn.
 
 Cách đọc nhãn:

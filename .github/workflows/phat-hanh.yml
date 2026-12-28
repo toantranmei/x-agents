@@ -1,6 +1,6 @@
 # Đẩy lên `main` với số phiên bản mới trong Cargo.toml là có bản phát hành: x-agents-setup.exe, app cho Mac, plugin, và tờ
 # khai đã ký để các máy đang dùng tự cập nhật. Số app giữ nguyên mà số của một plugin trong plugins/plugins.json tăng thì
-# chỉ plugin đó lên bản mới, mất vài phút. Cả hai đều cũ thì không làm gì. Cần hai bí mật do `Phat hanh.command` tạo: X_AGENTS_KHOA (ký tờ khai) và X_AGENTS_KY (ký app Mac).
+# chỉ plugin đó lên bản mới, mất vài phút. Cả hai đều cũ thì không làm gì. Cần hai bí mật do `scripts/mac/Phat hanh.command` tạo: X_AGENTS_KHOA (ký tờ khai) và X_AGENTS_KY (ký app Mac).
 name: Phát hành
 
 on:

@@ -1,14 +1,14 @@
 #!/bin/bash
 # Mở nhiều Claude thật cùng lúc trong một dự án nháp, mỗi phiên rơi vào một trạng thái, rồi tự đối chiếu.
-# Dùng model nhỏ (haiku) cho rẻ; đổi bằng: MODEL=sonnet bash "Thu trang thai.command"
-cd "$(dirname "$0")" || exit 1
+# Dùng model nhỏ (haiku) cho rẻ; đổi bằng: MODEL=sonnet bash "scripts/mac/Thu trang thai.command"
+cd "$(dirname "$0")/../.." || exit 1
 tool=${X_AGENTS_TOOL:-target/x-agents.app/Contents/MacOS/x-agents}
 model=${MODEL:-haiku}
 dir=${X_AGENTS_THU:-$HOME/x-agents-thu}
 limit=${LIMIT:-120}
 log=target/thu-trang-thai.log
-[ -x "$tool" ] || { echo "Chưa có bản build. Chạy \"Mo x-agents.command\" trước."; exit 1; }
-"$tool" agents >/dev/null 2>&1 || { echo "Phần chạy nền là bản cũ. Chạy \"Mo x-agents.command\" và đồng ý khởi động lại nó."; exit 1; }
+[ -x "$tool" ] || { echo "Chưa có bản build. Chạy \"scripts/mac/Mo x-agents.command\" trước."; exit 1; }
+"$tool" agents >/dev/null 2>&1 || { echo "Phần chạy nền là bản cũ. Chạy \"scripts/mac/Mo x-agents.command\" và đồng ý khởi động lại nó."; exit 1; }
 mkdir -p "$dir" target; : > "$log"
 [ -d "$dir/.git" ] || git -C "$dir" init -q
 printf '#!/bin/sh\nsleep "${1:-300}"\n' > "$dir/cham.sh"; chmod +x "$dir/cham.sh"

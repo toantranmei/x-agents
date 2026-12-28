@@ -1,0 +1,56 @@
+name: Báo lỗi · Bug report
+description: Có gì đó chạy sai · Something does not work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Viết tiếng Việt hay tiếng Anh đều được. · Vietnamese or English, both are fine.
+  - type: textarea
+    id: what
+    attributes:
+      label: Chuyện gì xảy ra · What happened
+      description: Bạn đợi điều gì, và thấy điều gì? Kèm ảnh nếu có. · What did you expect, and what did you see? Add an image if you can.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Cách làm lại · Steps to reproduce
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Phiên bản · Version
+      description: Cài đặt › Phiên bản, hoặc `x-agents --version`
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: Máy · System
+      options: [Windows, macOS, Linux]
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Phần nào · Area
+      options:
+        - Terminal
+        - Agent, chat
+        - Trình duyệt · Browser
+        - Máy khác, điều khiển từ xa · Other machine, remote control
+        - Git
+        - Cài đặt, cập nhật · Install, update
+        - Khác · Other
+  - type: textarea
+    id: logs
+    attributes:
+      label: Nhật ký · Logs
+      description: Xoá mật khẩu, token và đường dẫn riêng trước khi dán. · Remove passwords, tokens and private paths first.
+      render: text

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Để chạy qua đêm: mỗi khi có mã mới (target/yeu-cau-build đổi nội dung) thì build, test, đóng gói
 # và ghi kết quả vào target/canh-build.log. Chỉ làm đúng các việc đó. Ctrl+C để dừng.
-cd "$(dirname "$0")" || exit 1
+cd "$(dirname "$0")/../.." || exit 1
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
 command -v cargo >/dev/null || { echo "Chưa thấy Rust (cargo) trên máy."; exit 1; }
 mkdir -p target
