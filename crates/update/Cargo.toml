@@ -25,7 +25,7 @@ libc.workspace = true
 ed25519-dalek = "3"
 sha2 = "0.11"
 bipatch = "1"
-zstd = { version = "0.13", default-features = false }
+zstd = { version = "0.14", default-features = false }
 x-agents-core = { workspace = true, optional = true }
 zip = { version = "8", default-features = false, features = ["deflate-flate2-zlib-rs"], optional = true }
 bidiff = { version = "1", optional = true }
