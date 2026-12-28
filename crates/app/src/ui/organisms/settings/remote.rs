@@ -65,11 +65,22 @@ impl Root {
             .child(speed("+", 25, cx));
         let flip = self.habit(
             habits.flip,
-            &[("cuon-mac", "Như trên Mac", false), ("cuon-nguoc", "Ngược lại", true)],
+            &[
+                ("cuon-mac", if cfg!(target_os = "macos") { "Như trên Mac" } else { "Như máy này" }, false),
+                ("cuon-nguoc", "Ngược lại", true),
+            ],
             |h, v| h.flip = v,
             cx,
         );
-        vec![
+        let scroll = [
+            setting_line("Tốc độ cuộn", "", div().flex().child(wheel)).into_any_element(),
+            setting_line("Chiều cuộn", "", flip).into_any_element(),
+        ];
+        if !cfg!(target_os = "macos") {
+            // Hai máy cùng kiểu bàn phím, phím nào sang phím đó.
+            return scroll.into();
+        }
+        let mut all = vec![
             titled("Phím bổ trợ. ⌥ luôn là Alt.", command).into_any_element(),
             setting_line(
                 "⌘Tab, ⌘Space và ⌃ mũi tên",
@@ -82,9 +93,9 @@ impl Root {
                 d.child(error(why).text_xs().w_full())
             })
             .into_any_element(),
-            setting_line("Tốc độ cuộn", "", div().flex().child(wheel)).into_any_element(),
-            setting_line("Chiều cuộn", "", flip).into_any_element(),
-        ]
+        ];
+        all.extend(scroll);
+        all
     }
 
     pub(super) fn copy_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {

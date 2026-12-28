@@ -82,6 +82,22 @@ pub fn icon_button(
     quiet_icon_button(id, name).tooltip(move |_, cx| cx.new(|_| Hint(hint.clone())).into())
 }
 
+/// Nút mở và đóng một phần của màn hình: sáng lên khi phần đó đang mở, bấm lần nữa là đóng.
+pub fn toggle_button(
+    id: impl Into<SharedString>,
+    name: &'static str,
+    what: &'static str,
+    open: bool,
+) -> Stateful<Div> {
+    let hint = if open { format!("Đóng {}", lower_first(what)) } else { what.into() };
+    icon_button(id, name, hint).when(open, |d| d.bg(tokens::chosen()))
+}
+
+fn lower_first(text: &str) -> String {
+    let mut all = text.chars();
+    all.next().map_or_else(String::new, |c| c.to_lowercase().chain(all).collect())
+}
+
 /// Nút không có chú thích, cho những nút bấm vào là hiện bảng: chú thích sẽ che mất bảng.
 pub fn quiet_icon_button(id: impl Into<SharedString>, name: &'static str) -> Stateful<Div> {
     div()

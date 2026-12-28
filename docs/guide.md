@@ -6,24 +6,30 @@ The parts of x-agents you will use most. The app's labels are in Vietnamese for 
 
 | Action | macOS | Windows, Linux |
 |---|---|---|
-| Jump to an agent, worktree, tab, file or command | ⌘J | Ctrl+Shift+J |
-| New tab | ⌘T | Ctrl+Shift+T |
+| Jump to an agent, worktree, tab, file or command | ⌘J | Ctrl+P |
+| New tab | ⌘T | Ctrl+T |
 | Open your first agent | ⌥⌘T | Ctrl+Shift+A |
-| New worktree | ⌘N | Ctrl+Shift+N |
+| New worktree | ⌘N | Ctrl+N |
 | Add a project | ⌘O | Ctrl+Shift+O |
-| Split right, split down | ⌘D, ⇧⌘D | Ctrl+Shift+D, Ctrl+Shift+E |
-| Close the terminal | ⌘W | Ctrl+Shift+W |
-| Reopen the last closed tab | ⇧⌘T | Ctrl+Alt+Shift+T |
+| Split right, split down | ⌘D, ⇧⌘D | Ctrl+Shift+D, Alt+Shift+D |
+| Close the terminal | ⌘W | Ctrl+W |
+| Reopen the last closed tab | ⇧⌘T | Ctrl+Shift+T |
 | Next, previous pane | ⌘] ⌘[ | Alt+→ Alt+← |
-| Go to tab 1 to 9 | ⌘1…9 | Alt+1…9 |
-| Next, previous worktree | ⌥⌘↓ ⌥⌘↑ | Ctrl+Alt+↓ ↑ |
-| Find in the terminal, file or diff | ⌘F | Ctrl+Shift+F |
-| Search the whole project | ⇧⌘F | Ctrl+Alt+F |
+| Go to tab 1 to 9 | ⌘1…9 | Ctrl+1…9 |
+| Next, previous worktree | ⌥⌘↓ ⌥⌘↑ | Ctrl+Shift+↓ ↑ |
+| Find in the terminal, file or diff | ⌘F | Ctrl+F |
+| Search the whole project | ⇧⌘F | Ctrl+Shift+F |
 | Changes and commit | ⇧⌘G | Ctrl+Shift+G |
-| Commit history | ⇧⌘H | Ctrl+Alt+H |
-| File tree | ⇧⌘E | Ctrl+Alt+E |
+| Commit history | ⇧⌘H | Ctrl+Shift+H |
+| File tree | ⇧⌘E | Ctrl+Shift+E |
 | Hide the sidebar | ⌘B | Ctrl+Shift+B |
+| Zoom the whole app | ⌘+ ⌘- ⌘0 | Ctrl+= Ctrl+- Ctrl+0 |
+| Terminal text size | ⌥⌘= ⌥⌘- ⌥⌘0 | Ctrl+Alt+= Ctrl+Alt+- Ctrl+Alt+0 |
+| Copy, paste in the terminal | ⌘C ⌘V | Ctrl+C with text selected, Ctrl+V |
+| Full screen | ⌃⌘F | F11 |
 | Settings | ⌘, | Ctrl+, |
+
+On Windows and Linux, Ctrl+C with nothing selected still interrupts the running program. Ctrl+B, Ctrl+J and Ctrl+O go to the program in the terminal, because agents use them.
 
 Most of them can be changed in *Cài đặt › Phím tắt* (Settings › Shortcuts).
 

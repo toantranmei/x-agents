@@ -81,6 +81,10 @@ actions!(
         ScaleUp,
         ScaleDown,
         ScaleReset,
+        FullScreen,
+        Minimize,
+        HideApp,
+        HideOthers,
         NewWindow,
         NextPane,
         PreviousPane,
@@ -686,6 +690,8 @@ impl Render for Root {
                         cx.listener(|this, _: &ScaleDown, w, cx| this.scale(this.layout.scale - 0.1, w, cx)),
                     )
                     .on_action(cx.listener(|this, _: &ScaleReset, w, cx| this.scale(1., w, cx)))
+                    .on_action(|_: &FullScreen, w, _| w.toggle_fullscreen())
+                    .on_action(|_: &Minimize, w, _| w.minimize_window())
                     .on_action(cx.listener(|this, _: &Jump, w, cx| this.open_jump(w, cx)))
                     .on_action(cx.listener(|this, _: &ToggleTree, w, cx| this.toggle_tree(w, cx)))
                     .on_action(

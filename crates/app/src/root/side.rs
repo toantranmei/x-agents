@@ -64,7 +64,6 @@ impl Root {
             }
             TreeEvent::Moved(from, to) => this.files_moved(&at.join(from), &at.join(to), window, cx),
             TreeEvent::Gone(path) => this.files_gone(&at.join(path), window, cx),
-            TreeEvent::Close => this.toggle_tree(window, cx),
         });
         self.tree = Some(Tree { place, view, _events: events });
     }
@@ -87,7 +86,6 @@ impl Root {
             }
             PastEvent::Open(session, false) => this.open_session(Slot::Tab, session, window, cx),
             PastEvent::Held(session) => this.lifted = Some(session.clone()),
-            PastEvent::Close => this.toggle_column(true, window, cx),
         });
         self.past = Some(Past { place, view, _events: events });
     }

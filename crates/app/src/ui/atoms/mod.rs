@@ -11,7 +11,9 @@ pub mod surface;
 pub mod text;
 
 pub use area::TextArea;
-pub use button::{Hint, button, button_if, check_box, chip, icon_button, quiet_icon_button, swatch};
+pub use button::{
+    Hint, button, button_if, check_box, chip, icon_button, quiet_icon_button, swatch, toggle_button,
+};
 pub use code::{Looks, back, ink_color, looks_of};
 pub use icon::glyph;
 pub use input::TextInput;

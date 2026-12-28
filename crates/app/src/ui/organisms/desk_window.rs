@@ -1,7 +1,7 @@
 //! Cửa sổ hiện màn hình của máy ở nhà. Chuột và phím trong cửa sổ này đi thẳng sang máy đó.
 
 use super::desk_panel::{Act, Toast, grade};
-use crate::desk::choice::{Choices, Habits, View};
+use crate::desk::choice::{Choices, Command, Habits, View};
 use crate::desk::decode::{Decoder, Frame};
 use crate::desk::grab::{Caught, Grab};
 use crate::desk::layer::{self, Layer};
@@ -609,7 +609,7 @@ impl DeskWindow {
             let shift = modifiers.shift.then_some(keys::SHIFT);
             [keys::ALT].into_iter().chain(shift).collect()
         } else {
-            keys::held(modifiers, self.habits(cx).command)
+            keys::held(modifiers, self.command(cx))
         };
         self.match_held(want);
     }
@@ -623,12 +623,17 @@ impl DeskWindow {
         }
     }
 
+    /// Chỉ bàn phím Mac mới phải đổi ⌘ thành Ctrl.
+    fn command(&self, cx: &App) -> Command {
+        if cfg!(target_os = "macos") { self.habits(cx).command } else { Command::Straight }
+    }
+
     /// Như `hold` nhưng không nhả gì: GPUI báo `!` là một phím không kèm Shift, dù Shift đang được giữ.
     fn hold_more(&mut self, modifiers: &Modifiers, cx: &App) {
         if self.switching {
             return;
         }
-        for code in keys::held(modifiers, self.habits(cx).command) {
+        for code in keys::held(modifiers, self.command(cx)) {
             if !self.keys.contains(&code) {
                 self.key(code, true);
             }
@@ -876,10 +881,14 @@ fn is_ours(stroke: &Keystroke) -> bool {
     m.platform && !m.control && !m.alt && !m.shift && matches!(stroke.key.as_str(), "q" | "h" | "m" | "`")
 }
 
-/// ⌃⌘F, như mọi app khác của Mac. Phím này không có nghĩa gì bên Windows.
+/// ⌃⌘F, như mọi app khác của Mac; ở máy khác là Ctrl+Alt+Enter, vì F11 còn phải gửi sang bên kia.
 fn is_full_screen(stroke: &Keystroke) -> bool {
     let m = &stroke.modifiers;
-    m.platform && m.control && stroke.key == "f"
+    if cfg!(target_os = "macos") {
+        m.platform && m.control && stroke.key == "f"
+    } else {
+        m.control && m.alt && stroke.key == "enter"
+    }
 }
 
 impl Focusable for DeskWindow {

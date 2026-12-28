@@ -74,7 +74,7 @@ A background process owns the terminals. Close the window, update the app or los
 
 ### Your other machine, in the same sidebar
 
-Pair two machines with a short code. No VPN, no open ports. The other machine's projects, terminals, diffs and local web ports appear next to your own, and you can take over a Windows machine's whole screen when you need to.
+Pair with a Windows machine using a short code. No VPN, no open ports. Its projects, terminals, diffs and local web ports appear next to your own, and you can take over its whole screen when you need to. Macs and Linux machines connect over SSH, without screen sharing.
 
 </td>
 </tr>
@@ -124,7 +124,7 @@ x-agents never reads or stores your passwords or tokens.
 </tr>
 </table>
 
-**Also included:** a chat view for Claude, Codex and Cursor, split panes and separate windows, jump-to-anything (<kbd>⌘J</kbd> / <kbd>Ctrl+Shift+J</kbd>), search across a project, memory and CPU per project, and a disk cleaner for old worktrees, caches and agent sessions.
+**Also included:** a chat view for Claude, Codex and Cursor, split panes and separate windows, jump-to-anything (<kbd>⌘J</kbd> / <kbd>Ctrl+P</kbd>), search across a project, memory and CPU per project, and a disk cleaner for old worktrees, caches and agent sessions.
 
 See the [user guide](docs/guide.md) for shortcuts and setup, and the [changelog](CHANGELOG.md) for what is new.
 

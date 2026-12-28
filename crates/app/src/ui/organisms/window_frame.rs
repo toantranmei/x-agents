@@ -21,17 +21,17 @@ pub fn own_edges(window: &Window) -> bool {
     !cfg!(windows) && own_frame(window) && !window.is_maximized() && !window.is_fullscreen()
 }
 
-/// Windows tự xử lý ba nút khi biết chúng nằm đâu, nhờ vậy rê lên nút phóng to là hiện bảng chia màn hình.
+/// Báo cho Windows biết ba nút nằm đâu để rê lên nút phóng to là hiện bảng chia màn hình. Bấm thì app tự làm, và chặn
+/// lại để Windows không làm thêm lần nữa.
 fn control(
     button: Stateful<Div>,
     area: WindowControlArea,
     act: impl Fn(&mut Window) + 'static,
 ) -> Stateful<Div> {
-    if cfg!(windows) {
-        button.window_control_area(area)
-    } else {
-        button.on_click(move |_, window, _| act(window))
-    }
+    button.when(cfg!(windows), |d| d.window_control_area(area)).on_click(move |_, window, cx| {
+        act(window);
+        cx.stop_propagation();
+    })
 }
 
 /// Thu nhỏ, phóng to, đóng: nằm cuối hàng tab.
@@ -46,7 +46,8 @@ pub fn window_buttons() -> impl IntoElement {
             w.minimize_window();
         }))
         .child(control(icon_button("phong-to", icon::MAXIMIZE, "Phóng to"), WindowControlArea::Max, |w| {
-            w.zoom_window();
+            // Đang toàn màn hình thì nút này đưa cửa sổ về cỡ thường.
+            if w.is_fullscreen() { w.toggle_fullscreen() } else { w.zoom_window() }
         }))
         .child(control(
             icon_button("dong-app", icon::CLOSE, "Đóng cửa sổ"),

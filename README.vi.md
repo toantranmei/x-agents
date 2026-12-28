@@ -120,7 +120,7 @@ x-agents không đọc và không giữ mật khẩu hay token.
 </tr>
 </table>
 
-**Ngoài ra:** chat với Claude, Codex và Cursor, chia khung và tách cửa sổ, nhảy nhanh tới mọi thứ (<kbd>⌘J</kbd> / <kbd>Ctrl+Shift+J</kbd>), tìm chữ trong cả dự án, bộ nhớ và CPU theo từng dự án, dọn ổ đĩa.
+**Ngoài ra:** chat với Claude, Codex và Cursor, chia khung và tách cửa sổ, nhảy nhanh tới mọi thứ (<kbd>⌘J</kbd> / <kbd>Ctrl+P</kbd>), tìm chữ trong cả dự án, bộ nhớ và CPU theo từng dự án, dọn ổ đĩa.
 
 Đầy đủ chức năng, phím tắt và giới hạn: [hướng dẫn dùng](docs/vi/huong-dan.md). Số đo tốc độ: [docs/vi/toc-do.md](docs/vi/toc-do.md).
 

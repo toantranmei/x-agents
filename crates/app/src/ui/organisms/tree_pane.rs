@@ -31,7 +31,6 @@ pub enum TreeEvent {
     Moved(String, String),
     /// Vừa xoá.
     Gone(String),
-    Close,
 }
 
 /// Đang gõ tên cho cái gì.
@@ -462,11 +461,7 @@ impl Render for TreePane {
                                 cx.notify();
                             },
                         )))
-                    })
-                    .child(
-                        icon_button("dong-cay", icon::CLOSE, "Đóng cây thư mục")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(TreeEvent::Close))),
-                    ),
+                    }),
             )
             .children(wrong.map(|e| error(e).px_3().pb_1().text_xs()))
             .child(div().flex_1().min_h_0().child(list))

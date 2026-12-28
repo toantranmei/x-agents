@@ -4,6 +4,25 @@ Notable changes to x-agents. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-28
+
+### Added
+
+- <kbd>F11</kbd> on Windows and Linux and <kbd>⌃⌘F</kbd> on macOS switch to full screen.
+- <kbd>Ctrl+C</kbd> copies the selected text in a terminal on Windows and Linux, and still interrupts when nothing is selected. <kbd>Ctrl+V</kbd> pastes.
+- The standard macOS shortcuts to minimize the window, hide the app and hide the others.
+
+### Changed
+
+- <kbd>Ctrl</kbd> or <kbd>⌘</kbd> with <kbd>+</kbd>, <kbd>-</kbd> and <kbd>0</kbd> now zoom the whole app. Add <kbd>Alt</kbd> or <kbd>⌥</kbd> to change only the text size.
+- Shortcuts on Windows and Linux use <kbd>Ctrl</kbd> instead of <kbd>Alt</kbd> and <kbd>Ctrl+Alt</kbd>, for example <kbd>Ctrl+1</kbd> to <kbd>Ctrl+9</kbd> for tabs, <kbd>Ctrl+T</kbd> and <kbd>Ctrl+P</kbd>. Shortcuts you changed yourself are kept.
+- The file tree and old sessions panels no longer have their own close button under the window's close button. Their button in the title bar lights up while they are open, and closes them.
+- Settings for remote control only list the Mac modifier keys on a Mac.
+
+### Fixed
+
+- The minimize, maximize and close buttons are handled by the app itself on Windows, and work in full screen.
+
 ## [0.1.2] - 2026-12-28
 
 ### Added

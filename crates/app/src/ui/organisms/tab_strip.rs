@@ -314,10 +314,12 @@ impl Root {
             all.push(diff.into_any_element());
         }
         if self.layout.selected.is_some() {
-            let tree = icon_button("cay", icon::TREE, "Cây thư mục")
+            // Cột bên phải không có nút đóng riêng: nút × ở đó nằm ngay dưới nút đóng cửa sổ, dễ bấm nhầm.
+            let open = |past| self.side_view().is_some() && self.layout.past == past;
+            let tree = toggle_button("cay", icon::TREE, "Cây thư mục", open(false))
                 .on_click(cx.listener(|this, _, w, cx| this.toggle_tree(w, cx)));
             all.push(tree.into_any_element());
-            let past = icon_button("phien-cu", icon::PAST, "Phiên cũ của agent")
+            let past = toggle_button("phien-cu", icon::PAST, "Phiên cũ của agent", open(true))
                 .on_click(cx.listener(|this, _, w, cx| this.toggle_column(true, w, cx)));
             all.push(past.into_any_element());
         }

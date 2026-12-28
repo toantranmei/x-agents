@@ -228,14 +228,14 @@ impl Root {
         }
         menu = menu
             .item(icon::COPY, "Chép", move |this, _, cx| this.with_view(id, cx, |v, cx| v.copy(cx)))
-            .hint(fixed("cmd-c", "ctrl-shift-c"))
+            .hint(fixed("cmd-c", "ctrl-c"))
             .enabled(selected)
             .item(icon::CLIPBOARD, "Dán", move |this, _, cx| this.with_view(id, cx, TermView::paste))
-            .hint(fixed("cmd-v", "ctrl-shift-v"))
+            .hint(fixed("cmd-v", "ctrl-v"))
             .item(icon::SELECT, "Chọn hết", move |this, _, cx| {
                 this.with_view(id, cx, TermView::select_all)
             })
-            .hint(fixed("cmd-a", "ctrl-alt-a"))
+            .hint(fixed("cmd-a", "ctrl-alt-shift-a"))
             .item(icon::SEARCH, "Tìm…", |this, w, cx| this.open_find(w, cx))
             .hint(hint("tim"))
             .line();

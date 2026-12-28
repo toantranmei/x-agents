@@ -322,6 +322,28 @@ impl TermView {
         }
         let key = &event.keystroke;
         let m = mods(&key.modifiers);
+        if !cfg!(target_os = "macos") {
+            // Đóng cửa sổ và menu hệ thống là việc của Windows.
+            if m.alt && !m.ctrl && matches!(key.key.as_str(), "f4" | "space") {
+                return;
+            }
+            // Như Windows Terminal: đang bôi chữ thì Ctrl+C là chép, không thì vẫn là dừng lệnh. Ctrl+V là dán.
+            if m.ctrl && !m.alt && !m.shift && !m.cmd {
+                match key.key.as_str() {
+                    "c" if self.has_selection() => {
+                        self.copy(cx);
+                        self.screen.term_mut().selection = None;
+                        cx.notify();
+                        return cx.stop_propagation();
+                    }
+                    "v" => {
+                        self.paste(cx);
+                        return cx.stop_propagation();
+                    }
+                    _ => {}
+                }
+            }
+        }
         if let Some(bytes) = keys::encode(&key.key, m, self.mode(), cfg!(target_os = "macos")) {
             self.typed(bytes, cx);
             cx.stop_propagation();

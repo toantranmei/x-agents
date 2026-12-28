@@ -59,6 +59,8 @@ fn main() {
     note_crashes(paths.home.join("loi.txt"));
     gpui_platform::application().with_assets(icon::Icons).run(move |cx: &mut App| {
         cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.on_action(|_: &HideApp, cx| cx.hide());
+        cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
         cx.set_global(desk::choice::Choices::load(paths.home.join("ghep/lua-chon.json")));
         shortcuts::set_changed(load_keys(&paths));
         bind_all(cx);
@@ -114,15 +116,12 @@ pub fn bind_all(cx: &mut App) {
 /// Phím cố định: những phím đi theo thói quen chung, hoặc chỉ có nghĩa trong một ô.
 fn bindings() -> Vec<KeyBinding> {
     let mac = cfg!(target_os = "macos");
-    // Trên Linux, Ctrl+chữ thuộc về chương trình trong terminal.
     let mut all = vec![
         KeyBinding::new(if mac { "cmd-c" } else { "ctrl-shift-c" }, Copy, Some("Terminal")),
         KeyBinding::new(if mac { "cmd-v" } else { "ctrl-shift-v" }, Paste, Some("Terminal")),
-        KeyBinding::new(if mac { "cmd-a" } else { "ctrl-alt-a" }, SelectAll, Some("Terminal")),
-        KeyBinding::new(if mac { "cmd-=" } else { "ctrl-=" }, ZoomIn, None),
-        KeyBinding::new(if mac { "cmd-+" } else { "ctrl-+" }, ZoomIn, None),
-        KeyBinding::new(if mac { "cmd--" } else { "ctrl--" }, ZoomOut, None),
-        KeyBinding::new(if mac { "cmd-0" } else { "ctrl-0" }, ZoomReset, None),
+        KeyBinding::new(if mac { "cmd-a" } else { "ctrl-alt-shift-a" }, SelectAll, Some("Terminal")),
+        // Shift+= và phím + bên bàn phím số.
+        KeyBinding::new(if mac { "cmd-+" } else { "ctrl-+" }, ScaleUp, None),
         KeyBinding::new(if mac { "cmd-]" } else { "alt-right" }, NextPane, Some("Terminal")),
         KeyBinding::new(if mac { "cmd-[" } else { "alt-left" }, PreviousPane, Some("Terminal")),
         KeyBinding::new("cmd-}", NextTab, None),
@@ -184,7 +183,17 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new(if mac { "cmd-q" } else { "ctrl-shift-q" }, Quit, None),
     ];
     let mac_keys = ["cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5", "cmd-6", "cmd-7", "cmd-8", "cmd-9"];
-    let other_keys = ["alt-1", "alt-2", "alt-3", "alt-4", "alt-5", "alt-6", "alt-7", "alt-8", "alt-9"];
+    let other_keys =
+        ["ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8", "ctrl-9"];
+    if mac {
+        all.push(KeyBinding::new("cmd-m", Minimize, None));
+        all.push(KeyBinding::new("cmd-h", HideApp, None));
+        all.push(KeyBinding::new("cmd-alt-h", HideOthers, None));
+    } else {
+        // Hai phím quen tay từ thời DOS, terminal nào trên Windows cũng nhận.
+        all.push(KeyBinding::new("shift-insert", Paste, Some("Terminal")));
+        all.push(KeyBinding::new("ctrl-insert", Copy, Some("Terminal")));
+    }
     for (index, keys) in if mac { mac_keys } else { other_keys }.into_iter().enumerate() {
         all.push(KeyBinding::new(keys, GoToTab { index }, None));
     }
@@ -195,6 +204,9 @@ fn menus() -> Vec<Menu> {
     vec![
         Menu::new("x-agents").items([
             MenuItem::action("Cài đặt…", OpenSettings),
+            MenuItem::separator(),
+            MenuItem::action("Ẩn x-agents", HideApp),
+            MenuItem::action("Ẩn các app khác", HideOthers),
             MenuItem::separator(),
             MenuItem::action("Thoát x-agents", Quit),
         ]),
@@ -232,13 +244,15 @@ fn menus() -> Vec<Menu> {
             MenuItem::action("Đổi nhánh…", SwitchBranch),
             MenuItem::action("Trình duyệt", ShowWeb),
             MenuItem::separator(),
-            MenuItem::action("Chữ to hơn", ZoomIn),
-            MenuItem::action("Chữ nhỏ lại", ZoomOut),
-            MenuItem::action("Cỡ chữ gốc", ZoomReset),
+            MenuItem::action("Phóng to cả app", ScaleUp),
+            MenuItem::action("Thu nhỏ cả app", ScaleDown),
+            MenuItem::action("Cả app về cỡ gốc", ScaleReset),
             MenuItem::separator(),
-            MenuItem::action("Phóng to giao diện", ScaleUp),
-            MenuItem::action("Thu nhỏ giao diện", ScaleDown),
-            MenuItem::action("Giao diện cỡ gốc", ScaleReset),
+            MenuItem::action("Chữ trong terminal to hơn", ZoomIn),
+            MenuItem::action("Chữ trong terminal nhỏ lại", ZoomOut),
+            MenuItem::action("Chữ trong terminal cỡ gốc", ZoomReset),
         ]),
+        Menu::new("Cửa sổ")
+            .items([MenuItem::action("Thu nhỏ", Minimize), MenuItem::action("Toàn màn hình", FullScreen)]),
     ]
 }

@@ -5,7 +5,9 @@ use crate::ask::ask;
 use crate::frames::{self, Line, News, Shown, TILE};
 use crate::launcher;
 use crate::root::clean::bytes;
-use crate::root::{Cancel, Confirm, FindNext, FindPrevious, MenuDown, MenuUp, ZoomIn, ZoomOut, ZoomReset};
+use crate::root::{
+    Cancel, Confirm, FindNext, FindPrevious, MenuDown, MenuUp, ScaleDown, ScaleReset, ScaleUp,
+};
 use crate::ui::atoms::input::Changed;
 use crate::ui::atoms::*;
 use crate::ui::molecules::{find_bar, usage_bar};
@@ -1669,12 +1671,12 @@ impl Render for WebPane {
                 }
             }))
             .when(self.is_own(), |d| {
-                d.on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.quietly(Action::Zoom { by: 1 }, cx)))
+                d.on_action(cx.listener(|this, _: &ScaleUp, _, cx| this.quietly(Action::Zoom { by: 1 }, cx)))
                     .on_action(
-                        cx.listener(|this, _: &ZoomOut, _, cx| this.quietly(Action::Zoom { by: -1 }, cx)),
+                        cx.listener(|this, _: &ScaleDown, _, cx| this.quietly(Action::Zoom { by: -1 }, cx)),
                     )
                     .on_action(
-                        cx.listener(|this, _: &ZoomReset, _, cx| this.quietly(Action::Zoom { by: 0 }, cx)),
+                        cx.listener(|this, _: &ScaleReset, _, cx| this.quietly(Action::Zoom { by: 0 }, cx)),
                     )
             })
             .child(self.toolbar(cx))

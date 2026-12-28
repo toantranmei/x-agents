@@ -22,7 +22,6 @@ pub enum PastEvent {
     Open(Session, bool),
     /// Vừa được nhấc lên để kéo.
     Held(Session),
-    Close,
 }
 
 pub struct PastPane {
@@ -157,11 +156,7 @@ impl Render for PastPane {
                     .pr_2()
                     .flex()
                     .items_center()
-                    .child(note("Phiên cũ").flex_1().text_xs())
-                    .child(
-                        icon_button("dong-phien", icon::CLOSE, "Đóng danh sách phiên cũ")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(PastEvent::Close))),
-                    ),
+                    .child(note("Phiên cũ").flex_1().text_xs()),
             )
             .child(div().flex_none().px_2().pb_2().child(self.search.clone()))
             .children(empty.map(|text| note(text).px_3().py_2().text_xs()))

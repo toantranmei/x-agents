@@ -8,29 +8,33 @@ Mọi chức năng, phím tắt và những điều cần biết trước khi d�
 
 | Việc | Mac | Windows, Linux |
 |---|---|---|
-| Nhảy nhanh tới agent, worktree, tab, file, hoặc một việc | ⌘J | Ctrl+Shift+J |
-| Cây thư mục | ⇧⌘E | Ctrl+Alt+E |
-| Tab mới | ⌘T | Ctrl+Shift+T |
+| Nhảy nhanh tới agent, worktree, tab, file, hoặc một việc | ⌘J | Ctrl+P |
+| Cây thư mục | ⇧⌘E | Ctrl+Shift+E |
+| Tab mới | ⌘T | Ctrl+T |
 | Mở agent đầu tiên trong menu | ⌥⌘T | Ctrl+Shift+A |
-| Chia phải, chia dưới | ⌘D, ⇧⌘D | Ctrl+Shift+D, Ctrl+Shift+E |
-| Đóng terminal | ⌘W | Ctrl+Shift+W |
+| Chia phải, chia dưới | ⌘D, ⇧⌘D | Ctrl+Shift+D, Alt+Shift+D |
+| Đóng terminal | ⌘W | Ctrl+W |
 | Chuyển ô | ⌘] ⌘[ | Alt+→ Alt+← |
-| Chuyển tab | ⌘1…9, ⇧⌘] ⇧⌘[ | Alt+1…9, Ctrl+PageDown/Up |
-| Chuyển worktree | ⌥⌘↓ ⌥⌘↑ | Ctrl+Alt+↓ ↑ |
-| Worktree mới | ⌘N | Ctrl+Shift+N |
+| Chuyển tab | ⌘1…9, ⇧⌘] ⇧⌘[ | Ctrl+1…9, Ctrl+PageDown/Up |
+| Chuyển worktree | ⌥⌘↓ ⌥⌘↑ | Ctrl+Shift+↓ ↑ |
+| Worktree mới | ⌘N | Ctrl+N |
 | Thêm dự án | ⌘O, hoặc thả thư mục vào cột trái | Ctrl+Shift+O |
-| Mở lại tab vừa đóng | ⇧⌘T | Ctrl+Alt+Shift+T |
+| Mở lại tab vừa đóng | ⇧⌘T | Ctrl+Shift+T |
 | Đổi tên tab | F2, hoặc bấm đúp | F2 |
 | Phóng to ô đang chọn | ⇧⌘Enter | Ctrl+Shift+Enter |
-| Tìm trong terminal, file hoặc diff | ⌘F | Ctrl+Shift+F |
+| Tìm trong terminal, file hoặc diff | ⌘F | Ctrl+F |
 | Thay đổi và commit | ⇧⌘G | Ctrl+Shift+G |
 | Ẩn cột dự án | ⌘B | Ctrl+Shift+B |
-| Cỡ chữ terminal, file, thay đổi | ⌘+ ⌘- ⌘0 | Ctrl+= Ctrl+- Ctrl+0 |
-| Phóng cả giao diện | ⌥⌘= ⌥⌘- ⌥⌘0 | Ctrl+Alt+= Ctrl+Alt+- Ctrl+Alt+0 |
-| Tìm chữ trong cả dự án | ⇧⌘F | Ctrl+Alt+F |
-| Lịch sử commit | ⇧⌘H | Ctrl+Alt+H |
-| Đưa worktree sang cửa sổ mới | ⇧⌘N | Ctrl+Alt+N |
+| Phóng to, thu nhỏ cả app | ⌘+ ⌘- ⌘0 | Ctrl+= Ctrl+- Ctrl+0 |
+| Riêng cỡ chữ terminal, file, thay đổi | ⌥⌘= ⌥⌘- ⌥⌘0 | Ctrl+Alt+= Ctrl+Alt+- Ctrl+Alt+0 |
+| Chép, dán trong terminal | ⌘C ⌘V | Ctrl+C khi đang bôi chữ, Ctrl+V |
+| Toàn màn hình | ⌃⌘F | F11 |
+| Tìm chữ trong cả dự án | ⇧⌘F | Ctrl+Shift+F |
+| Lịch sử commit | ⇧⌘H | Ctrl+Shift+H |
+| Đưa worktree sang cửa sổ mới | ⇧⌘N | Ctrl+Shift+N |
 | Mở liên kết hoặc file in trong terminal | ⌘ bấm chuột | Ctrl bấm chuột |
+
+Ở Windows và Linux, Ctrl+C khi không bôi chữ vẫn là dừng lệnh. Ctrl+B, Ctrl+J và Ctrl+O trong terminal để nguyên cho agent dùng.
 
 Phần lớn phím trên đổi được trong Cài đặt › Phím tắt.
 
