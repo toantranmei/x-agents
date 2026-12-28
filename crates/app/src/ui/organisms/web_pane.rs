@@ -1,0 +1,1751 @@
+//! Một trang web. Có plugin Trình duyệt thì mỗi trang là một tab như terminal: hình lấy thẳng từ nó, gõ tiếng Việt ngay
+//! trong ô, có menu, tìm, tải file. Chưa có plugin thì khung này xem Chrome mà agent đang lái, qua hình gửi tới.
+
+use crate::ask::ask;
+use crate::frames::{self, Line, News, Shown, TILE};
+use crate::launcher;
+use crate::root::clean::bytes;
+use crate::root::{Cancel, Confirm, FindNext, FindPrevious, MenuDown, MenuUp, ZoomIn, ZoomOut, ZoomReset};
+use crate::ui::atoms::input::Changed;
+use crate::ui::atoms::*;
+use crate::ui::molecules::{find_bar, usage_bar};
+use crate::ui::tokens;
+use crate::ui::tokens::px;
+use gpui::{prelude::*, *};
+use serde::Deserialize;
+use serde_json::json;
+use std::ops::Range;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use x_agents_core::client::Client;
+use x_agents_core::ports::Port;
+use x_agents_core::proto::{Reply, Request};
+use x_agents_core::web::{
+    Action, Aim, Input, Mark, MouseButton as Press, MouseKind, TabMore, WebAsk, WebState, WebTab, Who, marked,
+};
+
+/// Việc cần tới menu chung của cửa sổ.
+pub enum WebEvent {
+    /// Bấm chuột phải trong trang.
+    Menu(Menu),
+    /// Nút ba chấm.
+    More(Point<Pixels>),
+    Install,
+    /// Những chỗ vừa chỉ trên trang, đưa cho agent.
+    Tell(String),
+}
+
+#[derive(Clone, Default)]
+pub struct Menu {
+    pub at: Point<Pixels>,
+    /// Chỗ bấm, theo toạ độ của trang.
+    pub spot: (i32, i32),
+    pub link: String,
+    pub image: String,
+    pub text: String,
+    pub edit: bool,
+}
+
+type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// Một trang từng vào.
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+struct Seen {
+    url: String,
+    title: String,
+    icon: String,
+}
+
+struct Find {
+    input: Entity<TextInput>,
+    count: SharedString,
+    _changes: Subscription,
+}
+
+/// Câu trang đang hỏi, và ô để trả lời.
+struct Answering {
+    id: u64,
+    focus: FocusHandle,
+    /// Đã đưa bàn phím tới thẻ hỏi, để Enter và Esc trả lời được ngay.
+    ready: bool,
+    first: Entity<TextInput>,
+    second: Entity<TextInput>,
+}
+
+pub struct WebPane {
+    pub focus: FocusHandle,
+    client: Arc<Client>,
+    /// Trang của khung này; trống là đang xem Chrome của máy.
+    page: Option<String>,
+    place: PathBuf,
+    /// Đã từng thấy trang này đang chạy.
+    met: bool,
+    /// Lúc xin hình gần nhất, để biết khung nào đang nhận hình từ máy khác.
+    pub asked_at: std::time::Instant,
+    /// Cho trang trống: server đang chạy ở đây, và những nơi hay vào.
+    servers: Vec<Port>,
+    often: Vec<Seen>,
+    greeted: bool,
+    line: Option<Line>,
+    tiles: Shown,
+    _line: Option<Task<()>>,
+    cursor: CursorStyle,
+    /// Liên kết đang rê chuột tới.
+    over: SharedString,
+    find: Option<Find>,
+    reply: Option<Answering>,
+    /// Lời dặn cho chỗ vừa chỉ, và số của chỗ đó.
+    noting: Entity<TextInput>,
+    noted: u32,
+    /// Số lần nối đường hình hỏng liên tiếp.
+    tries: u32,
+    found: Vec<Seen>,
+    chosen: Option<usize>,
+    /// File đã xem xong, không hiện nữa.
+    put_away: Vec<u64>,
+    /// Chỗ bấm gần nhất, để bảng của bộ gõ hiện gần đó.
+    clicked: Point<Pixels>,
+    /// Chrome ở máy khác thì không ai nhìn cửa sổ của nó, nên chạy ẩn.
+    remote: bool,
+    state: WebState,
+    frame: Option<Arc<RenderImage>>,
+    /// Hình cũ, phải gỡ khỏi bộ nhớ card đồ hoạ.
+    old: Vec<Arc<RenderImage>>,
+    /// Chỗ hình được vẽ, để đổi toạ độ chuột.
+    drawn: Bounds<Pixels>,
+    address: Entity<TextInput>,
+    typing: bool,
+    /// Đã bôi đen địa chỉ từ lúc bấm vào ô; bấm lần nữa thì để người dùng đặt con trỏ.
+    picked: bool,
+    /// Địa chỉ vừa mở, để còn hiện khi trang hỏng.
+    last: String,
+    asked: Option<(u32, u32)>,
+    /// Số hình đã nhận, và số thứ tự của hình đang hiện.
+    received: u64,
+    shown: u64,
+    pub visible: bool,
+    /// Đang giả lập cỡ màn hình này.
+    pub phone: Option<(u32, u32)>,
+    error: Option<String>,
+    opening: bool,
+    held: Option<Press>,
+    marked: String,
+    last_move: std::time::Instant,
+    _changes: Subscription,
+}
+
+fn press(button: MouseButton) -> Option<Press> {
+    Some(match button {
+        MouseButton::Left => Press::Left,
+        MouseButton::Middle => Press::Middle,
+        MouseButton::Right => Press::Right,
+        MouseButton::Navigate(_) => return None,
+    })
+}
+
+fn bits(m: &Modifiers) -> u8 {
+    u8::from(m.alt) | u8::from(m.control) << 1 | u8::from(m.platform) << 2 | u8::from(m.shift) << 3
+}
+
+/// Trang không mở được thì Chrome đã tự vẽ trang báo lỗi, không cần nói lại lần nữa.
+fn explain(error: String) -> Option<String> {
+    match error.split_once(": net::") {
+        Some((_, "ERR_ABORTED")) => Some("Trang này không hiện ra, có thể nó là một file tải về.".into()),
+        Some(_) => None,
+        None => Some(error),
+    }
+}
+
+/// JPEG thành hình vẽ được. Chạy ở luồng nền.
+fn decode(jpeg: &[u8]) -> Option<Arc<RenderImage>> {
+    let mut image = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg).ok()?.into_rgba8();
+    // Card đồ hoạ nhận thứ tự xanh, lục, đỏ.
+    for pixel in image.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(image)])))
+}
+
+impl WebPane {
+    pub fn new(
+        client: Arc<Client>,
+        remote: bool,
+        page: Option<String>,
+        place: PathBuf,
+        state: Option<WebState>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let address = cx.new(|cx| TextInput::new("Gõ địa chỉ hoặc chữ cần tìm", cx).bare());
+        let changes = cx.subscribe(&address, |this, input, _: &Changed, cx| {
+            let text = input.read(cx).text();
+            this.typing = this.url() != text && this.last != text;
+            this.suggest(cx);
+        });
+        // Đóng tab thì trả lại chỗ trên card đồ hoạ. Lúc này cửa sổ có thể đang vẽ dở, nên chờ nó xong.
+        cx.on_release(|this, cx| {
+            let old = this.images();
+            cx.defer(move |cx| old.into_iter().for_each(|image| cx.drop_image(image, None)));
+        })
+        .detach();
+        let asking = client.clone();
+        cx.spawn(async move |this, cx| {
+            if let Ok(Reply::Web { state }) = ask(&asking, Request::WebStateGet).await {
+                let _ = this.update(cx, |this, cx| this.changed(state, cx));
+            }
+        })
+        .detach();
+        Self {
+            focus: cx.focus_handle(),
+            client,
+            page,
+            place,
+            met: false,
+            asked_at: std::time::Instant::now(),
+            servers: Vec::new(),
+            often: Vec::new(),
+            greeted: false,
+            line: None,
+            tiles: Shown::default(),
+            _line: None,
+            cursor: CursorStyle::Arrow,
+            over: SharedString::default(),
+            find: None,
+            reply: None,
+            noting: cx.new(|cx| TextInput::new("Muốn agent làm gì ở đây? Enter để ghi", cx)),
+            noted: 0,
+            tries: 0,
+            found: Vec::new(),
+            chosen: None,
+            // File tải từ trước khi mở tab này thì tab khác đã báo rồi.
+            put_away: state.iter().flat_map(|s| &s.files).map(|f| f.id).collect(),
+            clicked: Point::default(),
+            remote,
+            state: state.unwrap_or_default(),
+            frame: None,
+            old: Vec::new(),
+            drawn: Bounds::default(),
+            address,
+            typing: false,
+            picked: false,
+            last: String::new(),
+            asked: None,
+            received: 0,
+            shown: 0,
+            visible: false,
+            phone: None,
+            error: None,
+            opening: false,
+            held: None,
+            marked: String::new(),
+            last_move: std::time::Instant::now(),
+            _changes: changes,
+        }
+    }
+
+    fn tab(&self) -> Option<&WebTab> {
+        match &self.page {
+            Some(id) => self.state.tabs.iter().find(|t| t.id == *id),
+            None => self.state.tabs.get(self.state.active),
+        }
+    }
+
+    fn aim(&self) -> Aim {
+        Aim { who: Who::Person, tab: self.page.clone(), place: self.place.clone() }
+    }
+
+    fn request(&self, action: Action) -> Request {
+        Request::Web { action, aim: self.aim() }
+    }
+
+    /// Địa chỉ mở được bằng trình duyệt khác. `localhost` của máy khác thì ở đây không mở được.
+    pub fn shareable(&self) -> Option<String> {
+        let url = self.url();
+        let far = self.remote && url.contains("://localhost");
+        (url.starts_with("http") && !far).then(|| url.to_owned())
+    }
+
+    /// Các trang của Chrome đang xem, đếm từ 1.
+    pub fn others(&self) -> Vec<(usize, String)> {
+        let name = |t: &WebTab| if t.title.is_empty() { t.url.clone() } else { t.title.clone() };
+        self.state.tabs.iter().enumerate().map(|(i, t)| (i + 1, name(t).chars().take(40).collect())).collect()
+    }
+
+    /// Việc chặn quảng cáo ở trang này, và số đã chặn.
+    pub fn ads(&self) -> (String, u32) {
+        self.tab().map(|t| (t.more.ads.clone(), t.more.blocked)).unwrap_or_default()
+    }
+
+    pub fn is_hidden(&self) -> bool {
+        self.state.hidden
+    }
+
+    /// Giả lập cỡ màn hình; trống là theo khung.
+    pub fn resize(&mut self, size: Option<(u32, u32)>, cx: &mut Context<Self>) {
+        self.phone = size;
+        let (width, height) = size.unwrap_or((0, 0));
+        self.run(Action::Size { width, height }, cx);
+    }
+
+    /// Địa chỉ đang xem; trang trống thì không có gì để hiện.
+    fn url(&self) -> &str {
+        let url = self.tab().map_or("", |t| t.url.as_str());
+        match url {
+            "about:blank" => "",
+            // Trang báo lỗi của Chrome có địa chỉ riêng, vô nghĩa với người dùng.
+            _ if url.starts_with("chrome-error:") => &self.last,
+            _ => url,
+        }
+    }
+
+    /// Là trang của plugin, không phải Chrome của máy.
+    pub fn is_own(&self) -> bool {
+        self.page.is_some()
+    }
+
+    /// Lấy hình thẳng từ plugin: chỉ khi nó chạy trên chính máy này.
+    fn is_direct(&self) -> bool {
+        !self.remote && self.is_own()
+    }
+
+    fn more(&self) -> TabMore {
+        self.tab().map(|t| t.more.clone()).unwrap_or_default()
+    }
+
+    /// Nối đường hình khi khung đang hiện, bỏ khi khuất.
+    fn tend_line(&mut self, cx: &mut Context<Self>) {
+        let seen = self.visible && !self.remote && self.tab().is_some();
+        let wanted = self.state.frames.clone().filter(|_| seen);
+        let Some((frames, page)) = wanted.zip(self.page.clone()) else {
+            (self.line, self._line) = (None, None);
+            return;
+        };
+        if self.line.is_some() {
+            return;
+        }
+        let (tx, rx) = async_channel::unbounded();
+        match frames::open(&frames, &page, move |news| drop(tx.try_send(news))) {
+            Ok(line) => self.line = Some(line),
+            Err(e) => {
+                // Trình duyệt vừa tắt hay chưa lên hẳn: thử lại chứ đừng báo ngay.
+                self.tries += 1;
+                if self.tries > 20 {
+                    self.error = Some(format!("Không lấy được hình: {e}"));
+                    return;
+                }
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_millis(150)).await;
+                    let _ = this.update(cx, |this, cx| this.tend_line(cx));
+                })
+                .detach();
+                return;
+            }
+        }
+        (self.asked, self.tries) = (None, 0);
+        self._line = Some(cx.spawn(async move |this, cx| {
+            while let Ok(news) = rx.recv().await {
+                if this.update(cx, |this, cx| this.heard(news, cx)).is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn heard(&mut self, news: News, cx: &mut Context<Self>) {
+        match news {
+            News::Tiles { size, tiles, seq } => {
+                self.old.extend(self.tiles.put(size, tiles));
+                if let Some(line) = &mut self.line {
+                    line.seen(seq);
+                }
+            }
+            News::Said(said) => {
+                let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_owned();
+                if let Some(name) = said["cursor"].as_str() {
+                    self.cursor = cursor(name);
+                } else if let Some(url) = said["over"].as_str() {
+                    self.over = url.to_owned().into();
+                } else if let Some(found) = said.get("found") {
+                    if let Some(find) = &mut self.find {
+                        let of = found["of"].as_u64().unwrap_or(0);
+                        find.count = match (found.is_null(), of) {
+                            (true, _) => "".into(),
+                            (_, 0) => "không thấy".into(),
+                            (_, of) => format!("{}/{of}", found["at"].as_u64().unwrap_or(0)).into(),
+                        };
+                    }
+                } else if let Some(menu) = said.get("menu") {
+                    let number = |key: &str| menu[key].as_f64().unwrap_or(0.) as i32;
+                    let spot = (number("x"), number("y"));
+                    let at = self.drawn.origin + point(gpui::px(spot.0 as f32), gpui::px(spot.1 as f32));
+                    cx.emit(WebEvent::Menu(Menu {
+                        at,
+                        spot,
+                        link: text(&menu["link"]),
+                        image: text(&menu["image"]),
+                        text: text(&menu["text"]),
+                        edit: menu["edit"] == true,
+                    }));
+                }
+            }
+            News::End => {
+                (self.line, self._line) = (None, None);
+                self.old.extend(self.tiles.clear());
+            }
+        }
+        cx.notify();
+    }
+
+    /// Lấy ra mọi hình còn giữ, để gỡ khỏi card đồ hoạ.
+    fn images(&mut self) -> Vec<Arc<RenderImage>> {
+        let mut all = std::mem::take(&mut self.old);
+        all.extend(self.frame.take());
+        all.extend(self.tiles.clear());
+        all
+    }
+
+    fn suggest(&mut self, cx: &mut Context<Self>) {
+        self.chosen = None;
+        if !self.typing || !self.is_own() {
+            self.found.clear();
+            return cx.notify();
+        }
+        let text = self.address.read(cx).text().trim().to_owned();
+        if text.is_empty() {
+            self.found.clear();
+            return cx.notify();
+        }
+        let client = self.client.clone();
+        let request = self.request(Action::Suggest { text: text.clone() });
+        cx.spawn(async move |this, cx| {
+            let Ok(Reply::Text { text: found }) = ask(&client, request).await else { return };
+            let found: Vec<Seen> = serde_json::from_str(&found).unwrap_or_default();
+            let _ = this.update(cx, |this, cx| {
+                // Gợi ý của chữ cũ tới trễ thì bỏ.
+                if this.typing && this.address.read(cx).text().trim() == text {
+                    this.found = found;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn step_found(&mut self, by: isize, cx: &mut Context<Self>) {
+        let len = self.found.len() as isize;
+        if len > 0 {
+            let at =
+                self.chosen.map_or(if by > 0 { 0 } else { len - 1 }, |c| (c as isize + by).rem_euclid(len));
+            self.chosen = Some(at as usize);
+            cx.notify();
+        }
+    }
+
+    pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_own() {
+            return;
+        }
+        if self.find.is_none() {
+            let input = cx.new(|cx| TextInput::new("Tìm trong trang", cx).bare());
+            let changes = cx.subscribe(&input, |this, _, _: &Changed, cx| this.find_next(false, cx));
+            self.find = Some(Find { input, count: "".into(), _changes: changes });
+        }
+        if let Some(find) = &self.find {
+            find.input.clone().update(cx, |i, cx| i.select_all(cx));
+            window.focus(&find.input.read(cx).focus.clone(), cx);
+        }
+        cx.notify();
+    }
+
+    fn find_next(&mut self, back: bool, cx: &mut Context<Self>) {
+        if let Some(find) = &self.find {
+            let text = find.input.read(cx).text().to_owned();
+            self.quietly(Action::Find { text, back }, cx);
+        }
+    }
+
+    fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.take().is_some() {
+            self.quietly(Action::Find { text: String::new(), back: false }, cx);
+            window.focus(&self.focus, cx);
+            cx.notify();
+        }
+    }
+
+    /// Đưa con trỏ lên thanh địa chỉ, bôi sẵn để gõ đè.
+    pub fn focus_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.picked = true;
+        self.address.update(cx, |a, cx| a.select_all(cx));
+        window.focus(&self.address.read(cx).focus.clone(), cx);
+    }
+
+    pub fn open(&mut self, url: String, cx: &mut Context<Self>) {
+        self.last = url.clone();
+        self.address.update(cx, |a, cx| a.set(&url, cx));
+        self.found.clear();
+        self.run(Action::Open { url, new_tab: false, hidden: Some(true) }, cx);
+        self.typing = false;
+    }
+
+    pub fn title(&self) -> String {
+        self.tab()
+            .map(|t| if t.title.is_empty() { t.url.clone() } else { t.title.clone() })
+            .filter(|t| !t.is_empty() && t != "about:blank")
+            .unwrap_or_else(|| "Trình duyệt".into())
+    }
+
+    pub fn changed(&mut self, state: WebState, cx: &mut Context<Self>) {
+        let before = self.url().to_owned();
+        self.state = state;
+        self.met |= self.tab().is_some();
+        // Đã sang trang khác thì lỗi của trang trước không còn đúng.
+        if self.url() != before && !self.opening {
+            self.error = None;
+        }
+        if !self.typing {
+            let url = self.url().to_owned();
+            self.address.update(cx, |a, cx| a.set(&url, cx));
+        }
+        if !self.state.running {
+            self.old.extend(self.frame.take());
+            self.old.extend(self.tiles.clear());
+        }
+        // Trang đã ngủ thì hình cũ của nó cũng nhả luôn.
+        if !self.visible && (!self.state.running || self.more().asleep) {
+            let old = self.images();
+            cx.defer(move |cx| old.into_iter().for_each(|image| cx.drop_image(image, None)));
+        }
+        let asking = self.asking().map(|a| (a.id, a.value.clone()));
+        if self.reply.as_ref().map(|r| r.id) != asking.as_ref().map(|a| a.0) {
+            self.reply = asking.map(|(id, value)| {
+                let first = cx.new(|cx| TextInput::new("", cx));
+                first.update(cx, |i, cx| i.set(&value, cx));
+                Answering {
+                    id,
+                    focus: cx.focus_handle(),
+                    ready: false,
+                    first,
+                    second: cx.new(|cx| TextInput::new("Mật khẩu", cx).hidden()),
+                }
+            });
+        }
+        self.tend_line(cx);
+        self.greet(cx);
+        cx.notify();
+    }
+
+    fn is_blank(&self) -> bool {
+        self.is_own() && self.url().is_empty() && self.last.is_empty()
+    }
+
+    /// Trang trống thì hỏi sẵn những gì có thể mở.
+    fn greet(&mut self, cx: &mut Context<Self>) {
+        if !self.visible || !self.is_blank() || std::mem::replace(&mut self.greeted, true) {
+            return;
+        }
+        let client = self.client.clone();
+        let ports = Request::Ports { place: self.place.clone() };
+        let often = self.request(Action::Suggest { text: String::new() });
+        cx.spawn(async move |this, cx| {
+            let ports = ask(&client, ports).await;
+            let often = ask(&client, often).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Ok(Reply::Ports { ports }) = ports {
+                    // Cổng của chính agent và của chương trình khác trong máy thì không phải thứ cần xem.
+                    let agent = |p: &Port| {
+                        ["claude", "codex", "cursor", "gemini", "opencode"]
+                            .iter()
+                            .any(|a| p.program.starts_with(a))
+                    };
+                    this.servers = ports.into_iter().filter(|p| p.here && !agent(p)).collect();
+                }
+                match often {
+                    Ok(Reply::Text { text }) => this.often = serde_json::from_str(&text).unwrap_or_default(),
+                    // Trình duyệt còn đang mở lên: hỏi lại khi có tin của nó.
+                    _ => this.greeted = false,
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Hình mới từ Chrome. Giải nén ở luồng nền, nên hình sau có thể xong trước; khi đó hình trước bị bỏ.
+    /// Hình nào cũng phải báo nhận, kể cả hình hỏng, nếu không Chrome sẽ ngừng gửi.
+    pub fn receive(&mut self, jpeg: Vec<u8>, cx: &mut Context<Self>) {
+        self.received += 1;
+        let mine = self.received;
+        let decoding = cx.background_spawn(async move { decode(&jpeg) });
+        cx.spawn(async move |this, cx| {
+            let frame = decoding.await;
+            let _ = this.update(cx, |this, cx| {
+                this.client.call_then(Request::WebSeen, |_| {});
+                if let Some(frame) = frame.filter(|_| mine > this.shown) {
+                    this.shown = mine;
+                    this.old.extend(this.frame.replace(frame));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.visible != visible {
+            self.visible = visible;
+            self.asked = None;
+            if !visible {
+                // Không ai xem thì không gửi, đỡ tốn mạng và CPU.
+                if !self.is_direct() {
+                    self.client.call_then(Request::WebUnwatch { tab: self.page.clone() }, |_| {});
+                }
+            } else if self.tab().is_none() {
+                self.wake(cx);
+            }
+            self.greeted = false;
+            self.tend_line(cx);
+            self.greet(cx);
+            cx.notify();
+        }
+    }
+
+    /// Việc không có gì để chờ, lỗi cũng không cần nói.
+    pub fn quietly(&self, action: Action, _: &mut Context<Self>) {
+        self.client.call_then(self.request(action), |_| {});
+    }
+
+    /// Khung vừa hiện mà trang chưa có thì mở luôn: trình duyệt nhớ những tab lần trước.
+    pub fn wake(&mut self, cx: &mut Context<Self>) {
+        if self.visible && !self.opening && self.is_own() {
+            self.run(Action::Open { url: String::new(), new_tab: false, hidden: Some(true) }, cx);
+        }
+    }
+
+    pub fn run(&mut self, action: Action, cx: &mut Context<Self>) {
+        self.error = None;
+        self.opening = matches!(action, Action::Open { .. });
+        let client = self.client.clone();
+        let request = self.request(action);
+        cx.spawn(async move |this, cx| {
+            let result = ask(&client, request).await;
+            let _ = this.update(cx, |this, cx| {
+                (this.opening, this.error) = (false, result.err().and_then(explain));
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Mở bằng Chrome bạn dùng hằng ngày, có sẵn đăng nhập và không bị coi là máy.
+    pub fn open_outside(&mut self, url: String, cx: &mut Context<Self>) {
+        let opening = cx.background_spawn(async move { launcher::open_chrome(Some(&url)) });
+        cx.spawn(async move |this, cx| {
+            let result = opening.await;
+            let _ = this.update(cx, |this, cx| {
+                this.error = result.err();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = self.chosen.and_then(|i| self.found.get(i)).map(|s| s.url.clone());
+        self.found.clear();
+        self.chosen = None;
+        let url = picked.unwrap_or_else(|| launcher::address(self.address.read(cx).text()));
+        if url.starts_with(launcher::SEARCH) && !self.is_own() {
+            // Chrome trong khung tự khai là do chương trình điều khiển, nên Google bắt giải captcha mãi.
+            // Tìm kiếm là việc của người, để Chrome của người làm.
+            self.typing = false;
+            let shown = self.url().to_owned();
+            self.address.update(cx, |a, cx| a.set(&shown, cx));
+            return self.open_outside(url, cx);
+        }
+        window.focus(&self.focus, cx);
+        self.open(url, cx);
+    }
+
+    pub fn paste(&mut self, cx: &mut Context<Self>) {
+        if self.is_direct() {
+            // Cùng một bảng nhớ tạm, nên dán được cả ảnh và chữ có định dạng.
+            return self.quietly(Action::Edit { what: "paste".into() }, cx);
+        }
+        if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+            self.send(Input::Text { text });
+        }
+    }
+
+    /// Chép phần đang bôi đen của trang vào clipboard máy này, dù Chrome chạy ở đâu.
+    pub fn copy(&mut self, cx: &mut Context<Self>) {
+        if self.is_direct() {
+            return self.quietly(Action::Edit { what: "copy".into() }, cx);
+        }
+        let client = self.client.clone();
+        let code = "(() => { const a = document.activeElement; const s = String(getSelection()); \
+                    return s || (a && a.value && a.type !== 'password' ? a.value.slice(a.selectionStart, a.selectionEnd) : '') })()";
+        let request = self.request(Action::Eval { code: code.into(), seconds: None });
+        cx.spawn(async move |_, cx| {
+            if let Ok(Reply::Text { text }) = ask(&client, request).await
+                && !text.is_empty()
+            {
+                cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text)));
+            }
+        })
+        .detach();
+    }
+
+    fn send(&self, input: Input) {
+        self.client.call_then(Request::WebInput { input, tab: self.page.clone() }, |_| {});
+    }
+
+    fn at(&self, position: Point<Pixels>) -> Option<(f32, f32)> {
+        let b = self.drawn;
+        if b.size.width <= gpui::px(0.) || b.size.height <= gpui::px(0.) {
+            return None;
+        }
+        let (x, y) = ((position.x - b.left()) / b.size.width, (position.y - b.top()) / b.size.height);
+        Some((x.clamp(0., 1.), y.clamp(0., 1.)))
+    }
+
+    fn mouse(&mut self, kind: MouseKind, position: Point<Pixels>, clicks: usize, m: &Modifiers) {
+        let Some((x, y)) = self.at(position) else { return };
+        let button = self.held.unwrap_or(Press::None);
+        self.send(Input::Mouse { kind, x, y, button, clicks: clicks as u32, modifiers: bits(m) });
+    }
+
+    /// Phím của trình duyệt, không gửi vào trang.
+    fn own_key(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let m = &k.modifiers;
+        let mac = cfg!(target_os = "macos");
+        let main = m.secondary(cx);
+        let plain = main && !m.alt && !m.shift;
+        let action = match k.key.as_str() {
+            "l" if plain => {
+                self.focus_address(window, cx);
+                return true;
+            }
+            "f" if plain => {
+                self.open_find(window, cx);
+                return true;
+            }
+            "r" if main && !m.alt => Action::Reload,
+            "[" if mac && plain => Action::Back,
+            "]" if mac && plain => Action::Forward,
+            "left" if !mac && m.alt && !m.control => Action::Back,
+            "right" if !mac && m.alt && !m.control => Action::Forward,
+            "f12" => Action::Inspect { at: None },
+            "i" if mac && m.platform && m.alt => Action::Inspect { at: None },
+            _ => return false,
+        };
+        self.run(action, cx);
+        true
+    }
+
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let k = &event.keystroke;
+        if self.is_own() && self.own_key(k, window, cx) {
+            return cx.stop_propagation();
+        }
+        let named = match k.key.as_str() {
+            "enter" => "Enter",
+            "tab" => "Tab",
+            "escape" => "Escape",
+            "backspace" => "Backspace",
+            "delete" => "Delete",
+            "left" => "ArrowLeft",
+            "right" => "ArrowRight",
+            "up" => "ArrowUp",
+            "down" => "ArrowDown",
+            "home" => "Home",
+            "end" => "End",
+            "pageup" => "PageUp",
+            "pagedown" => "PageDown",
+            _ => "",
+        };
+        let command = k.modifiers.control || k.modifiers.platform;
+        // Chữ thường đi qua bộ gõ, để tiếng Việt ghép đúng rồi mới gửi.
+        let key = match (named, command) {
+            ("", false) => return,
+            ("", true) if k.key.chars().count() == 1 => k.key.clone(),
+            ("", true) => return,
+            (name, _) => name.to_owned(),
+        };
+        if !self.marked.is_empty() {
+            return;
+        }
+        cx.stop_propagation();
+        for down in [true, false] {
+            self.send(Input::Key { down, key: key.clone(), modifiers: bits(&k.modifiers) });
+        }
+    }
+
+    /// Xin hình đúng cỡ khung, không lớn hơn: đỡ băng thông mà vẫn nét.
+    fn fit(&mut self, size: Size<Pixels>, scale: f32) {
+        let want = ((f32::from(size.width) * scale) as u32, (f32::from(size.height) * scale) as u32);
+        // Kéo vạch chia thì cỡ đổi liên tục: chỉ xin lại khi lệch đáng kể.
+        let direct = self.is_direct();
+        if direct && self.line.is_none() {
+            return;
+        }
+        // Lấy thẳng thì phải đúng từng điểm mới nét.
+        let slack = if direct { 1 } else { 24 };
+        let close = |a: u32, b: u32| a.abs_diff(b) < slack;
+        if want.0 < 50 || self.asked.is_some_and(|a| close(a.0, want.0) && close(a.1, want.1)) {
+            return;
+        }
+        self.asked = Some(want);
+        self.asked_at = std::time::Instant::now();
+        let (width, height, tab) = (want.0, want.1, self.page.clone());
+        let request = match tab {
+            Some(tab) if direct => Request::WebSize { tab, width, height, scale },
+            tab => Request::WebWatch { width, height, scale, tab },
+        };
+        self.client.call_then(request, |_| {});
+    }
+
+    // ── Chỉ cho agent ──
+
+    fn mark(&self, args: serde_json::Value, cx: &mut Context<Self>) {
+        self.quietly(Action::Do { what: "mark".into(), args }, cx);
+    }
+
+    fn point(&mut self, tool: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.mark(json!({ "do": "tool", "tool": tool }), cx);
+        window.focus(&self.focus, cx);
+    }
+
+    /// Ghi lời dặn đang gõ vào chỗ vừa chỉ.
+    fn keep_note(&mut self, cx: &mut Context<Self>) {
+        let text = self.noting.read(cx).text().trim().to_owned();
+        if self.noted > 0 && !text.is_empty() {
+            self.mark(json!({ "do": "note", "n": self.noted, "text": text }), cx);
+        }
+    }
+
+    /// Những chỗ đã chỉ, kèm lời dặn còn đang gõ dở.
+    fn told(&self, cx: &App) -> String {
+        let mut marks = self.more().marks;
+        let text = self.noting.read(cx).text().trim().to_owned();
+        if let Some(last) = marks.iter_mut().find(|m| m.n == self.noted && !text.is_empty()) {
+            last.note = text;
+        }
+        marked(self.url(), &marks)
+    }
+
+    fn done_pointing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mark(json!({ "do": "clear" }), cx);
+        self.point("", window, cx);
+        self.noted = 0;
+        self.noting.update(cx, |i, cx| i.set("", cx));
+    }
+
+    /// Bảng nhỏ dưới trang khi đang chỉ.
+    fn pointing(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let more = self.more();
+        if more.tool.is_empty() && more.marks.is_empty() {
+            return None;
+        }
+        let drawing = more.tool == "ve";
+        let tool = |id: &'static str, name: &'static str, on: bool, args: serde_json::Value| {
+            chip(id, name, on).on_click(cx.listener(move |this, _, window, cx| {
+                this.mark(args.clone(), cx);
+                window.focus(&this.focus, cx);
+            }))
+        };
+        let pick = |t: &str| json!({ "do": "tool", "tool": t });
+        let shape = |s: &str| json!({ "do": "shape", "shape": s });
+        let many = more.marks.len();
+        let row = || div().flex().items_center().gap_1p5();
+        let line = |m: &Mark| {
+            let n = m.n;
+            let said = if m.note.is_empty() { m.label.clone() } else { m.note.clone() };
+            row()
+                .child(strong(format!("{n}")).text_color(tokens::accent()).flex_none())
+                .child(div().flex_1().min_w_0().truncate().child(said))
+                .child(quiet_icon_button(format!("bo-chi-{n}"), icon::CLOSE).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        if this.noted == n {
+                            this.noted = 0;
+                            this.noting.update(cx, |i, cx| i.set("", cx));
+                        }
+                        this.mark(json!({ "do": "drop", "n": n }), cx);
+                    },
+                )))
+        };
+        let hint = match (drawing, many) {
+            (true, _) => "Vẽ lên trang, rồi bấm Xong hình.",
+            (_, 0) => "Bấm vào phần bạn muốn nói tới. Esc để thôi.",
+            _ => "",
+        };
+        Some(
+            div().absolute().bottom(px(12.)).left_0().right_0().flex().justify_center().child(
+                div()
+                    .w(px(480.))
+                    .max_w(relative(0.94))
+                    .p_2p5()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .map(floating)
+                    .key_context("Address")
+                    .on_action(cx.listener(|this, _: &Confirm, window, cx| {
+                        this.keep_note(cx);
+                        window.focus(&this.focus, cx);
+                    }))
+                    .on_action(cx.listener(|this, _: &Cancel, window, cx| this.point("", window, cx)))
+                    .when(!hint.is_empty(), |d| d.child(note(hint).text_xs()))
+                    .when(many > 0, |d| {
+                        let lines = div().id("cho-chi").max_h(px(130.)).overflow_y_scroll();
+                        d.child(lines.children(more.marks.iter().map(line)))
+                    })
+                    .when(self.noted > 0 && many > 0 && !drawing, |d| d.child(self.noting.clone()))
+                    .child(
+                        row()
+                            .child(tool("chi-chon", "Chọn", more.tool == "chon", pick("chon")))
+                            .child(tool("chi-ve", "Vẽ", drawing, pick("ve")))
+                            .when(drawing, |d| {
+                                d.child(div().w(px(1.)).h(px(16.)).bg(tokens::line()))
+                                    .child(tool("ve-but", "Bút", more.shape == "but", shape("but")))
+                                    .child(tool("ve-khung", "Khung", more.shape == "khung", shape("khung")))
+                                    .child(tool(
+                                        "ve-ten",
+                                        "Mũi tên",
+                                        more.shape == "mui-ten",
+                                        shape("mui-ten"),
+                                    ))
+                                    .child(tool("ve-lui", "Hoàn tác", false, json!({ "do": "undo" })))
+                            })
+                            .child(div().flex_1())
+                            .when(drawing, |d| {
+                                d.child(button("ve-xong", "Xong hình", Some(tokens::accent())).on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.mark(json!({ "do": "drawing" }), cx);
+                                    }),
+                                ))
+                            })
+                            .when(!drawing && many > 0, |d| {
+                                d.child(button("chi-chep", "Chép", None).on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(this.told(cx)));
+                                        this.done_pointing(window, cx);
+                                    },
+                                )))
+                                .child(
+                                    button("chi-gui", "Đưa cho agent", Some(tokens::accent())).on_click(
+                                        cx.listener(|this, _, window, cx| {
+                                            let text = this.told(cx);
+                                            this.done_pointing(window, cx);
+                                            cx.emit(WebEvent::Tell(text));
+                                        }),
+                                    ),
+                                )
+                            })
+                            .child(
+                                quiet_icon_button("thoi-chi", icon::CLOSE).on_click(
+                                    cx.listener(|this, _, window, cx| this.done_pointing(window, cx)),
+                                ),
+                            ),
+                    ),
+            ),
+        )
+    }
+
+    fn toolbar(&self, cx: &mut Context<Self>) -> Div {
+        let tool = |id: &'static str, name, hint: &'static str| icon_button(id, name, hint).size(px(26.));
+        let loading = self.opening || self.tab().is_some_and(|t| t.loading);
+        let (own, more) = (self.is_own(), self.more());
+        let faded = |d: Stateful<Div>, on: bool| if own && !on { d.opacity(0.35) } else { d };
+        div()
+            .flex_none()
+            .h(px(38.))
+            .px_2()
+            .flex()
+            .items_center()
+            .gap_1()
+            .border_b_1()
+            .border_color(tokens::line())
+            .child(
+                faded(tool("lui", icon::BACK, "Lùi"), more.back)
+                    .on_click(cx.listener(|this, _, _, cx| this.run(Action::Back, cx))),
+            )
+            .child(
+                faded(tool("toi", icon::CHEVRON, "Tới"), more.forward)
+                    .on_click(cx.listener(|this, _, _, cx| this.run(Action::Forward, cx))),
+            )
+            .child(match loading && own {
+                true => tool("dung", icon::CLOSE, "Dừng tải")
+                    .on_click(cx.listener(|this, _, _, cx| this.quietly(Action::Stop, cx))),
+                false => tool("tai-lai", icon::RELOAD, "Tải lại")
+                    .on_click(cx.listener(|this, _, _, cx| this.run(Action::Reload, cx))),
+            })
+            .child(
+                div()
+                    .id("dia-chi")
+                    .key_context("Address")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if !std::mem::replace(&mut this.picked, true) {
+                            this.address.update(cx, |a, cx| a.select_all(cx));
+                        }
+                    }))
+                    .on_action(cx.listener(|this, _: &Confirm, window, cx| this.go(window, cx)))
+                    .on_action(cx.listener(|this, _: &MenuDown, _, cx| this.step_found(1, cx)))
+                    .on_action(cx.listener(|this, _: &MenuUp, _, cx| this.step_found(-1, cx)))
+                    .on_action(cx.listener(|this, _: &Cancel, window, cx| {
+                        this.typing = false;
+                        this.found.clear();
+                        let url = this.url().to_owned();
+                        this.address.update(cx, |a, cx| a.set(&url, cx));
+                        window.focus(&this.focus, cx);
+                    }))
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(26.))
+                    .px_2p5()
+                    .flex()
+                    .items_center()
+                    .rounded(tokens::radius())
+                    .bg(tokens::field())
+                    .border_1()
+                    .border_color(tokens::field_line())
+                    .child(div().flex_1().min_w_0().child(self.address.clone()))
+                    .when(own && more.zoom > 0. && (more.zoom - 1.).abs() > 0.01, |d| {
+                        d.child(
+                            chip("co-chu", format!("{:.0}%", more.zoom * 100.), true)
+                                .text_xs()
+                                .flex_none()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.quietly(Action::Zoom { by: 0 }, cx);
+                                })),
+                        )
+                    })
+                    .when(loading && !own, |d| d.child(note("đang tải…").text_xs().flex_none())),
+            )
+            .when(own && (more.led || more.mine), |d| {
+                let (mine, busy) = (more.mine, more.agent);
+                let hint = match (mine, busy) {
+                    (true, _) => "Bạn đang lái. Bấm để trả trang này lại cho agent",
+                    (_, true) => "Agent đang lái. Bấm để giành quyền, agent sẽ dừng ở trang này",
+                    _ => "Agent dùng trang này. Bấm để tự lái, agent sẽ không đụng vào nữa",
+                };
+                d.child(
+                    icon_button("gianh-quyen", icon::HAND, hint)
+                        .size(px(26.))
+                        .when(mine, |d| d.bg(tokens::chosen()).border_1().border_color(tokens::accent()))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.mark(json!({ "do": "mine", "on": !mine }), cx);
+                        })),
+                )
+            })
+            .when(own && self.url().starts_with("http"), |d| {
+                let on = !more.tool.is_empty();
+                d.child(
+                    icon_button(
+                        "chi-agent",
+                        icon::POINT,
+                        "Chỉ cho agent: chọn một phần của trang, ghi chú, vẽ",
+                    )
+                    .size(px(26.))
+                    .when(on, |d| d.bg(tokens::chosen()))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.point(if on { "" } else { "chon" }, window, cx);
+                    })),
+                )
+            })
+            .child(
+                quiet_icon_button("them-nua", icon::MORE)
+                    .size(px(26.))
+                    .on_click(cx.listener(|_, e: &ClickEvent, _, cx| cx.emit(WebEvent::More(e.position())))),
+            )
+    }
+
+    /// Câu trang này đang hỏi.
+    fn asking(&self) -> Option<&WebAsk> {
+        self.state.asks.iter().find(|a| Some(&a.tab) == self.page.as_ref())
+    }
+
+    fn answer(&mut self, yes: bool, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        let Some(reply) = &self.reply else { return };
+        let words = |i: &Entity<TextInput>| i.read(cx).text().to_owned();
+        let kind = self.asking().map(|a| a.kind.clone()).unwrap_or_default();
+        let text = match kind.as_str() {
+            "prompt" => Some(words(&reply.first)),
+            "mat-khau" => Some(format!("{}\n{}", words(&reply.first), words(&reply.second))),
+            _ => None,
+        };
+        let id = reply.id;
+        self.quietly(Action::Answer { id: Some(id), yes, text }, cx);
+    }
+
+    fn ask_card(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let (ask, reply) = (self.asking()?, self.reply.as_ref()?);
+        let from = if ask.from.is_empty() { self.url() } else { &ask.from };
+        let host = from.split("://").last().unwrap_or(from).split('/').next().unwrap_or(from).to_owned();
+        let (title, yes, no) = match ask.kind.as_str() {
+            "alert" => (format!("{host} nói"), "Đã hiểu", None),
+            "beforeunload" => ("Rời trang này?".into(), "Rời đi", Some("Ở lại")),
+            "quyen" => (format!("{host} muốn {}", ask.text), "Cho phép", Some("Không")),
+            "chung-chi" => (format!("Chứng chỉ của {host} không đáng tin"), "Vẫn mở", Some("Quay lại")),
+            "mat-khau" => (format!("{host} yêu cầu đăng nhập"), "Đăng nhập", Some("Thôi")),
+            _ => (format!("{host} hỏi"), "Đồng ý", Some("Huỷ")),
+        };
+        let body = match ask.kind.as_str() {
+            "quyen" => String::new(),
+            "beforeunload" => "Những gì bạn vừa nhập có thể không được lưu.".into(),
+            _ => ask.text.clone(),
+        };
+        Some(
+            div().absolute().top(px(10.)).left_0().right_0().flex().justify_center().child(
+                div()
+                    .w(px(400.))
+                    .max_w(relative(0.94))
+                    .p_4()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .map(floating)
+                    .key_context("Address")
+                    .track_focus(&reply.focus)
+                    .on_action(cx.listener(|this, _: &Confirm, window, cx| this.answer(true, window, cx)))
+                    .on_action(cx.listener(|this, _: &Cancel, window, cx| this.answer(false, window, cx)))
+                    .child(strong(title))
+                    .when(!body.is_empty(), |d| {
+                        d.child(div().id("noi-dung").max_h(px(220.)).overflow_y_scroll().child(body))
+                    })
+                    .when(ask.kind == "prompt" || ask.kind == "mat-khau", |d| d.child(reply.first.clone()))
+                    .when(ask.kind == "mat-khau", |d| d.child(reply.second.clone()))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap_2()
+                            .children(no.map(|no| {
+                                button("khong", no, None).on_click(
+                                    cx.listener(|this, _, window, cx| this.answer(false, window, cx)),
+                                )
+                            }))
+                            .child(
+                                button("co", yes, Some(tokens::accent())).on_click(
+                                    cx.listener(|this, _, window, cx| this.answer(true, window, cx)),
+                                ),
+                            ),
+                    ),
+            ),
+        )
+    }
+
+    fn suggestions(&self, cx: &mut Context<Self>) -> Option<Div> {
+        (!self.found.is_empty()).then(|| {
+            let rows: Vec<_> = self
+                .found
+                .iter()
+                .enumerate()
+                .map(|(i, Seen { url, title, icon })| {
+                    let to = url.clone();
+                    div()
+                        .id(("goi-y", i))
+                        .px_2p5()
+                        .py_1()
+                        .flex()
+                        .gap_2()
+                        .rounded(tokens::radius_small())
+                        .cursor_pointer()
+                        .map(|d| match self.chosen == Some(i) {
+                            true => d.bg(tokens::chosen()),
+                            false => d.hover(|s| s.bg(tokens::hover())),
+                        })
+                        .items_center()
+                        .child(favicon(icon, 14.))
+                        .child(div().flex_none().max_w(relative(0.5)).truncate().child(
+                            match title.is_empty() {
+                                true => url.clone(),
+                                false => title.clone(),
+                            },
+                        ))
+                        .child(note(url.clone()).flex_1().min_w_0().truncate())
+                        // Nhấn xuống là đi: đợi nhả chuột thì ô địa chỉ đã mất chọn và bảng này đóng.
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.address.update(cx, |a, cx| a.set(&to, cx));
+                                this.go(window, cx);
+                            }),
+                        )
+                })
+                .collect();
+            div().absolute().top(px(2.)).left(px(88.)).right(px(70.)).p_1().map(floating).children(rows)
+        })
+    }
+
+    fn on_file(id: u64, what: &'static str, cx: &mut Context<Self>) -> Click {
+        Box::new(cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
+            this.quietly(Action::File { id, what: what.into() }, cx)
+        }))
+    }
+
+    /// File đang tải và vừa tải xong.
+    fn shelf(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let files: Vec<_> = self
+            .state
+            .files
+            .iter()
+            .filter(|f| !self.put_away.contains(&f.id) && f.state != "huy")
+            .rev()
+            .take(4)
+            .collect();
+        (!files.is_empty()).then(|| {
+            let rows: Vec<_> = files
+                .iter()
+                .map(|f| {
+                    let going = matches!(f.state.as_str(), "dang-tai" | "dut");
+                    let about = match f.state.as_str() {
+                        "dang-tai" if f.total > 0 => format!("{} / {}", bytes(f.got), bytes(f.total)),
+                        "dang-tai" => bytes(f.got),
+                        "dut" => "mất mạng, đang chờ".into(),
+                        "xong" => bytes(f.got),
+                        _ => "tải hỏng".into(),
+                    };
+                    let id = f.id;
+                    let key = |what: &str| SharedString::from(format!("file-{what}-{id}"));
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().max_w(px(260.)).truncate().child(f.name.clone()))
+                        .child(note(about).text_xs().flex_none())
+                        .when(going && f.total > 0, |d| {
+                            let part = f.got as f32 / f.total as f32;
+                            d.child(div().w(px(110.)).flex_none().child(usage_bar(
+                                part,
+                                tokens::accent(),
+                                4.,
+                            )))
+                        })
+                        .child(div().flex_1())
+                        .when(f.state == "xong", |d| {
+                            d.child(chip(key("mo"), "Mở", false).on_click(Self::on_file(id, "open", cx)))
+                                .child(
+                                    chip(key("hien"), "Hiện trong thư mục", false)
+                                        .on_click(Self::on_file(id, "reveal", cx)),
+                                )
+                        })
+                        .when(going, |d| {
+                            d.child(chip(key("huy"), "Dừng", false).on_click(Self::on_file(id, "cancel", cx)))
+                        })
+                        .child(quiet_icon_button(key("cat"), icon::CLOSE).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.put_away.push(id);
+                                cx.notify();
+                            },
+                        )))
+                })
+                .collect();
+            div()
+                .flex_none()
+                .px_3()
+                .py_1()
+                .border_t_1()
+                .border_color(tokens::line())
+                .bg(tokens::base())
+                .children(rows)
+        })
+    }
+
+    fn blank_row(
+        key: String,
+        icon: &str,
+        (name, about): (String, String),
+        url: String,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        div()
+            .id(SharedString::from(key))
+            .px_3()
+            .py_2()
+            .flex()
+            .items_center()
+            .gap_3()
+            .rounded(tokens::radius())
+            .cursor_pointer()
+            .hover(|s| s.bg(tokens::hover()))
+            .child(favicon(icon, 18.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().child(name))
+                    .child(note(about).text_xs().truncate()),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                window.focus(&this.focus, cx);
+                this.open(url.clone(), cx);
+            }))
+    }
+
+    /// Trang trống: bấm là mở được ngay server của dự án này, hoặc nơi hay vào.
+    fn blank(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let mut servers = Vec::new();
+        for p in &self.servers {
+            let at = format!("localhost:{}", p.port);
+            let about = p.program.clone();
+            let url = format!("http://{at}");
+            servers.push(Self::blank_row(format!("may-chu-{}", p.port), "", (at, about), url, cx));
+        }
+        let mut often = Vec::new();
+        for (i, s) in self.often.iter().enumerate() {
+            let host = s.url.split("://").last().unwrap_or(&s.url).split('/').next().unwrap_or_default();
+            let name = if s.title.is_empty() { host } else { &s.title };
+            let words = (name.to_owned(), host.to_owned());
+            often.push(Self::blank_row(format!("hay-vao-{i}"), &s.icon, words, s.url.clone(), cx));
+        }
+        let nothing = servers.is_empty() && often.is_empty();
+        let part = |name: &'static str, rows: Vec<Stateful<Div>>| {
+            let head = note(name).text_xs().px_3().pb_1();
+            (!rows.is_empty()).then(|| div().flex().flex_col().child(head).children(rows))
+        };
+        div()
+            .id("trang-trong")
+            .size_full()
+            .overflow_y_scroll()
+            .bg(tokens::base())
+            .flex()
+            .justify_center()
+            .items_start()
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(520.))
+                    .px_4()
+                    .py(px(48.))
+                    .flex()
+                    .flex_col()
+                    .gap_6()
+                    .children(part("Đang chạy", servers))
+                    .children(part("Hay vào", often))
+                    .when(nothing, |d| {
+                        d.child(
+                            note("Gõ địa chỉ ở trên. Server bạn chạy trong dự án này sẽ hiện sẵn ở đây.")
+                                .px_3(),
+                        )
+                    }),
+            )
+    }
+
+    fn screen(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (this, frame, focus) = (cx.entity(), self.frame.clone(), self.focus.clone());
+        let direct = self.is_direct();
+        let tiles: Vec<_> = self.tiles.tiles.iter().map(|(at, tile)| (*at, tile.clone())).collect();
+        let (page, fixed) = (self.tiles.size, self.more().fixed);
+        let picture = canvas(
+            |_, _, _| {},
+            move |bounds, (), window, cx| {
+                let scale = window.scale_factor();
+                let dots = |n: u32| gpui::px(n as f32 / scale);
+                let drawn = match (direct, &frame) {
+                    (true, _)
+                        if fixed
+                            && (dots(page.0) > bounds.size.width || dots(page.1) > bounds.size.height) =>
+                    {
+                        contain(bounds, size(DevicePixels(page.0 as i32), DevicePixels(page.1 as i32)))
+                    }
+                    // Nhỏ hơn khung là đang xem cỡ điện thoại: để ở giữa.
+                    (true, _) if page.0 > 0 => {
+                        let size = size(dots(page.0), dots(page.1));
+                        let spare = (bounds.size.width - size.width).max(gpui::px(0.)) / 2.;
+                        let left = gpui::px((f32::from(bounds.left() + spare) * scale).round() / scale);
+                        Bounds::new(point(left, bounds.top()), size)
+                    }
+                    (_, Some(frame)) => contain(bounds, frame.size(0)),
+                    _ => bounds,
+                };
+                this.update(cx, |this, _| {
+                    this.drawn = drawn;
+                    this.fit(bounds.size, scale);
+                });
+                window.handle_input(&focus, ElementInputHandler::new(bounds, this.clone()), cx);
+                if direct {
+                    window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                        // Khớp từng điểm ảnh, trừ khi phải thu nhỏ cho vừa khung.
+                        let part = drawn.size.width / dots(page.0.max(1));
+                        let part = if (part - 1.).abs() < 0.001 { 1. } else { part };
+                        for ((x, y), tile) in tiles {
+                            let at = drawn.origin + point(dots(x * TILE) * part, dots(y * TILE) * part);
+                            let side = tile.size(0);
+                            let side =
+                                size(dots(side.width.0 as u32) * part, dots(side.height.0 as u32) * part);
+                            let place = Bounds::new(at, side);
+                            let _ = window.paint_image(place, place, Corners::default(), tile, 0, false);
+                        }
+                    });
+                } else if let Some(frame) = frame {
+                    let _ = window.paint_image(drawn, drawn, Corners::default(), frame, 0, false);
+                }
+            },
+        )
+        .size_full();
+        div()
+            .id("man-hinh")
+            .size_full()
+            .overflow_hidden()
+            .when(direct, |d| d.cursor(self.cursor))
+            .child(picture)
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, _| {
+                // Chuột báo cả trăm lần mỗi giây; gửi hết chỉ làm nghẽn đường xa.
+                if this.last_move.elapsed() > Duration::from_millis(if this.is_direct() { 7 } else { 16 }) {
+                    this.last_move = std::time::Instant::now();
+                    this.mouse(MouseKind::Move, e.position, 0, &e.modifiers);
+                }
+            }))
+            .on_any_mouse_down(cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                window.focus(&this.focus, cx);
+                this.found.clear();
+                this.clicked = e.position;
+                // Hai nút bên cạnh chuột.
+                match e.button {
+                    MouseButton::Navigate(NavigationDirection::Back) => return this.run(Action::Back, cx),
+                    MouseButton::Navigate(NavigationDirection::Forward) => {
+                        return this.run(Action::Forward, cx);
+                    }
+                    _ => {}
+                }
+                this.held = press(e.button);
+                this.mouse(MouseKind::Down, e.position, e.click_count, &e.modifiers);
+            }))
+            .map(|mut d| {
+                for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
+                    let up = |this: &mut Self, e: &MouseUpEvent| {
+                        if this.held.is_some() {
+                            this.mouse(MouseKind::Up, e.position, e.click_count, &e.modifiers);
+                            this.held = None;
+                        }
+                    };
+                    d = d
+                        .on_mouse_up(button, cx.listener(move |this, e, _, _| up(this, e)))
+                        .on_mouse_up_out(button, cx.listener(move |this, e, _, _| up(this, e)));
+                }
+                d
+            })
+            .on_scroll(cx.listener(|this, e: &ScrollEvent, _, _| {
+                let Some((x, y)) = this.at(e.position) else { return };
+                let by = e.delta.pixel_delta(gpui::px(40.));
+                let (dx, dy) = (-f32::from(by.x), -f32::from(by.y));
+                this.send(Input::Wheel { x, y, dx, dy, modifiers: bits(&e.modifiers) });
+            }))
+    }
+}
+
+/// Khung lớn nhất cùng tỉ lệ với hình, nằm giữa.
+fn contain(bounds: Bounds<Pixels>, image: Size<DevicePixels>) -> Bounds<Pixels> {
+    let (w, h) = (image.width.0.max(1) as f32, image.height.0.max(1) as f32);
+    let fit = (f32::from(bounds.size.width) / w).min(f32::from(bounds.size.height) / h);
+    let inner = size(gpui::px(w * fit), gpui::px(h * fit));
+    // Dính mép trên cho liền với thanh địa chỉ.
+    Bounds::new(point(bounds.left() + (bounds.size.width - inner.width) / 2., bounds.top()), inner)
+}
+
+impl EntityInputHandler for WebPane {
+    fn text_for_range(
+        &mut self,
+        range: Range<usize>,
+        actual: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        let units: Vec<u16> = self.marked.encode_utf16().collect();
+        let range = range.start.min(units.len())..range.end.min(units.len());
+        *actual = Some(range.clone());
+        Some(String::from_utf16_lossy(&units[range]))
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let end = self.marked.encode_utf16().count();
+        Some(UTF16Selection { range: end..end, reversed: false })
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        (!self.marked.is_empty()).then(|| 0..self.marked.encode_utf16().count())
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
+        let text = std::mem::take(&mut self.marked);
+        if !text.is_empty() {
+            self.send(Input::Text { text });
+        }
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        _: Option<Range<usize>>,
+        text: &str,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        // Đang ghép dở thì chữ này thay cho phần ghép; gửi như phím sẽ thành chữ thừa.
+        let composing = !std::mem::take(&mut self.marked).is_empty();
+        // Một chữ thì gửi như phím thật: trang nghe `keydown` (trò chơi, phím tắt) mới nhận được.
+        let mut chars = text.chars();
+        if let (Some(c), None) = (chars.next(), chars.next())
+            && (c.is_ascii_graphic() || c == ' ')
+            && !composing
+        {
+            for down in [true, false] {
+                self.send(Input::Key { down, key: text.into(), modifiers: 0 });
+            }
+        } else if !text.is_empty() {
+            self.send(Input::Text { text: text.into() });
+        } else if composing {
+            self.send(Input::Compose { text: String::new() });
+        }
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        _: Option<Range<usize>>,
+        text: &str,
+        _: Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        self.marked = text.to_owned();
+        // Hiện ngay trong ô của trang, thay vì chờ xong cả chữ.
+        self.send(Input::Compose { text: text.into() });
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        _: Range<usize>,
+        bounds: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        let near = bounds.contains(&self.clicked);
+        Some(Bounds::new(if near { self.clicked } else { bounds.origin }, size(px(1.), px(20.))))
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        _: Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        None
+    }
+}
+
+/// Lỗi mạng của Chromium nói theo cách người dùng hiểu.
+fn plain_error(name: &str) -> &'static str {
+    match name.trim_start_matches("net::") {
+        "ERR_NAME_NOT_RESOLVED" => "Không tìm thấy địa chỉ này. Kiểm tra lại chính tả.",
+        "ERR_INTERNET_DISCONNECTED" | "ERR_NETWORK_CHANGED" => "Máy đang mất mạng.",
+        "ERR_CONNECTION_REFUSED" => "Không có gì đang chạy ở địa chỉ này. Server đã bật chưa?",
+        "ERR_CONNECTION_TIMED_OUT" | "ERR_TIMED_OUT" => "Chờ mãi mà trang không trả lời.",
+        "ERR_CONNECTION_RESET" | "ERR_CONNECTION_CLOSED" | "ERR_EMPTY_RESPONSE" => {
+            "Trang ngắt kết nối giữa chừng."
+        }
+        "ERR_TOO_MANY_REDIRECTS" => "Trang chuyển hướng lòng vòng. Thử xoá cookie của nó.",
+        "ERR_BLOCKED_BY_CLIENT" | "ERR_BLOCKED_BY_RESPONSE" => "Trang này bị chặn.",
+        n if n.starts_with("ERR_CERT") || n.starts_with("ERR_SSL") => {
+            "Chứng chỉ bảo mật của trang có vấn đề."
+        }
+        _ => "Có lỗi khi tải trang.",
+    }
+}
+
+/// Biểu tượng của một trang, đọc từ file mà trình duyệt đã tải sẵn.
+fn favicon(file: &str, side: f32) -> AnyElement {
+    let plain = move || glyph(icon::GLOBE, tokens::dim()).size(px(side)).into_any_element();
+    if file.is_empty() {
+        return plain();
+    }
+    img(PathBuf::from(file)).size(px(side)).flex_none().rounded_sm().with_fallback(plain).into_any_element()
+}
+
+/// Tên con trỏ của Chromium sang con trỏ của hệ điều hành.
+fn cursor(name: &str) -> CursorStyle {
+    match name {
+        "pointer" | "hand" => CursorStyle::PointingHand,
+        "text" => CursorStyle::IBeam,
+        "vertical-text" => CursorStyle::IBeamCursorForVerticalLayout,
+        "crosshair" | "cell" => CursorStyle::Crosshair,
+        "grab" | "move" | "all-scroll" => CursorStyle::OpenHand,
+        "grabbing" => CursorStyle::ClosedHand,
+        "not-allowed" | "no-drop" => CursorStyle::OperationNotAllowed,
+        "col-resize" => CursorStyle::ResizeColumn,
+        "row-resize" => CursorStyle::ResizeRow,
+        "e-resize" | "w-resize" | "ew-resize" => CursorStyle::ResizeLeftRight,
+        "n-resize" | "s-resize" | "ns-resize" => CursorStyle::ResizeUpDown,
+        "ne-resize" | "sw-resize" | "nesw-resize" => CursorStyle::ResizeUpRightDownLeft,
+        "nw-resize" | "se-resize" | "nwse-resize" => CursorStyle::ResizeUpLeftDownRight,
+        _ => CursorStyle::Arrow,
+    }
+}
+
+impl EventEmitter<WebEvent> for WebPane {}
+
+impl Render for WebPane {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.picked &= self.address.read(cx).focus.is_focused(window);
+        for old in self.old.drain(..) {
+            let _ = window.drop_image(old);
+        }
+        // Vừa chỉ thêm một chỗ: mời ghi lời dặn ngay, không phải bấm vào ô.
+        let newest = self.more().marks.last().map_or(0, |m| m.n);
+        if newest > self.noted {
+            self.keep_note(cx);
+            self.noted = newest;
+            self.noting.update(cx, |i, cx| i.set("", cx));
+            if self.focus.is_focused(window) || self.noting.read(cx).focus.is_focused(window) {
+                window.focus(&self.noting.read(cx).focus.clone(), cx);
+            }
+        }
+        let blank = self.is_blank();
+        let body = if blank {
+            self.blank(cx).into_any_element()
+        } else if self.state.running && (self.tab().is_some() || !self.is_own()) {
+            self.screen(cx).into_any_element()
+        } else {
+            let have = self.is_own() || self.remote;
+            let text = match (self.opening, have) {
+                (true, _) => "Đang mở trình duyệt…",
+                (_, true) => "Trình duyệt chưa mở.",
+                _ => "Cài plugin Trình duyệt để mở web ngay tại đây. Hoặc xem Chrome mà agent đang dùng.",
+            };
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_4()
+                .child(note(text))
+                // Trang bị đóng từ nơi khác thì tab này cũng sắp đi theo, không cần nút gì.
+                .when(!self.opening && !(self.met && self.state.running), |d| {
+                    d.when(!have, |d| {
+                        d.child(
+                            button("cai-plugin", "Cài plugin Trình duyệt", Some(tokens::accent()))
+                                .on_click(cx.listener(|_, _, _, cx| cx.emit(WebEvent::Install))),
+                        )
+                    })
+                    .child(
+                        button(
+                            "mo-chrome",
+                            if have { "Mở trình duyệt" } else { "Mở Chrome" },
+                            have.then(tokens::accent),
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| this.go(window, cx))),
+                    )
+                })
+                .into_any_element()
+        };
+        let kind = self.asking().map(|a| a.kind.clone()).unwrap_or_default();
+        if let Some(reply) = self.reply.as_mut().filter(|r| !r.ready) {
+            reply.ready = true;
+            if self.focus.is_focused(window) {
+                let typed = matches!(kind.as_str(), "prompt" | "mat-khau");
+                let to = if typed { reply.first.read(cx).focus.clone() } else { reply.focus.clone() };
+                window.focus(&to, cx);
+            }
+        }
+        let problem = Some(self.more().error).filter(|e| !e.is_empty() && self.state.running);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .key_context("Web")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
+                if this.focus.is_focused(window) {
+                    this.key(e, window, cx);
+                }
+            }))
+            .when(self.is_own(), |d| {
+                d.on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.quietly(Action::Zoom { by: 1 }, cx)))
+                    .on_action(
+                        cx.listener(|this, _: &ZoomOut, _, cx| this.quietly(Action::Zoom { by: -1 }, cx)),
+                    )
+                    .on_action(
+                        cx.listener(|this, _: &ZoomReset, _, cx| this.quietly(Action::Zoom { by: 0 }, cx)),
+                    )
+            })
+            .child(self.toolbar(cx))
+            .children(self.error.clone().map(|e| error(e).flex_none().px_3().py_1().text_xs()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .bg(tokens::side())
+                    .child(body)
+                    .children(problem.map(|why| {
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .bg(tokens::base())
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .gap_3()
+                            .child(strong("Trang này không mở được"))
+                            .child(note(plain_error(&why)))
+                            .child(note(why.clone()).text_xs())
+                            .child(
+                                button("thu-lai", "Thử lại", Some(tokens::accent()))
+                                    .on_click(cx.listener(|this, _, _, cx| this.run(Action::Reload, cx))),
+                            )
+                    }))
+                    .children(self.find.as_ref().map(|find| {
+                        find_bar(find.input.clone(), find.count.clone())
+                            .key_context("Find")
+                            // Trong thanh tìm chung, Enter là "trước" vì terminal tìm từ dưới lên; ở trang web thì xuôi.
+                            .on_action(cx.listener(|this, _: &FindPrevious, _, cx| this.find_next(false, cx)))
+                            .on_action(cx.listener(|this, _: &FindNext, _, cx| this.find_next(true, cx)))
+                            .on_action(
+                                cx.listener(|this, _: &Cancel, window, cx| this.close_find(window, cx)),
+                            )
+                            .child(
+                                quiet_icon_button("tim-len", icon::UP)
+                                    .on_click(cx.listener(|this, _, _, cx| this.find_next(true, cx))),
+                            )
+                            .child(
+                                quiet_icon_button("tim-xuong", icon::DOWN)
+                                    .on_click(cx.listener(|this, _, _, cx| this.find_next(false, cx))),
+                            )
+                            .child(
+                                quiet_icon_button("thoi-tim", icon::CLOSE)
+                                    .on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))),
+                            )
+                    }))
+                    .children(self.suggestions(cx))
+                    .children(self.pointing(cx).filter(|_| !blank))
+                    .children(self.ask_card(cx))
+                    .when(!self.over.is_empty() && !blank, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .bottom_0()
+                                .left_0()
+                                .max_w(relative(0.7))
+                                .px_2()
+                                .py_0p5()
+                                .rounded_tr_md()
+                                .bg(tokens::panel())
+                                .text_xs()
+                                .truncate()
+                                .child(self.over.clone()),
+                        )
+                    }),
+            )
+            .children(self.shelf(cx))
+    }
+}

@@ -1,0 +1,251 @@
+# Đẩy lên `main` với số phiên bản mới trong Cargo.toml là có bản phát hành: x-agents-setup.exe, app cho Mac, plugin, và tờ
+# khai đã ký để các máy đang dùng tự cập nhật. Số app giữ nguyên mà số của một plugin trong plugins/plugins.json tăng thì
+# chỉ plugin đó lên bản mới, mất vài phút. Cả hai đều cũ thì không làm gì. Cần hai bí mật do `Phat hanh.command` tạo: X_AGENTS_KHOA (ký tờ khai) và X_AGENTS_KY (ký app Mac).
+name: Phát hành
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: phat-hanh
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # Số bản cũ được làm miếng vá. Máy nào cũ hơn thì tải trọn file.
+  SO_BAN_CU: 5
+
+jobs:
+  xem:
+    name: Có bản mới không
+    runs-on: ubuntu-24.04
+    outputs:
+      moi: ${{ steps.xem.outputs.moi }}
+      ban: ${{ steps.xem.outputs.ban }}
+      plugin: ${{ steps.xem.outputs.plugin }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: xem
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ban=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "$ban" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "Số phiên bản lạ: $ban"; exit 1; }
+          echo "ban=$ban" >> "$GITHUB_OUTPUT"
+          nhan=$(git ls-remote --tags origin "refs/tags/v$ban")
+          [ -s crates/update/khoa-cong-khai ] || { echo "Chưa có khoá phát hành"; exit 1; }
+          if [ -n "$nhan" ]; then
+            echo "App $ban đã phát hành rồi. Xem plugin:"
+            gh release download "v$ban" --pattern plugins.json --output cu.json
+            python3 - >> "$GITHUB_OUTPUT" <<'P'
+          import json, sys
+          # Dòng đầu của danh sách đã đăng là chữ ký.
+          old = json.loads(open("cu.json", "rb").read().split(b"\n", 1)[1])["plugins"]
+          new = json.load(open("plugins/plugins.json"))["plugins"]
+          number = lambda v: [int(n) for n in v.split(".")]
+          have = {p["id"]: number(p["version"]) for p in old}
+          fresh = [p for p in new if number(p["version"]) > have.get(p["id"], [])]
+          for p in new:
+              print(p["id"], p["version"], "MỚI" if p in fresh else "không đổi", file=sys.stderr)
+          if fresh:
+              print("plugin=co")
+          P
+            exit 0
+          fi
+          echo "moi=co" >> "$GITHUB_OUTPUT"
+
+  plugin:
+    name: Chỉ plugin
+    needs: xem
+    if: needs.xem.outputs.plugin == 'co'
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NHAN: v${{ needs.xem.outputs.ban }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: phat
+      - name: Đóng gói, ký và thay danh sách
+        env:
+          X_AGENTS_KHOA: ${{ secrets.X_AGENTS_KHOA }}
+        run: |
+          mkdir goi
+          cargo run --release -p x-agents-update --features pack --bin x-agents-dong-goi -- plugin "$NHAN" goi
+          # File mang số phiên bản trong tên nên không đè lên bản cũ; danh sách lên sau cùng, lúc đó file mới đã có đủ.
+          find goi -type f ! -name plugins.json -exec gh release upload "$NHAN" --clobber {} +
+          gh release upload "$NHAN" --clobber goi/plugins.json
+
+  windows:
+    name: Windows và Linux
+    needs: xem
+    if: needs.xem.outputs.moi == 'co'
+    runs-on: ubuntu-24.04
+    outputs:
+      ban: ${{ needs.xem.outputs.ban }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64
+          pipx install cargo-zigbuild==0.25.1
+          pipx inject cargo-zigbuild ziglang==0.17.1
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-gnu
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows
+      # Dựng bằng zig để chạy được cả trên máy chủ Linux đời cũ.
+      - name: Lệnh x-agents cho Linux
+        run: cargo zigbuild --release -p x-agents-cli --target x86_64-unknown-linux-gnu.2.17
+      - name: Ba chương trình cho Windows
+        env:
+          CXXSTDLIB_x86_64_pc_windows_gnu: ""
+        run: |
+          t=x86_64-pc-windows-gnu
+          cargo build --release -p x-agents-app -p x-agents-cli -p may-nha --target $t
+          mkdir -p cay/windows/bin cay/linux
+          cp target/$t/release/x-agents-app.exe cay/windows/x-agents.exe
+          cp target/$t/release/may-nha.exe cay/windows/
+          cp target/$t/release/x-agents.exe cay/windows/bin/
+          cp crates/app/bieu-tuong/x-agents.png cay/windows/
+          echo "${{ needs.xem.outputs.ban }}" > cay/windows/ban.txt
+          cp target/x86_64-unknown-linux-gnu/release/x-agents cay/linux/x-agents-linux-x86_64
+          # Nối SSH tới máy Linux thì app chép lệnh này sang đó.
+          cp cay/linux/x-agents-linux-x86_64 cay/windows/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cay-windows
+          path: cay
+
+  mac:
+    name: Mac
+    needs: windows
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: cay-windows
+          path: cay
+      - run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mac
+      - name: Công cụ ký
+        run: |
+          v=0.29.0
+          curl -fsSL --retry 5 -o r.tgz "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F$v/apple-codesign-$v-aarch64-apple-darwin.tar.gz"
+          echo "d1a532150adaf90048260d76359261aa716abafc45c53c5dc18845029184334a  r.tgz" | shasum -a 256 -c
+          mkdir -p "$RUNNER_TEMP/ky" && tar -xzf r.tgz --strip-components 1 -C "$RUNNER_TEMP/ky"
+          echo "$RUNNER_TEMP/ky" >> "$GITHUB_PATH"
+      - name: Dựng và ký app
+        env:
+          X_AGENTS_BAN: ${{ needs.windows.outputs.ban }}
+          CHUNG_CHI: ${{ secrets.X_AGENTS_KY }}
+        run: |
+          mkdir -p may-khac && cp cay/linux/* may-khac/
+          umask 077; printf '%s\n' "$CHUNG_CHI" > "$RUNNER_TEMP/ky.pem"; umask 022
+          X_AGENTS_KY="$RUNNER_TEMP/ky.pem" ./scripts/dong-goi-mac.sh
+          rm "$RUNNER_TEMP/ky.pem"
+          codesign -d -r- target/x-agents.app
+          # Chạy thử ngay tại đây: ký sai thì macOS không cho mở, và không ai phải nhận bản đó.
+          target/x-agents.app/Contents/MacOS/x-agents --build
+          target/x-agents.app/Contents/MacOS/x-agents-app --build
+          tar -czf x-agents-mac-arm64.tar.gz -C target x-agents.app
+          mkdir dmg && cp -R target/x-agents.app dmg/ && ln -s /Applications dmg/Applications
+          hdiutil create -volname x-agents -srcfolder dmg -ov -format UDZO x-agents-mac-arm64.dmg
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac
+          path: |
+            x-agents-mac-arm64.tar.gz
+            x-agents-mac-arm64.dmg
+
+  phat:
+    name: Ký tờ khai và đăng
+    needs: [windows, mac]
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BAN: ${{ needs.windows.outputs.ban }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          name: cay-windows
+          path: cay
+      - uses: actions/download-artifact@v8
+        with:
+          name: mac
+          path: ra
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-gnu
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: phat
+      - name: Lấy những bản trước để làm miếng vá
+        run: |
+          mkdir -p cu
+          gh release list --limit "$SO_BAN_CU" --exclude-drafts --exclude-pre-releases --json tagName -q '.[].tagName' | while read -r tag; do
+            gh release download "$tag" --dir "cu/$tag" --pattern 'ban-moi.json' --pattern '*.zst' || rm -rf "cu/$tag"
+          done
+          ls -R cu | head -50
+      - name: Có gì mới
+        run: |
+          truoc=$(git describe --tags --abbrev=0 HEAD 2>/dev/null || true)
+          if [ -s "ghi-chu/$BAN.md" ]; then cp "ghi-chu/$BAN.md" ghi.md
+          else git log --no-merges --format='- %s' "${truoc:+$truoc..}HEAD" | head -30 > ghi.md; fi
+          cat ghi.md
+      - name: Nén, làm miếng vá, ký
+        env:
+          X_AGENTS_KHOA: ${{ secrets.X_AGENTS_KHOA }}
+        run: |
+          mkdir -p cay/mac && tar -xzf ra/x-agents-mac-arm64.tar.gz -C cay/mac
+          cargo build --release -p x-agents-update --features pack
+          cu=(); for d in cu/*/; do [ -f "$d/ban-moi.json" ] && cu+=(--cu "$d"); done
+          target/release/x-agents-dong-goi goi --ban "$BAN" --ra goi --ghi-chu ghi.md "${cu[@]}" \
+            mac-arm64=cay/mac/x-agents.app windows-x64=cay/windows
+          # Plugin có số phiên bản riêng: máy đang dùng tự lấy bản mới dù app chưa đổi.
+          target/release/x-agents-dong-goi plugin "v$BAN" goi
+      - name: Bộ cài Windows
+        env:
+          CXXSTDLIB_x86_64_pc_windows_gnu: ""
+        run: |
+          mkdir goi-win && cp goi/ban-moi.json goi-win/
+          python3 - <<'P'
+          import json, shutil
+          sheet = json.loads(open("goi/ban-moi.json", "rb").read().split(b"\n", 1)[1])
+          for piece in sheet["files"]["windows-x64"]:
+              shutil.copy("goi/" + piece["whole"]["name"], "goi-win/")
+          P
+          X_AGENTS_GOI="$PWD/goi-win" cargo build --release -p x-agents-setup --target x86_64-pc-windows-gnu
+          cp target/x86_64-pc-windows-gnu/release/x-agents-setup.exe ra/x-agents-setup.exe
+          sed "s|@NOI@|$GITHUB_REPOSITORY|g" scripts/cai-dat.sh > ra/cai-dat.sh
+      - name: Đăng
+        run: |
+          {
+            cat ghi.md
+            printf '\n**Windows:** tải `x-agents-setup.exe` và mở.\n\n**Mac chip M:** chạy `curl -fsSL https://github.com/%s/releases/latest/download/cai-dat.sh | sh`\n\nĐã cài rồi thì không cần làm gì, app tự cập nhật.\n' "$GITHUB_REPOSITORY"
+          } > trang.md
+          # Đăng nháp trước, đủ file rồi mới công bố: không máy nào thấy một bản thiếu file.
+          # Lần trước hỏng giữa chừng thì còn bản nháp cũ.
+          gh release delete "v$BAN" --yes 2>/dev/null || true
+          gh release create "v$BAN" --target "$GITHUB_SHA" --draft --title "x-agents $BAN" --notes-file trang.md ra/* goi/*
+          gh release edit "v$BAN" --draft=false --latest

@@ -1,0 +1,48 @@
+[workspace]
+resolver = "3"
+exclude = ["vendor"]
+members = ["crates/pty", "crates/core", "crates/link", "crates/meet", "crates/cli", "crates/app", "crates/may-nha", "crates/update", "crates/setup"]
+default-members = ["crates/pty", "crates/core", "crates/link", "crates/meet", "crates/cli", "crates/app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+x-agents-pty = { path = "crates/pty" }
+x-agents-core = { path = "crates/core" }
+x-agents-link = { path = "crates/link" }
+x-agents-meet = { path = "crates/meet" }
+x-agents-update = { path = "crates/update" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
+alacritty_terminal = "0.26"
+
+# Bản cho Windows của GPUI, sửa hai chỗ; xem vendor/gpui-pre-windows/X-AGENTS.md.
+[patch.crates-io]
+gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
+
+# Để đo và so giữa hai lần sửa: nhanh gần như bản phát hành mà dựng lại chỉ mất một phần thời gian.
+[profile.do]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+strip = false

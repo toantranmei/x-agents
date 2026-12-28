@@ -1,0 +1,34 @@
+[package]
+name = "x-agents-update"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["net"]
+# Tải từ GitHub. Bộ cài mang sẵn mọi thứ trong nó nên không cần.
+net = ["dep:ureq", "dep:rustls", "dep:zip", "dep:x-agents-core"]
+# Phía phát hành: tạo khoá, ký, làm miếng vá.
+pack = ["dep:bidiff", "dep:getrandom"]
+
+[[bin]]
+name = "x-agents-dong-goi"
+path = "src/bin/dong-goi.rs"
+required-features = ["pack"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+libc.workspace = true
+ed25519-dalek = "3"
+sha2 = "0.11"
+bipatch = "1"
+zstd = { version = "0.13", default-features = false }
+x-agents-core = { workspace = true, optional = true }
+zip = { version = "8", default-features = false, features = ["deflate-flate2-zlib-rs"], optional = true }
+bidiff = { version = "1", optional = true }
+getrandom = { version = "0.4", optional = true }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }

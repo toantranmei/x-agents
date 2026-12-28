@@ -1,0 +1,71 @@
+[package]
+name = "x-agents-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "x-agents-app"
+path = "src/main.rs"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+x-agents-core.workspace = true
+x-agents-link.workspace = true
+x-agents-meet.workspace = true
+x-agents-update.workspace = true
+alacritty_terminal.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+async-channel = "2"
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "tiff"] }
+pulldown-cmark = { version = "0.13", default-features = false }
+# Bộ phân tích cú pháp và luật tô màu của từng ngôn ngữ, đúng bộ mà Zed, Neovim, Helix dùng.
+tree-sitter = "0.27"
+tree-sitter-highlight = "0.27"
+tree-sitter-bash = "0.25"
+tree-sitter-c = "0.24"
+tree-sitter-containerfile = "0.9"
+tree-sitter-cpp = "0.23"
+tree-sitter-css = "0.25"
+tree-sitter-go = "0.25"
+tree-sitter-html = "0.23"
+tree-sitter-java = "0.23"
+tree-sitter-javascript = "0.25"
+tree-sitter-json = "0.24"
+tree-sitter-lua = "0.5"
+tree-sitter-php = "0.26"
+tree-sitter-python = "0.25"
+tree-sitter-rust = "0.24"
+tree-sitter-toml-ng = "0.7"
+tree-sitter-typescript = "0.23"
+tree-sitter-xml = "0.7"
+tree-sitter-yaml = "0.7"
+# Ghim đúng bản: bản mới hơn cần tính năng chưa ổn định của Rust.
+gpui = { package = "gpui-pre", version = "=0.3.14" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
+
+# Giải nén hình của máy ở nhà: macOS dùng phần cứng có sẵn, chỗ khác dùng CPU.
+[target.'cfg(target_os = "macos")'.dependencies]
+cpal = "0.18"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSResponder", "NSView", "objc2-core-foundation", "objc2-quartz-core"] }
+objc2-core-foundation = "0.3"
+objc2-core-media = "0.3"
+objc2-core-video = { version = "0.3", features = ["objc2-io-surface"] }
+# Chỉ để bật phần `objc2-core-video` cần.
+objc2-io-surface = "0.3"
+objc2-quartz-core = "0.3"
+objc2-video-toolbox = "0.3"
+raw-window-handle = "0.6"
+
+[target.'cfg(windows)'.dependencies]
+may-nha = { path = "../may-nha" }
+windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications"] }
+windows-registry = "0.6"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+openh264 = "0.9"

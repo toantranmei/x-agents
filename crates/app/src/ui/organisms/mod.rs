@@ -1,0 +1,33 @@
+//! Những vùng hoàn chỉnh của cửa sổ: biết dữ liệu, gắn thao tác vào molecule.
+
+pub mod changes_pane;
+pub mod chat;
+mod clean;
+pub mod code_view;
+pub mod context_menu;
+mod desk_panel;
+pub mod desk_window;
+pub mod dialog;
+mod disk;
+pub mod file_pane;
+pub mod history_pane;
+mod load_pages;
+mod load_panel;
+mod palette;
+pub mod past_pane;
+pub(crate) mod plugins;
+mod quota_panel;
+pub mod search_pane;
+pub mod settings;
+mod sidebar;
+mod starter;
+mod status_bar;
+mod switcher;
+pub mod tab_menu;
+pub(crate) mod tab_strip;
+pub mod terminal;
+pub mod tree_pane;
+pub mod web_pane;
+mod welcome;
+pub mod window_frame;
+mod workspace;

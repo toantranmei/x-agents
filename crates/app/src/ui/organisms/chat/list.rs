@@ -1,0 +1,407 @@
+//! Phần tin nhắn của ô chat.
+
+use super::*;
+use crate::ui::molecules::*;
+use crate::ui::tokens;
+use crate::ui::tokens::{px, text_px};
+use std::rc::Rc;
+use x_agents_core::chat::{Does, Fix, Ran, What};
+
+/// Bản thay đổi dài hơn thế này thì hiện phần đầu, bấm mới hiện hết.
+const SHORT_DIFF: usize = 14;
+const LONG_DIFF: usize = 1500;
+
+impl ChatPane {
+    pub(super) fn render_list(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.started && self.rows.is_empty() && !self.busy() {
+            let kind = self.copy.info.kind;
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_3()
+                .child(agent_mark(kind, 32.))
+                .child(format!("Bạn muốn {} làm gì?", kind.label()))
+                .child(
+                    note(
+                        "Gõ / để xem lệnh, @ để nhắc tới file, ! để tự chạy lệnh, dán hoặc thả ảnh vào đây.",
+                    )
+                    .text_xs(),
+                )
+                .into_any_element();
+        }
+        let render = cx.processor(|this: &mut Self, at: usize, _, cx| this.render_row(at, cx));
+        div()
+            .size_full()
+            .text_size(text_px(13.))
+            .line_height(relative(1.55))
+            .child(list(self.list.clone(), render).size_full())
+            .into_any_element()
+    }
+
+    /// Nút về cuối, khi bạn đã cuộn lên đọc phần trên.
+    pub(super) fn render_jump(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.list.is_following_tail() || self.list.is_scrolled_to_end() != Some(false) {
+            return None;
+        }
+        let label = if self.busy() { "Có tin mới bên dưới" } else { "Xuống cuối" };
+        let button = div()
+            .id("x-agents-cuoi")
+            .px_3()
+            .py_1()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .rounded_full()
+            .bg(tokens::panel())
+            .border_1()
+            .border_color(tokens::line())
+            .shadow_lg()
+            .cursor_pointer()
+            .text_xs()
+            .child(glyph(icon::DOWN, tokens::dim()).size(px(12.)))
+            .child(label)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.list.set_follow_mode(FollowMode::Tail);
+                cx.notify();
+            }));
+        Some(div().absolute().bottom(px(10.)).w_full().flex().justify_center().child(button))
+    }
+
+    fn render_row(&mut self, at: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(row) = self.rows.get(at).copied() else { return div().into_any_element() };
+        let body = match row {
+            Row::Fold { first, last } => self.render_fold(first, last, cx),
+            Row::One(id) => self.render_item(id, cx),
+        };
+        let last = at + 1 == self.rows.len();
+        div()
+            .w_full()
+            .flex()
+            .justify_center()
+            .when(at == 0, |d| d.pt_4())
+            .when(last, |d| d.pb_4())
+            .child(talk_column().py(px(4.)).child(body))
+            .into_any_element()
+    }
+
+    fn toggle(&mut self, id: ItemId, cx: &mut Context<Self>) {
+        if !self.open.remove(&id) {
+            self.open.insert(id);
+        }
+        // Mở một dòng ở giữa thì đứng yên tại đó, đừng nhảy xuống cuối.
+        self.list.pause_following_tail();
+        self.lay_out(&[id]);
+        cx.notify();
+    }
+
+    fn render_fold(&self, first: ItemId, last: ItemId, cx: &mut Context<Self>) -> AnyElement {
+        let from = self.copy.items.partition_point(|i| i.id < first);
+        let to = self.copy.items.partition_point(|i| i.id <= last);
+        fold_line(("gop", first), Some(self.open.contains(&first)))
+            .text_color(tokens::dim())
+            .child(talk::summary(&self.copy.items[from..to]))
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle(first, cx)))
+            .into_any_element()
+    }
+
+    /// Các khối của một mẩu, từ khối thứ `skip`.
+    fn prose(&self, id: ItemId, skip: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(ready) = self.ready.get(&id) else { return Vec::new() };
+        let owner = cx.weak_entity();
+        let on_touch = Rc::new(move |touch: Touch, window: &mut Window, cx: &mut App| {
+            let _ = owner.update(cx, |this, cx| this.touched(touch, window, cx));
+        });
+        let none = HashMap::new();
+        let blocks = ready.blocks.iter().enumerate().skip(skip);
+        blocks
+            .map(|(n, block)| {
+                let number = id as usize * BLOCKS + n;
+                Prose::new(number, &none, &self.inks, &self.pick, on_touch.clone()).block(block)
+            })
+            .collect()
+    }
+
+    fn with_menu(&self, id: ItemId, body: Div, cx: &mut Context<Self>) -> AnyElement {
+        body.on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                let whole = match this.item(id).map(|i| &i.part) {
+                    Some(Part::User { text, .. } | Part::Say { text, .. }) => text.clone(),
+                    _ => return,
+                };
+                let (picked, back) = (this.picked(), this.can_rewind(id));
+                cx.emit(ChatEvent::Menu { at: e.position, picked, whole, back });
+            }),
+        )
+        .into_any_element()
+    }
+
+    fn render_item(&mut self, id: ItemId, cx: &mut Context<Self>) -> AnyElement {
+        self.prepare(id);
+        let Some(item) = self.item(id).cloned() else { return div().into_any_element() };
+        match item.part {
+            Part::User { images, state, key, .. } => self.render_user(id, &images, &state, key, cx),
+            Part::Say { .. } => {
+                let body = div().flex().flex_col().gap_3().children(self.prose(id, 0, cx));
+                self.with_menu(id, body, cx)
+            }
+            Part::Think { text, done, secs } => {
+                let open = self.open.contains(&id);
+                let label = match (done, secs) {
+                    (false, _) => "Đang nghĩ…".to_owned(),
+                    (true, 0..=1) => "Đã nghĩ".to_owned(),
+                    (true, s) => format!("Đã nghĩ {}", talk::length(s.into())),
+                };
+                let some = !text.trim().is_empty();
+                div()
+                    .child(
+                        fold_line(("nghi", id), some.then_some(open))
+                            .text_color(tokens::dim())
+                            .text_size(text_px(13.))
+                            .child(label)
+                            .when(some, |d| {
+                                d.on_click(cx.listener(move |this, _, _, cx| this.toggle(id, cx)))
+                            }),
+                    )
+                    .when(open && some, |d| {
+                        d.child(opened().gap_3().text_color(tokens::dim()).children(self.prose(id, 0, cx)))
+                    })
+                    .into_any_element()
+            }
+            Part::Tool(tool) => self.render_tool(id, &tool, cx),
+            Part::Ask(ask) => {
+                let outcome = ask.outcome.unwrap_or_default();
+                let (sign, head, body) = match ask.what {
+                    What::Allow { verb, title, .. } => (icon::ASK, format!("{verb}: {title}"), None),
+                    What::Questions(all) => {
+                        (icon::ASK, all.iter().map(|q| q.text.as_str()).collect::<Vec<_>>().join(" · "), None)
+                    }
+                    What::Plan(plan) => (icon::NOTE, "Kế hoạch".to_owned(), Some(plan)),
+                };
+                let open = self.open.contains(&id);
+                let line = fold_line(("hoi", id), body.is_some().then_some(open))
+                    .child(glyph(sign, tokens::dim()).size(px(13.)))
+                    .child(note(head).min_w_0().flex_shrink(1.).truncate())
+                    .child(div().flex_none().max_w(relative(0.6)).truncate().child(outcome));
+                match body {
+                    None => line.into_any_element(),
+                    Some(plan) => {
+                        let line = line.on_click(cx.listener(move |this, _, _, cx| this.toggle(id, cx)));
+                        div()
+                            .child(line)
+                            .when(open, |d| d.child(opened().child(self.plan(&plan))))
+                            .into_any_element()
+                    }
+                }
+            }
+            Part::Note { tone, text, fix } => {
+                // Đã nhắn thêm gì sau đó thì nút này không còn đúng chỗ.
+                let after = self.copy.items.partition_point(|i| i.id <= id);
+                let last = !self.copy.items[after..].iter().any(|i| matches!(i.part, Part::User { .. }));
+                let button = fix.filter(|_| last && !self.busy()).map(|fix| match fix {
+                    Fix::Retry => button(("thu-lai", id), "Thử lại", None)
+                        .on_click(cx.listener(|this, _, _, cx| this.act(Act::Again(None), cx))),
+                    Fix::SignIn => button(("dang-nhap", id), "Đăng nhập trong terminal", None)
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::SignIn))),
+                    Fix::Open => button(("mo-agent", id), "Mở trong terminal", None)
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::OpenAgent))),
+                });
+                talk_note(tone, text).children(button.map(|b| b.flex_none())).into_any_element()
+            }
+            Part::End { secs, tokens: count, cost, stopped } => {
+                let mut parts = Vec::new();
+                if stopped {
+                    parts.push("Bạn đã dừng".to_owned());
+                }
+                if secs > 0 {
+                    parts.push(talk::length(secs.into()));
+                }
+                if count > 0 {
+                    parts.push(format!("{} token viết ra", talk::short(count)));
+                }
+                if cost >= 0.005 {
+                    parts.push(format!("${cost:.2}"));
+                }
+                let answer = talk::answer(&self.copy.items, id);
+                let copy = (!answer.is_empty()).then(|| {
+                    icon_button(format!("chep-cau-{id}"), icon::COPY, "Chép câu trả lời").on_click(
+                        move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(answer.clone()));
+                        },
+                    )
+                });
+                note(parts.join(" · "))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_xs()
+                    .children(copy)
+                    .into_any_element()
+            }
+        }
+    }
+
+    pub(super) fn plan(&self, plan: &str) -> Div {
+        let (none, inks, pick) = (HashMap::new(), CodeInks::new(), Pick::default());
+        let blocks = markdown::parse_talk(plan);
+        let quiet = Rc::new(|_: Touch, _: &mut Window, _: &mut App| {});
+        let all = blocks.iter().enumerate();
+        // Số đoạn riêng, không lẫn với tin nhắn.
+        let all = all.map(|(n, b)| Prose::new((1 << 40) + n, &none, &inks, &pick, quiet.clone()).block(b));
+        div().flex().flex_col().gap_2().children(all.collect::<Vec<_>>())
+    }
+
+    fn render_user(
+        &mut self,
+        id: ItemId,
+        images: &[String],
+        state: &Sent,
+        key: String,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let pictures: Vec<AnyElement> = images
+            .iter()
+            .map(|name| match self.image(name, cx).filter(|_| !name.is_empty()) {
+                Some(image) => {
+                    img(image).max_w(px(260.)).max_h(px(200.)).rounded(tokens::radius()).into_any_element()
+                }
+                None => note("[ảnh]").into_any_element(),
+            })
+            .collect();
+        let empty =
+            matches!(self.item(id).map(|i| &i.part), Some(Part::User { text, .. }) if text.is_empty());
+        let bubble = user_bubble()
+            .children(pictures)
+            .when(!empty, |d| d.children(self.prose(id, 0, cx)))
+            .when(*state != Sent::Seen, |d| d.opacity(0.7));
+        let can_take = self.copy.info.kind != x_agents_core::agents::Kind::Codex;
+        let below = match state {
+            Sent::Waiting if self.busy() => {
+                let (hurry, small) =
+                    (key, |id: &'static str, label: &'static str| chip((id, id.len()), label, false));
+                Some(
+                    note(if self.copy.info.phase == Phase::Starting {
+                        "Đang gửi…"
+                    } else {
+                        "Đang chờ agent đọc"
+                    })
+                    .when(can_take && self.copy.info.phase != Phase::Starting, |d| {
+                        d.child(small("doc-ngay", "Đọc ngay").on_click(
+                            cx.listener(move |this, _, _, cx| this.act(Act::Hurry(hurry.clone()), cx)),
+                        ))
+                        .child(
+                            small("rut-lai", "Rút lại")
+                                .on_click(cx.listener(move |this, _, _, cx| this.take_back(id, cx))),
+                        )
+                    }),
+                )
+            }
+            Sent::Failed(why) => {
+                let again = key;
+                Some(error(why.clone()).child(
+                    chip("gui-lai", "Gửi lại", false).text_color(tokens::text()).on_click(
+                        cx.listener(move |this, _, _, cx| this.act(Act::Again(Some(again.clone())), cx)),
+                    ),
+                ))
+            }
+            _ => None,
+        };
+        let back = self.can_rewind(id).map(|back| {
+            icon_button(format!("ve-cau-{id}"), icon::UNDO, "Quay lại câu này")
+                .flex_none()
+                .invisible()
+                .group_hover("cau-gui", |s| s.visible())
+                .on_click(cx.listener(move |_, e: &ClickEvent, _, cx| {
+                    cx.emit(ChatEvent::Back { at: e.position(), back });
+                }))
+        });
+        let body = div()
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap_1()
+            .pt_2()
+            .group("cau-gui")
+            .child(div().w_full().flex().justify_end().items_center().gap_1().children(back).child(bubble))
+            .children(below.map(|d| d.flex().items_center().gap_1().text_xs()));
+        self.with_menu(id, body, cx)
+    }
+
+    fn render_tool(
+        &self,
+        id: ItemId,
+        tool: &x_agents_core::chat::Tool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ready = self.ready.get(&id);
+        // Đang xin phép thì bản thay đổi đã nằm trong khung hỏi ngay bên dưới.
+        let asked = tool.state == Ran::Running && self.copy.info.phase == Phase::Waiting;
+        let code = ready.and_then(|r| r.code.as_ref()).filter(|c| !c.lines.is_empty() && !asked);
+        let has = ready.is_some_and(|r| !r.blocks.is_empty()) || !tool.steps.is_empty();
+        // Việc hỏng thì mở sẵn: lý do nằm ngay trong đó.
+        let shown = tool.state == Ran::Failed || tool.name == OWN_SHELL;
+        let open = self.open.contains(&id) != shown;
+        let toggle =
+            cx.listener(move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                this.toggle(id, cx);
+            });
+        let line = tool_line(("viec", id), tool, has.then_some(open)).children(code.map(diff_count)).when(
+            matches!(tool.kind, Does::Edit | Does::Read) && !tool.title.contains(", "),
+            |d| {
+                let path = tool.title.clone();
+                d.child(icon_button(format!("mo-{id}"), icon::EXTERNAL, "Mở file").on_click(cx.listener(
+                    move |_, _, _, cx| {
+                        cx.stop_propagation();
+                        cx.emit(ChatEvent::OpenPath(path.clone()));
+                    },
+                )))
+            },
+        );
+        let line = if has { line.on_click(toggle) } else { line };
+        div()
+            .child(line)
+            .children(code.map(|code| {
+                let (all, wide) = (code.lines.len(), self.open.contains(&(id | WIDE)));
+                let most = if wide || all <= SHORT_DIFF + 4 { LONG_DIFF } else { SHORT_DIFF };
+                let rest = all.saturating_sub(most);
+                div().pl(px(12.)).pt_1().child(diff_box(code, most)).when(rest > 0 && !wide, |d| {
+                    d.child(chip(("het", id), format!("Xem thêm {rest} dòng"), false).text_xs().on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.open.insert(id | WIDE);
+                            this.list.pause_following_tail();
+                            this.lay_out(&[id]);
+                            cx.notify();
+                        }),
+                    ))
+                })
+            }))
+            .when(open && has, |d| {
+                let steps =
+                    tool.steps.iter().rev().take(40).rev().cloned().map(|s| note(s).text_xs().truncate());
+                d.child(
+                    opened()
+                        .text_size(text_px(12.))
+                        .when(tool.steps.len() > 40, |d| {
+                            d.child(note(format!("… {} việc trước đó", tool.steps.len() - 40)).text_xs())
+                        })
+                        .children(steps)
+                        .children(self.prose(id, 0, cx).into_iter().map(|b| {
+                            // Kết quả dài thì cuộn trong khung của nó.
+                            div().id(("khung", id)).max_h(px(320.)).overflow_y_scroll().child(b)
+                        })),
+                )
+            })
+            // Agent con đang làm: cho thấy việc mới nhất mà không cần mở ra.
+            .when(tool.state == Ran::Running && !open, |d| {
+                d.children(tool.steps.last().map(|s| note(s.clone()).ml(px(22.)).text_xs().truncate()))
+            })
+            .into_any_element()
+    }
+}
+
+/// Đánh dấu "xem hết bản thay đổi" trong cùng tập với các dòng đang mở.
+const WIDE: ItemId = 1 << 62;

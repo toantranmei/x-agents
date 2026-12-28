@@ -1,0 +1,103 @@
+{
+ "plugins": [
+  {
+   "id": "browser",
+   "name": "Trình duyệt",
+   "summary": "Mở web ngay trong x-agents. Bạn và agent dùng chung, đăng nhập được, có công cụ nhà phát triển.",
+   "version": "0.4.0",
+   "needs": "0.1.0",
+   "systems": {
+    "mac-arm64": {
+     "parts": [
+      {
+       "kind": "zip",
+       "from": "https://github.com/electron/electron/releases/download/v45.8.2/electron-v45.8.2-darwin-arm64.zip",
+       "sha256": "4b70082b29acbb746d1a0d4f20290ca7f988f2c07a29a2082b2b3b88bac79b1e",
+       "size": 121176633
+      },
+      {
+       "kind": "files",
+       "from": "own:trinh-duyet"
+      }
+     ],
+     "exe": "{0}/Electron.app/Contents/MacOS/Electron",
+     "args": [
+      "{1}"
+     ]
+    },
+    "mac-x64": {
+     "parts": [
+      {
+       "kind": "zip",
+       "from": "https://github.com/electron/electron/releases/download/v45.8.2/electron-v45.8.2-darwin-x64.zip",
+       "sha256": "5f24b6b10fdc4c40ca1ff4927cc4f7f29a3743f63230a4970d10c282f5b8ab2f",
+       "size": 125430584
+      },
+      {
+       "kind": "files",
+       "from": "own:trinh-duyet"
+      }
+     ],
+     "exe": "{0}/Electron.app/Contents/MacOS/Electron",
+     "args": [
+      "{1}"
+     ]
+    },
+    "linux-x64": {
+     "parts": [
+      {
+       "kind": "zip",
+       "from": "https://github.com/electron/electron/releases/download/v45.8.2/electron-v45.8.2-linux-x64.zip",
+       "sha256": "fac4e412c83c71d4fe78c098aba46486db84e76e7511bce28dfe914ee2c737a3",
+       "size": 124257934
+      },
+      {
+       "kind": "files",
+       "from": "own:trinh-duyet"
+      }
+     ],
+     "exe": "{0}/electron",
+     "args": [
+      "{1}"
+     ]
+    },
+    "linux-arm64": {
+     "parts": [
+      {
+       "kind": "zip",
+       "from": "https://github.com/electron/electron/releases/download/v45.8.2/electron-v45.8.2-linux-arm64.zip",
+       "sha256": "95495383472fad0dd0ad369db46ec53b59ec74b47ce44efc3f67011b8b31eecc",
+       "size": 125209705
+      },
+      {
+       "kind": "files",
+       "from": "own:trinh-duyet"
+      }
+     ],
+     "exe": "{0}/electron",
+     "args": [
+      "{1}"
+     ]
+    },
+    "windows-x64": {
+     "parts": [
+      {
+       "kind": "zip",
+       "from": "https://github.com/electron/electron/releases/download/v45.8.2/electron-v45.8.2-win32-x64.zip",
+       "sha256": "995589212d0daceb6e37e828dcc565765c343aba9bf2b7acbc4f912c8b1be3b3",
+       "size": 158598101
+      },
+      {
+       "kind": "files",
+       "from": "own:trinh-duyet"
+      }
+     ],
+     "exe": "{0}/electron.exe",
+     "args": [
+      "{1}"
+     ]
+    }
+   }
+  }
+ ]
+}
