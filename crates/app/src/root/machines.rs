@@ -81,28 +81,33 @@ impl Root {
         let Some(remote) = self.host(machine).map(|h| h.remote.clone()) else { return };
         let task = cx.spawn_in(window, async move |this, cx| {
             loop {
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(down) = this.host_mut(machine).and_then(|h| h.down.as_mut()) {
+                        (down.next, down.tries) = (None, down.tries + 1);
+                        cx.notify();
+                    }
+                });
                 let (paths, remote) = (paths.clone(), remote.clone());
                 // Hàng chờ có hạn: app vẽ không kịp thì daemon tự bỏ phần cũ, RAM không phình.
                 let (tx, rx) = async_channel::bounded(256);
-                let started = cx
-                    .background_spawn(async move {
-                        let (old, _) = open_link(&paths, remote.as_ref(), |_| {})?;
-                        let replaced = !old.is_current() && renew(&paths, remote.as_ref(), &old);
-                        drop(old);
-                        if replaced {
-                            std::thread::sleep(Duration::from_millis(400));
-                        }
-                        let (client, fast) =
-                            open_link(&paths, remote.as_ref(), move |m| drop(tx.send_blocking(m)))?;
-                        let Reply::Terms { terms } = client.call(Request::TermList)? else {
-                            return Err(t!("Unexpected reply from the daemon").into());
-                        };
-                        let Reply::Projects { projects } = client.call(Request::ProjectList)? else {
-                            return Err(t!("Unexpected reply from the daemon").into());
-                        };
-                        Ok::<_, String>((client, fast, terms, projects))
-                    })
-                    .await;
+                let started = apart(move || {
+                    let (old, _) = open_link(&paths, remote.as_ref(), |_| {})?;
+                    let replaced = !old.is_current() && renew(&paths, remote.as_ref(), &old);
+                    drop(old);
+                    if replaced {
+                        std::thread::sleep(Duration::from_millis(400));
+                    }
+                    let (client, fast) =
+                        open_link(&paths, remote.as_ref(), move |m| drop(tx.send_blocking(m)))?;
+                    let Reply::Terms { terms } = client.call(Request::TermList)? else {
+                        return Err(t!("Unexpected reply from the daemon").into());
+                    };
+                    let Reply::Projects { projects } = client.call(Request::ProjectList)? else {
+                        return Err(t!("Unexpected reply from the daemon").into());
+                    };
+                    Ok::<_, String>((client, fast, terms, projects))
+                })
+                .await;
                 let ready = this.update_in(cx, |this, window, cx| match started {
                     Ok((client, fast, terms, projects)) => {
                         if let Some(host) = this.host_mut(machine) {
@@ -116,6 +121,7 @@ impl Root {
                             host.link = Link::Lost(e);
                             host.failed += 1;
                         }
+                        this.went_down(machine, cx);
                         cx.notify();
                         false
                     }
@@ -127,9 +133,16 @@ impl Root {
                     Err(_) => return,
                 }
                 // Máy kia tắt thì thử thưa dần, tối đa nửa phút một lần.
-                let failed = this.update(cx, |this, _| this.host(machine).map_or(0, |h| h.failed));
-                let wait = 1u64 << failed.unwrap_or(0).min(5);
-                cx.background_executor().timer(Duration::from_secs(wait.min(30))).await;
+                let wait = this.update(cx, |this, cx| {
+                    let Some(host) = this.host_mut(machine) else { return lost::pause(0) };
+                    let wait = lost::pause(host.failed);
+                    if let Some(down) = &mut host.down {
+                        down.next = Some(Instant::now() + wait);
+                    }
+                    cx.notify();
+                    wait
+                });
+                cx.background_executor().timer(wait.unwrap_or_default()).await;
             }
         });
         if let Some(host) = self.host_mut(machine) {
@@ -149,8 +162,23 @@ impl Root {
         let Some(host) = self.host_mut(machine) else { return };
         let paired = host.remote.as_ref().is_some_and(|m| m.key().is_some());
         host.stale = !paired && !client.is_current();
-        host.outdated = paired && !client.is_current() && is_older(client.release(), crate::fresh::version());
-        host.link = Link::Ready(client);
+        host.outdated =
+            paired && !client.is_current() && is_older(&client.release(), crate::fresh::version());
+        // Các ô đang mở giữ kết nối cũ: đưa đường mới vào đó, để chúng dùng tiếp mà không phải dựng lại.
+        let again = host.kept.is_some();
+        let kept = match &host.kept {
+            Some(kept) => {
+                kept.adopt(&client);
+                kept.clone()
+            }
+            None => {
+                client.keep();
+                client
+            }
+        };
+        crate::serve::reach(machine, kept.clone());
+        host.kept = Some(kept.clone());
+        host.link = Link::Ready(kept);
         host.failed = 0;
         self.set_projects_of(machine, projects);
         if machine == 0 {
@@ -175,19 +203,13 @@ impl Root {
                 cx,
             );
         }
-        self.resumed.extend(self.views.keys().copied().filter(theirs));
-        self.views.retain(|id, _| !theirs(id));
-        self.chats.retain(|id, _| !theirs(id));
-        let here =
-            |id: &TermId| self.layout.extras.get(id).is_some_and(|(p, _)| machine_of_path(p) == machine);
-        // Các ô này giữ kết nối cũ: bỏ đi để dựng lại với kết nối mới.
-        self.extras.retain(|id, _| !here(id));
-        self.recent.retain(|id| !theirs(id));
+        if again {
+            self.rejoin(machine, window, cx);
+        }
+        self.came_back(machine, cx);
         if machine == 0 {
             windows::set_opening(0);
         }
-        // Cây thư mục cũng giữ kết nối cũ.
-        (self.tree, self.past) = (None, None);
         self.use_theme(window, cx);
         self.ask_usage(machine, window, cx);
         self.watch_volume(machine, window, cx);
@@ -199,11 +221,42 @@ impl Root {
         self.watch_loads(window, cx);
     }
 
+    /// Daemon coi đây là người mới: xin lại hình của những ô đang mở. Chỗ đang cuộn, chữ đang soạn vẫn y nguyên.
+    fn rejoin(&mut self, machine: u16, window: &mut Window, cx: &mut Context<Self>) {
+        let theirs = |id: &TermId| machine_of_term(*id) == machine;
+        let chats = |t: &TermInfo| t.chat.is_some();
+        // Không còn bên đó, hoặc đã đổi từ terminal sang chat: ô cũ hết dùng được.
+        let terms = &self.terms;
+        self.views.retain(|id, _| !theirs(id) || terms.get(id).is_some_and(|t| !chats(t)));
+        self.chats.retain(|id, _| !theirs(id) || terms.get(id).is_some_and(chats));
+        let views = &self.views;
+        self.recent.retain(|id| !theirs(id) || views.contains_key(id));
+        for (id, (view, _)) in self.views.iter().filter(|(id, _)| theirs(id)) {
+            let info = &self.terms[id];
+            let (size, exited) = ((info.cols, info.rows), !info.alive);
+            view.update(cx, |v, cx| v.rejoin(size, exited, cx));
+        }
+        for (_, (pane, _)) in self.chats.iter().filter(|(id, _)| theirs(id)) {
+            pane.update(cx, |p, cx| p.rejoin(cx));
+        }
+        for pane in self.web_panes(machine) {
+            pane.update(cx, |p, cx| p.rejoin(cx));
+        }
+        // Trang mở ở máy này mà đi nhờ cổng của máy kia: đường đưa cổng có thể đã chết theo.
+        let through = |(place, extra): &(PathBuf, crate::layout::Extra)| {
+            machine_of_path(place) == machine && extra.web_machine(place) != machine
+        };
+        let pages = self.layout.extras.iter().filter(|(id, e)| self.extras.contains_key(id) && through(e));
+        for id in pages.map(|(&id, _)| id).collect::<Vec<_>>() {
+            self.restore_port(id, machine, window, cx);
+        }
+    }
+
     /// Đo tín hiệu mỗi 3 giây, cho tới khi kết nối này đứt.
     fn measure(&mut self, machine: u16, cx: &mut Context<Self>) {
         let Some(client) = self.client_on(machine).map(Arc::downgrade) else { return };
         let key = self.host(machine).and_then(|h| h.remote.as_ref()?.key().map(str::to_owned));
-        cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             loop {
                 let Some(client) = client.upgrade() else { return };
                 let (tx, rx) = async_channel::unbounded();
@@ -213,9 +266,12 @@ impl Root {
                 client.call_then(hello, move |r| drop(tx.try_send(r.map(|_| Some(start.elapsed())))));
                 drop(client);
                 let timer = cx.background_executor().timer(Duration::from_secs(3));
+                let silent = cx.background_executor().timer(Duration::from_secs(3) + lost::SILENT);
                 let alarm = cx.background_spawn(async move {
                     timer.await;
                     let _ = late.try_send(Ok(None));
+                    silent.await;
+                    let _ = late.try_send(Err(String::new()));
                 });
                 let trip = loop {
                     match rx.recv().await {
@@ -228,6 +284,11 @@ impl Root {
                                     cx.notify();
                                 }
                             });
+                        }
+                        // Im quá lâu: gần như chắc là đường này đã chết mà chưa ai báo.
+                        Ok(Err(why)) if why.is_empty() => {
+                            let _ = this.update(cx, |this, _| this.drop_line(machine));
+                            return;
                         }
                         _ => return,
                     }
@@ -248,8 +309,10 @@ impl Root {
                 }
                 cx.background_executor().timer(Duration::from_secs(3)).await;
             }
-        })
-        .detach();
+        });
+        if let Some(host) = self.host_mut(machine) {
+            host._measure = Some(task);
+        }
     }
 
     /// Danh sách máy vừa sửa trong Cài đặt: nối máy mới, bỏ máy đã xoá.
@@ -271,6 +334,9 @@ impl Root {
             .collect();
         for id in &gone {
             self.forget_machine(*id);
+            if let Some(kept) = self.host(*id).and_then(|h| h.kept.as_ref()) {
+                kept.give_up();
+            }
         }
         self.hosts.retain(|h| !gone.contains(&h.id));
         self.projects.retain(|p| !gone.contains(&machine_of_project(&p.id)));
@@ -374,16 +440,6 @@ impl Root {
         .detach();
     }
 
-    /// Bấm "Thử lại": không chờ hết lượt hẹn.
-    pub(crate) fn retry(&mut self, machine: u16, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(host) = self.host_mut(machine) {
-            host.link = Link::Connecting;
-            host.failed = 0;
-        }
-        self.connect(machine, window, cx);
-        cx.notify();
-    }
-
     /// Mở web đang chạy ở cổng `port` ngay trong app. Trình duyệt chạy trên chính máy có cổng đó, nên `localhost` là
     /// đúng nó, không phải đưa cổng về đây.
     pub(crate) fn open_port(&mut self, machine: u16, port: u16, window: &mut Window, cx: &mut Context<Self>) {
@@ -452,7 +508,7 @@ impl Root {
             return then(self, Ok(ready.unwrap_or(port)), window, cx);
         };
         let paths = self.paths.clone();
-        let opening = cx.background_spawn(async move { Way::open(&paths, &remote, port) });
+        let opening = apart(move || Way::open(&paths, &remote, port));
         cx.spawn_in(window, async move |this, cx| {
             let opened = opening.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -469,6 +525,17 @@ impl Root {
         })
         .detach();
     }
+}
+
+/// Làm việc phải chờ mạng ở một luồng riêng. Luồng nền của app chỉ có vài cái: hai máy cùng không trả lời là kẹt hết,
+/// kéo theo cả đồng hồ đếm ngược.
+async fn apart<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let (tx, rx) = async_channel::bounded(1);
+    let made = std::thread::Builder::new().name("connect".into()).spawn(move || drop(tx.try_send(work())));
+    made.map_err(|e| e.to_string())?;
+    rx.recv().await.unwrap_or_else(|e| Err(e.to_string()))
 }
 
 /// Một đường nữa tới máy đó, để gửi thứ nặng mà phím đang gõ không phải đứng sau nó.

@@ -72,6 +72,9 @@ impl Root {
         }
         if agent.state == State::Running {
             self.calling.remove(&term.id);
+            if self.layout.notify {
+                crate::bell::ask();
+            }
             return;
         }
         let worth = match agent.state {
@@ -125,7 +128,7 @@ impl Root {
             let who = self.agent_in(term.id).map_or("Agent", |k| k.label());
             let (title, body) = (format!("{who} {what} · {place}"), agent.note.clone());
             let body = if body.is_empty() { self.term_name(term.id) } else { body };
-            cx.background_spawn(async move { launcher::notify(&title, &body) }).detach();
+            crate::bell::ring(term.id.to_string(), title, body, cx);
         }
     }
 }

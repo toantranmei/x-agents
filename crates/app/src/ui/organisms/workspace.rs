@@ -1,11 +1,14 @@
 //! Vùng làm việc: các ô terminal, màn chào khi chưa mở gì, và dòng báo tin.
 
+use crate::fresh::{self, State, Updates};
 use crate::layout::{Axis, Carried, Place, Side, Spot, Tree};
 use crate::root::carry::{Divider, nearest_side, outer_side};
 use crate::root::extras::is_extra;
 use crate::root::*;
 use crate::ui::atoms::*;
-use crate::ui::molecules::{Ghost, NoGhost, drop_mark, find_bar, grab_line, notice_card, pane_grip};
+use crate::ui::molecules::{
+    Ghost, NoGhost, coming_line, drop_mark, find_bar, grab_line, notice_card, pane_grip,
+};
 use crate::ui::tokens;
 use crate::ui::tokens::px;
 use gpui::{prelude::*, *};
@@ -196,7 +199,7 @@ impl Root {
                 div().flex_1().min_h_0().child(AnyView::from(v.clone()).cached(full))
             }))
             .when(!self.is_shown(id) && self.client_on(machine_of_term(id)).is_none(), |d| {
-                d.child(self.render_away(machine_of_term(id), cx))
+                d.child(self.render_away(machine_of_term(id)))
             })
             .when(dead, |d| d.child(note(t!("Finished. Press Enter to close.")).flex_none().px_2().py_1()));
         let find =
@@ -246,31 +249,17 @@ impl Root {
     }
 
     /// Ô của một máy chưa nối được: terminal vẫn chạy bên đó, chỉ là chưa thấy.
-    fn render_away(&self, machine: u16, cx: &mut Context<Self>) -> Div {
+    fn render_away(&self, machine: u16) -> Div {
         let Some(host) = self.host(machine).filter(|h| h.id != 0) else { return div() };
-        let (title, retry) = match &host.link {
-            Link::Lost(_) => (t!("Lost the connection to {}", host.name), true),
-            _ => (t!("Connecting to {}…", host.name), false),
+        // Mất kết nối thì đã có thẻ ở phía trên nói và có nút, ở đây chỉ cần yên tâm là không mất gì.
+        let text = match &host.link {
+            Link::Lost(_) => {
+                t!("The terminal is still running over there. It comes back as it was once reconnected.")
+                    .into()
+            }
+            _ => t!("Connecting to {}…", host.name),
         };
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_2()
-            .child(strong(title))
-            .child(
-                note(t!("The terminal is still running over there. It comes back as it was once \
-             reconnected."))
-                .text_xs(),
-            )
-            .when(retry, |d| {
-                d.child(
-                    button("noi-lai-o", t!("Reconnect now"), None)
-                        .on_click(cx.listener(move |this, _, window, cx| this.retry(machine, window, cx))),
-                )
-            })
+        div().size_full().flex().items_center().justify_center().child(note(text).text_xs())
     }
 
     fn render_find(&self, input: Entity<TextInput>, id: TermId, cx: &mut Context<Self>) -> Div {
@@ -294,6 +283,61 @@ impl Root {
             )
     }
 
+    /// Bản mới đã nằm sẵn trên máy: mời mở lại, ở góc dưới bên phải để không che chỗ đang làm.
+    pub(crate) fn render_fresh(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let updates = cx.global::<Updates>();
+        let State::Ready(version) = &updates.state else { return None };
+        if updates.put_off.as_ref() == Some(version) {
+            return None;
+        }
+        let page = fresh::page(version);
+        Some(
+            div()
+                .id("ban-moi-day")
+                .w(px(300.))
+                .p_3()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .map(floating)
+                .child(
+                    div()
+                        .flex()
+                        .gap_3()
+                        .child(logo(px(36.)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .child(strong(t!("Version {version} is ready")))
+                                .child(note(t!("Running terminals are kept")).text_xs()),
+                        )
+                        .child(
+                            quiet_icon_button("de-sau-ban-moi", icon::CLOSE)
+                                .on_click(|_, _, cx| fresh::put_off(cx)),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            button("co-gi-moi", t!("What's new"), None)
+                                .on_click(move |_, _, cx| cx.open_url(&page)),
+                        )
+                        .child(
+                            button("cap-nhat-ngay", t!("Restart to update"), Some(tokens::accent()))
+                                .flex_1()
+                                .on_click(|_, _, cx| fresh::restart(cx)),
+                        ),
+                ),
+        )
+    }
+
     pub(crate) fn render_notice(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         if let Link::Lost(why) = &self.hosts[0].link {
             return Some(notice_card(why.clone()));
@@ -304,13 +348,16 @@ impl Root {
                     this.notice = None;
                     cx.notify();
                 }));
-            return Some(notice_card(notice.text.clone()).child(close).on_hover(cx.listener(
-                |this, over: &bool, _, _| {
-                    if let Some(notice) = &mut this.notice {
-                        notice.held = *over;
-                    }
-                },
-            )));
+            return Some(
+                notice_card(notice.text.clone())
+                    .children(notice.far.map(|far| coming_line(Some(far)).w(px(130.)).flex_none()))
+                    .child(close)
+                    .on_hover(cx.listener(|this, over: &bool, _, _| {
+                        if let Some(notice) = &mut this.notice {
+                            notice.held = *over;
+                        }
+                    })),
+            );
         }
         let wants = |h: &&Host| (h.stale || h.outdated) && !h.later && h.client().is_some();
         self.hosts.iter().find(wants).map(|host| {

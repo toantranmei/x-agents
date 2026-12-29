@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak, mpsc};
 use std::time::{Duration, Instant};
 use x_agents_lang::t;
 
@@ -106,14 +106,25 @@ struct Pending {
     closed: bool,
 }
 
-pub struct Client {
+/// Một lần nối. Đứt thì bỏ, `Client` nhận đường khác.
+struct Line {
     writer: Mutex<BufWriter<Box<dyn Write + Send>>>,
     close: Box<dyn Fn() + Send + Sync>,
-    scope: Scope,
-    pending: Arc<Mutex<Pending>>,
+    pending: Mutex<Pending>,
     next: AtomicU64,
     build: OnceLock<String>,
     release: OnceLock<String>,
+}
+
+type Waiter = Box<dyn FnOnce() + Send>;
+
+/// Chỗ để hỏi daemon. Đứt mạng thì vẫn là nó, chỉ thay đường nối bên trong, nên ô nào đang giữ nó
+/// cũng dùng tiếp được mà không phải dựng lại.
+pub struct Client {
+    scope: Scope,
+    line: Mutex<Arc<Line>>,
+    /// Những ai đang chờ nối lại. `None` là đường này đứt thì thôi, không ai nối lại.
+    back: Mutex<Option<Vec<Waiter>>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -144,17 +155,16 @@ impl Client {
     ) -> io::Result<Arc<Self>> {
         let own = scope.clone();
         let far = !scope.is_local();
-        let client = Arc::new(Self {
+        let line = Arc::new(Line {
             writer: Mutex::new(BufWriter::new(Box::new(writer))),
             close: Box::new(close),
-            scope,
-            pending: Arc::default(),
+            pending: Mutex::default(),
             next: AtomicU64::new(1),
             build: OnceLock::new(),
             release: OnceLock::new(),
         });
-        let pending = client.pending.clone();
-        let me = Arc::downgrade(&client);
+        let me = Arc::downgrade(&line);
+        let client = Arc::new(Self { scope, line: Mutex::new(line), back: Mutex::new(None) });
         std::thread::Builder::new().name("read daemon".into()).spawn(move || {
             let mut input = Input::Plain(Box::new(reader));
             let (mut told, mut parts) = (0, HashMap::<u32, Vec<u8>>::new());
@@ -162,8 +172,8 @@ impl Client {
                 let total = input.total();
                 if total >= told + REPORT {
                     told = total;
-                    if let Some(client) = me.upgrade() {
-                        let _ = client.write(&Frame::Seen(total));
+                    if let Some(line) = me.upgrade() {
+                        let _ = line.write(&Frame::Seen(total));
                     }
                 }
                 let frame = match frame {
@@ -195,45 +205,89 @@ impl Client {
                                 input = input.packed();
                             }
                             own.reply(&mut reply);
-                            settle(&pending, id, Ok(reply));
+                            settle(&me, id, Ok(reply));
                         }
                         Ok(Message::Err { id, error }) => {
                             let old = error.contains("unknown variant");
                             let why = t!("The background process is still an old version and cannot \
                              do this yet. Please restart it.");
-                            settle(&pending, id, Err(if old { why.into() } else { error }));
+                            settle(&me, id, Err(if old { why.into() } else { error }));
                         }
                         Err(e) => eprintln!("Unexpected message from the daemon: {e}"),
                     },
                     Frame::Seen(_) | Frame::Part { .. } | Frame::Packed => {}
                 }
             }
-            let waiting = {
-                let mut p = lock(&pending);
-                p.closed = true;
-                std::mem::take(&mut p.waiting)
-            };
-            for answer in waiting.into_values() {
-                answer(Err(t!("Lost the connection to the daemon").into()));
+            if let Some(line) = me.upgrade() {
+                line.hang_up();
             }
             on_message(Incoming::Closed);
         })?;
         let hello = client.call(Request::Hello { version: proto::VERSION, far }).map_err(io::Error::other)?;
         if let Reply::Hello { build, release, .. } = hello {
-            let _ = client.build.set(build);
-            let _ = client.release.set(release);
+            let line = client.line();
+            let _ = line.build.set(build);
+            let _ = line.release.set(release);
         }
         Ok(client)
     }
 
+    fn line(&self) -> Arc<Line> {
+        lock(&self.line).clone()
+    }
+
+    /// Đứt thì sẽ có người nối lại, nên câu hỏi nào chờ được thì cứ chờ.
+    pub fn keep(&self) {
+        lock(&self.back).get_or_insert_default();
+    }
+
+    /// Thôi nối lại: ai đang chờ thì biết là không còn gì để chờ.
+    pub fn give_up(&self) {
+        drop(lock(&self.back).take());
+    }
+
+    /// Đường nối đã đứt, và chưa có đường mới.
+    pub fn is_lost(&self) -> bool {
+        lock(&self.line().pending).closed
+    }
+
+    /// Cắt đường đang có, khi nó không trả lời nữa mà cũng chưa chịu báo đứt.
+    pub fn cut(&self) {
+        let line = self.line();
+        line.hang_up();
+        (line.close)();
+    }
+
+    /// Dùng tiếp đường mà `new` vừa nối được.
+    pub fn adopt(&self, new: &Client) {
+        *lock(&self.line) = new.line();
+        let waiting = lock(&self.back).as_mut().map(std::mem::take).unwrap_or_default();
+        waiting.into_iter().for_each(|go| go());
+    }
+
+    /// Gọi `then` khi có đường nối. Đang nối thì gọi luôn; không ai nối lại nữa thì bỏ nó đi mà không gọi.
+    pub fn when_back(&self, then: impl FnOnce() + Send + 'static) {
+        {
+            let mut back = lock(&self.back);
+            // Hỏi khi đang giữ khoá này, để `adopt` không chen vào giữa.
+            if self.is_lost() {
+                if let Some(back) = back.as_mut() {
+                    back.push(Box::new(then));
+                }
+                return;
+            }
+        }
+        then();
+    }
+
     /// Daemon có cùng bản build với chương trình này không.
     pub fn is_current(&self) -> bool {
-        self.build.get().is_some_and(|b| b == crate::BUILD)
+        self.line().build.get().is_some_and(|b| b == crate::BUILD)
     }
 
     /// Số phiên bản daemon tự báo. Trống là bản 0.1.6 trở về trước.
-    pub fn release(&self) -> &str {
-        self.release.get().map_or("", String::as_str)
+    pub fn release(&self) -> String {
+        self.line().release.get().cloned().unwrap_or_default()
     }
 
     /// Bảo daemon đổi sang bản ở `exe`, rồi chờ tới khi bản đó trả lời. Terminal vẫn sống.
@@ -243,7 +297,7 @@ impl Client {
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(30) {
             let now = Self::connect(paths, |_| {}).ok();
-            if now.is_some_and(|c| c.build.get() == Some(&build)) {
+            if now.is_some_and(|c| c.line().build.get() == Some(&build)) {
                 return Ok(());
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -273,46 +327,72 @@ impl Client {
     /// Gửi, nhận trả lời trên luồng đọc.
     pub fn call_then(&self, mut request: Request, then: impl FnOnce(Result<Reply, String>) + Send + 'static) {
         self.scope.outgoing(&mut request);
-        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let line = self.line();
+        let id = line.next.fetch_add(1, Ordering::Relaxed);
         let body = match serde_json::to_vec(&Call { id, request }) {
             Ok(body) => body,
             Err(e) => return then(Err(e.to_string())),
         };
         {
-            let mut p = lock(&self.pending);
+            let mut p = lock(&line.pending);
             if p.closed {
                 drop(p);
                 return then(Err(t!("Lost the connection to the daemon").into()));
             }
             p.waiting.insert(id, Box::new(then));
         }
-        if let Err(e) = self.write(&Frame::Json(body)) {
-            settle(&self.pending, id, Err(t!("Could not send: {e}")));
+        if let Err(e) = line.write(&Frame::Json(body)) {
+            line.settle(id, Err(t!("Could not send: {e}")));
         }
     }
 
-    /// Gửi phím vào terminal.
+    /// Gửi phím vào terminal. Đang đứt thì bỏ: phím tới muộn cả phút sau là nguy hiểm.
     pub fn input(&self, term: TermId, bytes: Vec<u8>) -> io::Result<()> {
-        self.write(&Frame::Data(strip_term(term), bytes))
+        let line = self.line();
+        if lock(&line.pending).closed {
+            return Err(io::ErrorKind::NotConnected.into());
+        }
+        line.write(&Frame::Data(strip_term(term), bytes))
     }
+}
 
+impl Line {
     fn write(&self, frame: &Frame) -> io::Result<()> {
         let mut writer = lock(&self.writer);
         proto::write_frame(&mut *writer, frame)?;
         writer.flush()
     }
+
+    fn settle(&self, id: u64, result: Result<Reply, String>) {
+        let answer = lock(&self.pending).waiting.remove(&id);
+        if let Some(answer) = answer {
+            answer(result);
+        }
+    }
+
+    fn hang_up(&self) {
+        let waiting = {
+            let mut p = lock(&self.pending);
+            p.closed = true;
+            std::mem::take(&mut p.waiting)
+        };
+        for answer in waiting.into_values() {
+            answer(Err(t!("Lost the connection to the daemon").into()));
+        }
+    }
 }
 
-impl Drop for Client {
+impl Drop for Line {
     fn drop(&mut self) {
+        // Không ai còn dùng đường này: ai lỡ còn chờ thì phải được trả lời.
+        self.hang_up();
         (self.close)();
     }
 }
 
-fn settle(pending: &Mutex<Pending>, id: u64, result: Result<Reply, String>) {
-    let answer = lock(pending).waiting.remove(&id);
-    if let Some(answer) = answer {
-        answer(result);
+fn settle(line: &Weak<Line>, id: u64, result: Result<Reply, String>) {
+    if let Some(line) = line.upgrade() {
+        line.settle(id, result);
     }
 }
 
@@ -373,6 +453,58 @@ mod tests {
             self.1 += n;
             Ok(n)
         }
+    }
+
+    /// Một daemon giả chỉ biết chào.
+    fn greeter() -> (Arc<Client>, std::net::TcpStream) {
+        let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let near = std::net::TcpStream::connect(door.local_addr().unwrap()).unwrap();
+        let (far, _) = door.accept().unwrap();
+        let mut talk = far.try_clone().unwrap();
+        std::thread::spawn(move || {
+            while let Ok(Some(Frame::Json(body))) = proto::read_frame(&mut talk) {
+                let call: Call = serde_json::from_slice(&body).unwrap();
+                let reply = Reply::Hello {
+                    version: proto::VERSION,
+                    build: crate::BUILD.into(),
+                    release: String::new(),
+                    far: false,
+                    pid: 0,
+                };
+                let body = serde_json::to_vec(&Message::Ok { id: call.id, reply }).unwrap();
+                proto::write_frame(&mut talk, &Frame::Json(body)).unwrap();
+            }
+        });
+        let end = near.try_clone().unwrap();
+        let close = move || drop(end.shutdown(std::net::Shutdown::Both));
+        let client = Client::over(near.try_clone().unwrap(), near, close, Scope::default(), |_| {}).unwrap();
+        (client, far)
+    }
+
+    #[test]
+    fn a_client_goes_on_with_a_new_line() {
+        let hello = || Request::Hello { version: proto::VERSION, far: false };
+        let (client, _far) = greeter();
+        client.keep();
+        client.call(hello()).unwrap();
+        client.cut();
+        assert!(client.is_lost());
+        assert!(client.call(hello()).is_err());
+        assert!(client.input(1, b"rm".to_vec()).is_err());
+        let (tx, rx) = mpsc::channel();
+        client.when_back(move || tx.send(()).unwrap());
+        assert!(rx.try_recv().is_err());
+        let (new, _far) = greeter();
+        client.adopt(&new);
+        drop(new);
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        client.call(hello()).unwrap();
+        // Không ai nối lại nữa thì người chờ cũng phải biết.
+        let (tx, rx) = mpsc::channel::<()>();
+        client.cut();
+        client.when_back(move || tx.send(()).unwrap());
+        client.give_up();
+        assert!(rx.recv_timeout(Duration::from_secs(5)).is_err());
     }
 
     #[test]

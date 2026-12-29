@@ -48,6 +48,7 @@ pub(crate) mod jump;
 mod layout;
 mod links;
 pub(crate) mod loads;
+mod lost;
 mod machines;
 pub(crate) mod meet;
 mod menu;
@@ -63,6 +64,7 @@ pub(crate) mod windows;
 pub(crate) use attention::{News, news_tint};
 use carry::Column;
 use extras::ExtraView;
+pub(crate) use links::is_page;
 
 actions!(
     x_agents,
@@ -167,6 +169,13 @@ pub(crate) struct Host {
     pub later: bool,
     /// Số lần nối hỏng liên tiếp, để thử thưa dần.
     pub failed: u32,
+    /// Đang mất kết nối.
+    pub down: Option<lost::Down>,
+    _clock: Option<Task<()>>,
+    /// Đang đo tín hiệu của lần nối này.
+    _measure: Option<Task<()>>,
+    /// Các ô giữ cái này để hỏi daemon. Nối lại thì vẫn là nó.
+    kept: Option<Arc<Client>>,
     /// Bỏ đi thì vòng nối dừng.
     pub _loop: Option<Task<()>>,
 }
@@ -185,6 +194,10 @@ impl Host {
             signal: Signal::default(),
             later: false,
             failed: 0,
+            down: None,
+            _clock: None,
+            _measure: None,
+            kept: None,
             _loop: None,
         }
     }
@@ -230,8 +243,6 @@ pub struct Root {
     pub(crate) recent: Vec<TermId>,
     /// Những ô đang hiện ở lần đổi bố cục trước.
     pub(crate) on_screen: Vec<TermId>,
-    /// Terminal đang mở thì rớt mạng, giờ mở lại.
-    pub(crate) resumed: HashSet<TermId>,
     pub(crate) layout: Layout,
     pub(crate) saved: Layout,
     pub(crate) dialog: Option<Dialog>,
@@ -325,6 +336,9 @@ impl Root {
             {
                 cx.notify();
             }
+            if window.is_window_active() {
+                this.hurry(window, cx);
+            }
         });
         let appearance = cx.observe_window_appearance(window, |this, window, cx| this.use_theme(window, cx));
         // Cho số phút trong danh sách agent tự nhích; không có agent thì không vẽ gì.
@@ -368,7 +382,6 @@ impl Root {
             chats: HashMap::new(),
             recent: Vec::new(),
             on_screen: Vec::new(),
-            resumed: HashSet::new(),
             saved: layout.clone(),
             dialog: None,
             notice: None,
@@ -453,7 +466,9 @@ impl Root {
                 if let Some(host) = self.host_mut(machine) {
                     host.link = Link::Lost(t!("connection lost, reconnecting…").into());
                     host.signal.clear();
+                    host._measure = None;
                 }
+                self.went_down(machine, cx);
                 cx.notify();
                 return false;
             }
@@ -877,6 +892,10 @@ impl Render for Root {
                                 ),
                             })
                             .relative()
+                            .children(self.render_lost(cx))
+                            .children(self.render_fresh(cx).map(|card| {
+                                div().absolute().bottom(tokens::px(12.)).right(tokens::px(12.)).child(card)
+                            }))
                             .children(self.render_notice(cx).map(|card| {
                                 div()
                                     .absolute()

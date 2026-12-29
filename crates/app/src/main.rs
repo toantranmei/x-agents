@@ -4,6 +4,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod ask;
+mod bell;
 mod code;
 mod desk;
 mod diff;
@@ -19,6 +20,7 @@ mod markdown;
 mod pictures;
 mod plugins;
 mod root;
+mod serve;
 mod shortcuts;
 mod signal;
 mod syntax;
@@ -32,6 +34,9 @@ use ui::atoms::{icon, input};
 use x_agents_core::daemon;
 use x_agents_core::paths::Paths;
 use x_agents_lang::t;
+
+/// Biểu tượng của app, đủ màu.
+pub const LOGO: &[u8] = include_bytes!("../bieu-tuong/x-agents.png");
 
 x_agents_lang::watch!();
 
@@ -89,10 +94,12 @@ fn main() {
             }
         })
         .detach();
+        serve::start(&paths.home);
         if let Err(e) = root::windows::open(paths, None, cx) {
             eprintln!("{e}");
             return cx.quit();
         }
+        bell::start(cx);
         cx.activate(true);
     });
 }

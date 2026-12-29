@@ -31,6 +31,8 @@ pub struct Updates {
     /// Có gì trong bản mới.
     pub notes: String,
     pub auto: bool,
+    /// Bản mà người dùng đã đóng thẻ mời. Thanh trạng thái vẫn nhắc.
+    pub put_off: Option<String>,
 }
 
 impl Global for Updates {}
@@ -61,10 +63,16 @@ pub fn start(home: PathBuf, cx: &mut App) {
         state: State::Current(None),
         notes: String::new(),
         auto: true,
+        put_off: None,
         home: home.clone(),
     };
     own.auto = !own.off().exists();
     let released = own.is_released();
+    // Để xem thử thẻ mời trên bản tự dựng.
+    #[cfg(debug_assertions)]
+    if let Ok(version) = std::env::var("X_AGENTS_BAN_MOI") {
+        own.state = State::Ready(version);
+    }
     cx.set_global(own);
     // Tự tay đóng app cũng là bằng chứng nó chạy được.
     let quitting = home.clone();
@@ -109,6 +117,21 @@ pub fn start(home: PathBuf, cx: &mut App) {
 fn set(state: State, cx: &mut App) {
     cx.global_mut::<Updates>().state = state;
     cx.refresh_windows();
+}
+
+/// Đóng thẻ mời của bản đang chờ.
+pub fn put_off(cx: &mut App) {
+    let own = cx.global_mut::<Updates>();
+    if let State::Ready(version) = &own.state {
+        own.put_off = Some(version.clone());
+    }
+    cx.refresh_windows();
+}
+
+/// Trang kể bản này có gì mới.
+pub fn page(version: &str) -> String {
+    let place = x_agents_update::address().unwrap_or_default();
+    format!("https://github.com/{place}/releases/tag/v{version}")
 }
 
 pub fn set_auto(on: bool, cx: &mut App) {

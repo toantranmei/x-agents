@@ -1,6 +1,6 @@
 //! Ảnh trong terminal đã giải nén, dùng chung cho mọi ô. Thiếu ảnh thì xin phần chạy nền, hỏng thì tự xin lại.
 
-use crate::ask::read_file;
+use crate::ask::{paced, read_file};
 use gpui::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -17,7 +17,8 @@ const TRIES: u32 = 4;
 
 pub enum Look {
     Ready(Arc<RenderImage>),
-    Loading,
+    /// Đã về bao nhiêu trên cả thảy bao nhiêu byte.
+    Loading(Option<(u64, u64)>),
     Failed,
 }
 
@@ -29,6 +30,7 @@ struct Entry {
     busy: bool,
     tries: u32,
     used: Option<Instant>,
+    far: Option<(u64, u64)>,
 }
 
 impl Entry {
@@ -39,6 +41,22 @@ impl Entry {
 
 thread_local! {
     static ALL: RefCell<HashMap<PathBuf, Entry>> = RefCell::default();
+    /// Bản gốc, và bản nhỏ của nó đang vẽ trong terminal.
+    static SMALL: RefCell<HashMap<PathBuf, PathBuf>> = RefCell::default();
+}
+
+/// `whole` là bản gốc của `small`.
+pub fn is_whole_of(whole: &Path, small: &Path) {
+    SMALL.with_borrow_mut(|all| all.insert(whole.to_owned(), small.to_owned()));
+}
+
+/// Bản đang có sẵn của ảnh này, để hiện ngay trong lúc bản đủ còn đang tải.
+pub fn glimpse(file: &Path) -> Option<Arc<RenderImage>> {
+    let small = SMALL.with_borrow(|all| all.get(file).cloned());
+    ALL.with_borrow(|all| {
+        let known = |f: &Path| all.get(f).and_then(|e| e.image.clone());
+        known(file).or_else(|| small.and_then(|f| known(&f)))
+    })
 }
 
 /// Ảnh `file` để vẽ rộng `size` điểm ảnh thật. Gọi lúc đang vẽ; có ảnh rồi thì mọi cửa sổ tự vẽ lại.
@@ -55,7 +73,7 @@ pub fn get(file: &Path, size: (u32, u32), client: &Arc<Client>, cx: &mut App) ->
         let look = match &entry.image {
             Some(image) => Look::Ready(image.clone()),
             None if entry.tries >= TRIES => Look::Failed,
-            None => Look::Loading,
+            None => Look::Loading(entry.far),
         };
         (look, ask)
     });
@@ -81,7 +99,15 @@ pub fn is_broken(file: &Path) -> bool {
 
 fn fetch(file: PathBuf, size: (u32, u32), client: Arc<Client>, cx: &mut App) {
     cx.spawn(async move |cx| {
-        let read = read_file(&client, &file, None, MOST, |_, _| {}).await;
+        let tell = paced(|got, whole| {
+            let first = ALL.with_borrow_mut(|all| {
+                all.get_mut(&file).filter(|e| e.image.is_none()).map(|e| e.far = Some((got, whole)))
+            });
+            if first.is_some() && got < whole {
+                cx.update(|cx| cx.refresh_windows());
+            }
+        });
+        let read = read_file(&client, &file, None, MOST, tell).await;
         let image = match read {
             Ok(Some(whole)) => cx.background_spawn(async move { decode(&whole.bytes, size) }).await,
             _ => None,
@@ -89,6 +115,7 @@ fn fetch(file: PathBuf, size: (u32, u32), client: Arc<Client>, cx: &mut App) {
         let failed = image.is_none();
         let old = ALL.with_borrow_mut(|all| {
             let entry = all.entry(file).or_default();
+            entry.far = None;
             entry.tries = if failed { entry.tries + 1 } else { 0 };
             if failed {
                 return Vec::new();

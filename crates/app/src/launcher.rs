@@ -75,6 +75,10 @@ pub fn web_of(url: &str) -> Option<Web> {
         return None;
     }
     let port = port.map_or(Some(usual), |p| p.parse().ok())?;
+    // Trang xem trước do app này đưa ra, không phải cổng của dự án nào.
+    if crate::serve::is_own(port) {
+        return None;
+    }
     Some(Web { scheme, port, rest: rest.into() })
 }
 
@@ -232,59 +236,6 @@ pub fn thumbnail(path: &Path) -> Option<Vec<u8>> {
     let bytes = std::fs::read(&to).ok();
     let _ = std::fs::remove_dir_all(&dir);
     bytes
-}
-
-/// Windows chỉ hiện thông báo của app đã khai tên. Khai ở phần riêng của người dùng, không cần quyền gì.
-#[cfg(windows)]
-pub fn notify(title: &str, body: &str) {
-    use windows::Data::Xml::Dom::XmlDocument;
-    use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
-    use windows::core::{HSTRING, h};
-    let show = || -> windows::core::Result<()> {
-        let key = windows_registry::CURRENT_USER.create(r"Software\Classes\AppUserModelId\x-agents")?;
-        key.set_string("DisplayName", "x-agents")?;
-        if let Ok(exe) = std::env::current_exe() {
-            key.set_string("IconUri", exe.with_file_name("x-agents.png").to_string_lossy().as_ref())?;
-        }
-        let toast = XmlDocument::new()?;
-        toast.LoadXml(h!(
-            "<toast><visual><binding template='ToastGeneric'><text/><text/></binding></visual></toast>"
-        ))?;
-        let lines = toast.GetElementsByTagName(h!("text"))?;
-        for (at, text) in [title, body].into_iter().enumerate() {
-            lines.Item(at as u32)?.SetInnerText(&HSTRING::from(text))?;
-        }
-        let toast = ToastNotification::CreateToastNotification(&toast)?;
-        ToastNotificationManager::CreateToastNotifierWithId(h!("x-agents"))?.Show(&toast)
-    };
-    if let Err(why) = show() {
-        eprintln!("notification: {why}");
-    }
-}
-
-/// Thông báo của hệ điều hành. Không gửi được thì thôi, trong app vẫn có chấm báo.
-#[cfg(not(windows))]
-pub fn notify(title: &str, body: &str) {
-    let mut command = if cfg!(target_os = "macos") {
-        let mut c = Command::new("osascript");
-        // Nội dung đi qua tham số, không ghép vào mã, nên chữ gì cũng an toàn.
-        c.args([
-            "-e",
-            "on run argv",
-            "-e",
-            "display notification (item 2 of argv) with title (item 1 of argv)",
-        ]);
-        c.args(["-e", "end run", "--", title, body]);
-        c
-    } else {
-        let mut c = Command::new("notify-send");
-        c.args(["--app-name=x-agents", "--", title, body]);
-        c
-    };
-    command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
-    if let Ok(mut child) = command.stderr(std::process::Stdio::null()).spawn() {
-        std::thread::spawn(move || child.wait());
-    }
 }
 
 /// Như `ago`, cho trạng thái đang diễn ra: "mới", "5 phút".

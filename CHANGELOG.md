@@ -4,6 +4,37 @@ Notable changes to x-agents. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-29
+
+### Added
+
+- When the connection to another machine drops, everything on screen stays exactly as it was: terminals, the place you were reading, open files, chat drafts. A card says what happened, counts down to the next try and has *Reconnect now*.
+- *Preview the page* for HTML files, on this machine or a paired one, from a terminal link, the file tree or an open file. Styles, pictures and scripts next to the page load too.
+- The preview reloads by itself when the page, or a style, script or picture it uses, changes.
+- More files open inside x-agents, on this machine or a paired one: PDF (zoom, select and copy text, find, open with a password), CSV and TSV as a table, Jupyter notebooks, Mermaid diagrams (also inside Markdown), AVIF pictures, and video and audio through the browser plugin. Pictures and diagrams can be zoomed.
+- The new tab page lists the pages running in this project and on the same machine, the sites you visit often and your history.
+- When a new version is ready, a card in the corner says so, with a link to what's new and a button to restart into it. Closing the card keeps the reminder in the status bar.
+- Clicking a notification opens the agent it is about.
+- *Send a test notification* in Settings, with a hint when macOS has not allowed notifications.
+
+### Changed
+
+- The x-agents logo sits next to the name at the top left.
+- Files, pictures and pages from another machine open their tab at once and show how much has arrived: percent and size. A picture from the terminal shows right away while its original loads. Downloads show their progress too.
+- Files from another machine arrive faster on slow or distant connections, and one you just looked at opens again without loading.
+- The label of the machine you work on is down to its icon and delay, so tabs get more room. Hovering it draws the last minute as a chart and shows if the two machines talk directly or through a relay.
+- Reconnecting starts after a quarter of a second instead of a second, and right away when you come back to the app. A machine that goes silent is redialed after 12 seconds instead of waiting for the network to give up.
+
+### Fixed
+
+- Opening a file, page or picture side by side keeps the tab you were on at the left. It used to jump to another tab.
+- A terminal takes its new size at once when a pane opens next to it, instead of a moment later.
+- Opening a link no longer leaves an empty browser tab in front of the page.
+- Keys typed while disconnected are dropped instead of arriving much later.
+- Two unreachable machines no longer freeze the clocks and lists of the app.
+- Notifications now carry the x-agents name and icon on macOS, Windows and Linux. On macOS they used to show the Script Editor icon.
+- A browser that was left running and had to be closed by force no longer stops the next one from opening.
+
 ## [0.1.7] - 2026-12-29
 
 ### Added

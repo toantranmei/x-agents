@@ -29,6 +29,15 @@ pub fn read(path: &Path, from: u64, most: Option<u64>) -> Result<Vec<u8>, String
     Ok(out)
 }
 
+/// Báo lỗi khi `path` thật ra nằm ngoài `within`, ví dụ là một liên kết trỏ đi nơi khác.
+pub fn must_be_in(path: &Path, within: &Path) -> Result<(), String> {
+    let real = |p: &Path| p.canonicalize().map_err(|e| t!("Could not read {}: {e}", path.display()));
+    match real(path)?.starts_with(real(within)?) {
+        true => Ok(()),
+        false => Err(t!("{} is outside this project", path.display())),
+    }
+}
+
 /// File có mọi mẩu chữ của `query` trong đường dẫn; khớp ở tên file thì đứng trước.
 pub fn find(place: &Path, query: &str, limit: usize) -> Vec<PathBuf> {
     let words: Vec<String> = query.split_whitespace().map(crate::fold::fold).collect();
@@ -423,6 +432,20 @@ pub fn sweep_received(home: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_does_not_lead_out_of_the_project() {
+        let home = std::env::temp_dir().join(format!("xg-trong-{}", std::process::id()));
+        let place = home.join("web");
+        std::fs::create_dir_all(&place).unwrap();
+        std::fs::write(home.join("khoa"), "x").unwrap();
+        std::fs::write(place.join("a.html"), "x").unwrap();
+        std::os::unix::fs::symlink(home.join("khoa"), place.join("b.html")).unwrap();
+        assert!(must_be_in(&place.join("a.html"), &place).is_ok());
+        assert!(must_be_in(&place.join("b.html"), &place).is_err());
+        std::fs::remove_dir_all(home).unwrap();
+    }
 
     #[test]
     fn numbers_sort_by_value() {

@@ -6,6 +6,8 @@ pub(crate) struct Notice {
     pub text: String,
     until: Instant,
     pub held: bool,
+    /// Đang tải: đã về bao nhiêu trên cả thảy bao nhiêu byte.
+    pub far: Option<(u64, u64)>,
     _going: Task<()>,
 }
 
@@ -39,7 +41,16 @@ impl Root {
             }
         });
         let held = self.notice.as_ref().is_some_and(|n| n.held);
-        self.notice = Some(Notice { text, until, held, _going: going });
+        self.notice = Some(Notice { text, until, held, far: None, _going: going });
         cx.notify();
+    }
+
+    /// Báo tiến độ trong cùng một thẻ tin. Có tin khác đang hiện thì nhường nó; đã đóng thẻ thì thôi.
+    pub(crate) fn say_far(&mut self, text: &str, far: (u64, u64), cx: &mut Context<Self>) {
+        if let Some(notice) = self.notice.as_mut().filter(|n| n.text == text) {
+            notice.until = Instant::now() + Duration::from_secs(8);
+            notice.far = Some(far);
+            cx.notify();
+        }
     }
 }

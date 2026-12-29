@@ -1,7 +1,7 @@
 //! Biểu tượng nét mảnh vẽ riêng cho app, nhúng thẳng vào file chạy.
 
 use crate::ui::tokens::px;
-use gpui::{AssetSource, Hsla, Result, SharedString, Styled, Svg, svg};
+use gpui::{AssetSource, Hsla, Img, Pixels, Result, SharedString, Styled, Svg, img, svg};
 use std::borrow::Cow;
 
 macro_rules! icons {
@@ -78,6 +78,7 @@ icons! {
     EYE = "eye.svg", r#"<path d="M1.800 8S4 3.800 8 3.800 14.200 8 14.200 8 12 12.200 8 12.200 1.800 8 1.800 8z"/><circle cx="8" cy="8" r="1.900"/>"#;
     FOLDER_NEW = "folder-new.svg", r#"<path d="M1.8 12V4.6c0-.7.5-1.2 1.2-1.2h3l1.6 1.8H13c.7 0 1.2.5 1.2 1.2V12c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2zM8 7.300v3.600M6.200 9.100h3.600"/>"#;
     PAST = "past.svg", r#"<path d="M3.200 5.200A5.800 5.800 0 1 1 2.200 8.400M2.600 2.600v2.900h2.900M8 5v3.200l2.200 1.300"/>"#;
+    LOCK = "lock.svg", r#"<rect x="3.2" y="7" width="9.600" height="6.400" rx="1.400"/><path d="M5.300 7V5a2.700 2.700 0 0 1 5.400 0v2"/>"#;
     CLOCK = "clock.svg", r#"<circle cx="8" cy="8" r="5.8"/><path d="M8 4.700V8l2.300 1.500"/>"#;
     TRASH = "trash.svg", r#"<path d="M2.800 4.300h10.400M6.200 4.300V2.800h3.600v1.500M4.200 4.300l.6 8.200c0 .6.5 1 1.100 1h4.200c.6 0 1.100-.4 1.100-1l.6-8.200M6.800 7v3.700M9.200 7v3.700"/>"#;
     CLOUD = "cloud.svg", r#"<path d="M5.200 11.200H4.600a2.900 2.900 0 0 1-.3-5.800 3.900 3.900 0 0 1 7.500.7 2.600 2.600 0 0 1-.2 5.100h-.8M8 7.800v5.400M6 11.400l2 2 2-2"/>"#;
@@ -97,8 +98,21 @@ const BRANDS: &[(&str, &str)] = &[
 
 pub struct Icons;
 
+const LOGO: &str = "logo.svg";
+
+/// Dấu hiệu của x-agents, có màu riêng nên không đi theo màu chữ.
+pub fn logo(size: Pixels) -> Img {
+    img(LOGO).flex_none().size(size)
+}
+
 impl AssetSource for Icons {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if path == LOGO {
+            // Bỏ lề của biểu tượng app, và vẽ nhỏ thôi: để cỡ gốc 1024 thì tốn mười mấy MB cho một hình bé xíu.
+            let whole = include_str!("../../../bieu-tuong/x-agents.svg");
+            let small = r#"width="64" height="64" viewBox="100 100 824 824""#;
+            return Ok(Some(whole.replacen(r#"viewBox="0 0 1024 1024""#, small, 1).into_bytes().into()));
+        }
         Ok(ALL
             .iter()
             .chain(BRANDS)

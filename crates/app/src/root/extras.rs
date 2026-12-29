@@ -81,10 +81,22 @@ fn fresh_page() -> String {
     format!("W{:010x}", RandomState::new().hash_one(0) & 0xff_ffff_ffff)
 }
 
+/// Trang mà khung xem Chrome vừa mở, trong những trang chưa có tab: đúng địa chỉ là chắc nhất. Trang tự chuyển sang
+/// địa chỉ khác thì là trang mới nhất.
+fn own_tab<'a>(tabs: impl Iterator<Item = &'a WebTab>, url: &str) -> Option<&'a WebTab> {
+    let bare = |u: &str| u.split('#').next().unwrap_or(u).trim_end_matches('/').to_owned();
+    let tabs: Vec<_> = tabs.collect();
+    tabs.iter().rev().find(|t| bare(&t.url) == bare(url)).or(tabs.last()).copied()
+}
+
 fn page_name(tab: &WebTab) -> String {
     match (tab.title.as_str(), tab.url.as_str()) {
         ("", "" | "about:blank") => t!("New tab").into(),
-        ("", url) => url.split("://").last().unwrap_or(url).trim_end_matches('/').to_owned(),
+        // Phim, ảnh không có tên riêng, trình duyệt lấy luôn địa chỉ làm tên. Xem trước file thì gọi tên file.
+        (title, url) if title.is_empty() || url.ends_with(title) => match crate::serve::file_of(url) {
+            Some(file) => file.rsplit(['/', '\\']).next().unwrap_or(&file).to_owned(),
+            None => url.split("://").last().unwrap_or(url).trim_end_matches('/').to_owned(),
+        },
         (title, _) => title.to_owned(),
     }
 }
@@ -167,7 +179,13 @@ impl Root {
     }
 
     /// Đường đưa cổng về mất theo app, còn trang thì trình duyệt vẫn giữ: vừa hiện lại là nối lại đường cho nó.
-    fn restore_port(&mut self, id: TermId, machine: u16, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn restore_port(
+        &mut self,
+        id: TermId,
+        machine: u16,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(url) = self.layout.seen.get(&id).cloned() else { return };
         let Some(web) = crate::launcher::web_of(&url) else { return };
         let port = self.port_there(machine, web.port);
@@ -290,27 +308,63 @@ impl Root {
         self.closed.push(tabs::Closed::page(place, page));
     }
 
+    /// Lúc bấm mở thì chưa biết máy đó có trình duyệt thật, nên khung là khung xem Chrome. Giờ biết rồi: khung thành
+    /// tab của chính trang nó vừa mở, đừng để lại một tab trống bên cạnh.
+    fn become_pages(
+        &mut self,
+        machine: u16,
+        now: &WebState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let is_chrome = |e: &Extra| *e == Extra::Web || matches!(e, Extra::Page { id, .. } if id == CHROME);
+        let old = self.layout.extras.iter().filter(|(_, (p, e))| is_chrome(e) && e.web_machine(p) == machine);
+        let old: Vec<TermId> = old.map(|(&id, _)| id).collect();
+        let mut moved = false;
+        for id in old {
+            let pane = self.extras.get(&id).and_then(|(v, _)| match v {
+                ExtraView::Web(pane) => Some(pane.read(cx)),
+                _ => None,
+            });
+            let (wanted, opening) = pane.map_or((None, false), |p| (p.wanted(), p.is_opening()));
+            let free = |t: &&WebTab| {
+                self.layout.page(&t.id).is_none() && !CLOSING.with_borrow(|c| c.contains(&t.id))
+            };
+            let mine = wanted.as_deref().and_then(|url| own_tab(now.tabs.iter().filter(free), url));
+            let (page, again) = match mine {
+                Some(tab) => (tab.id.clone(), None),
+                // Trang còn đang mở lên: chờ tin sau, sẽ có nó.
+                None if opening => continue,
+                None => (fresh_page(), wanted),
+            };
+            if let Some((_, extra)) = self.layout.extras.get_mut(&id) {
+                let here = matches!(extra, Extra::Page { .. });
+                *extra = Extra::Page { id: page, here };
+            }
+            self.extras.remove(&id);
+            if let Some(url) = again {
+                self.ensure_extra(id, window, cx);
+                self.ensure_pane(id, |pane, cx| pane.open(url, cx), cx);
+            }
+            moved = true;
+        }
+        moved
+    }
+
     /// Khớp hàng tab với những trang đang mở: agent mở trang thì có thêm tab, trang tự đóng thì tab đi theo.
-    fn sync_pages(&mut self, machine: u16, was: &WebState, now: &WebState) -> bool {
+    fn sync_pages(
+        &mut self,
+        machine: u16,
+        was: &WebState,
+        now: &WebState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if now.frames.is_none() {
             return false;
         }
-        let mut moved = false;
         // Khung xem Chrome cũ thành tab web, giờ đã có trình duyệt thật.
-        for (place, extra) in self.layout.extras.values_mut() {
-            let chrome = *extra == Extra::Web || matches!(extra, Extra::Page { id, .. } if id == CHROME);
-            if chrome && extra.web_machine(place) == machine {
-                let here = matches!(extra, Extra::Page { .. });
-                *extra = Extra::Page { id: fresh_page(), here };
-                moved = true;
-            }
-        }
-        if moved {
-            let stale: Vec<_> =
-                self.extras.iter().filter(|(_, (v, _))| matches!(v, ExtraView::Web(_))).collect();
-            let stale: Vec<_> = stale.into_iter().map(|(&id, _)| id).collect();
-            stale.iter().for_each(|id| drop(self.extras.remove(id)));
-        }
+        let mut moved = self.become_pages(machine, now, window, cx);
         let there: HashSet<&String> = now.tabs.iter().map(|t| &t.id).collect();
         CLOSING.with_borrow_mut(|c| c.retain(|id| there.contains(id)));
         // Vừa mở lên thì chưa biết trang nào mất: trang trống không được nhớ lại, khung của nó sẽ tự xin.
@@ -362,7 +416,9 @@ impl Root {
                     FileEvent::Open(path) => {
                         this.show_extra(Extra::File { path: path.clone() }, window, cx);
                     }
+                    FileEvent::Preview(path) => this.preview(path, window, cx),
                     FileEvent::Say(text) => this.say(text.clone(), cx),
+                    FileEvent::Far(text, far) => this.say_far(text, *far, cx),
                     FileEvent::Menu(menu) => this.code_menu(&shown, menu, window, cx),
                 }));
                 ExtraView::File(view)
@@ -524,7 +580,7 @@ impl Root {
         })
     }
 
-    fn web_panes(&self, machine: u16) -> Vec<Entity<WebPane>> {
+    pub(super) fn web_panes(&self, machine: u16) -> Vec<Entity<WebPane>> {
         let mine = |id: &TermId| self.layout.extras.get(id).is_some_and(|(p, e)| e.web_machine(p) == machine);
         self.extras
             .iter()
@@ -564,7 +620,9 @@ impl Root {
         let tabs = if state.running { state.tabs.clone() } else { was.tabs.clone() };
         self.webs.insert(machine, WebState { tabs, ..state.clone() });
         // Bố cục là của chung các cửa sổ: một cửa sổ lo là đủ.
-        if windows::is_first(window.window_handle().window_id()) && self.sync_pages(machine, &was, &state) {
+        if windows::is_first(window.window_handle().window_id())
+            && self.sync_pages(machine, &was, &state, window, cx)
+        {
             self.changed(window, cx);
         }
         for pane in self.web_panes(machine) {
@@ -652,5 +710,20 @@ impl Root {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{WebTab, own_tab};
+
+    #[test]
+    fn a_chrome_pane_becomes_the_page_it_opened() {
+        let tab = |id: &str, url: &str| WebTab { id: id.into(), url: url.into(), ..WebTab::default() };
+        let tabs = [tab("a", "http://localhost:3000/"), tab("b", "https://example.com")];
+        let pick = |url| own_tab(tabs.iter(), url).map(|t| t.id.as_str());
+        assert_eq!(pick("http://localhost:3000#top"), Some("a"));
+        assert_eq!(pick("http://moved.test"), Some("b"));
+        assert_eq!(own_tab([].iter(), "http://x"), None);
     }
 }

@@ -6,7 +6,7 @@ use crate::root::disk::Tab;
 use crate::root::quota::span;
 use crate::root::*;
 use crate::ui::atoms::*;
-use crate::ui::molecules::{quota, signal_mark, status_item};
+use crate::ui::molecules::{quota, signal_card, signal_mark, status_item};
 use crate::ui::tokens;
 use crate::ui::tokens::px;
 use gpui::{prelude::*, *};
@@ -79,9 +79,10 @@ impl Root {
     }
 }
 
-/// Chỉ hiện khi có việc cho người dùng: đã cài xong và chờ mở lại.
+/// Đã cài xong và chờ mở lại, mà người dùng đã đóng thẻ mời.
 fn fresh_chip(updates: &Updates) -> Option<impl IntoElement> {
     let State::Ready(version) = &updates.state else { return None };
+    updates.put_off.as_ref().filter(|v| *v == version)?;
     let hint = t!("Running terminals are kept");
     Some(
         chip("ban-moi", t!("Reopen to use version {version}"), true)
@@ -105,7 +106,7 @@ fn host_state(host: &Host) -> Stateful<Div> {
                 .gap_1p5()
                 .child(host.name.clone())
                 .child(signal_mark(Some(&host.signal)));
-            (body, Some(host.signal.about(&host.name)))
+            return div().id("may").flex_none().child(body).tooltip(signal_card(&host.name, &host.signal));
         }
         Link::Connecting => (line(tokens::dim(), t!("{} · connecting", host.name)), None),
         Link::Lost(why) => (line(tokens::danger(), t!("{} · connection lost", host.name)), Some(why.clone())),

@@ -1,6 +1,5 @@
 //! Màn chào lần đầu mở app: agent, màu, cách báo, rồi dự án đầu tiên.
 
-use super::starter::logo;
 use crate::root::begin::{Step, install_line};
 use crate::root::*;
 use crate::ui::atoms::*;
@@ -95,7 +94,7 @@ impl Root {
                                     .flex_col()
                                     .items_center()
                                     .gap_2()
-                                    .child(logo(52.))
+                                    .child(logo(px(44.)))
                                     .child(strong(title).text_size(px(20.)))
                                     .child(note(about)),
                             )

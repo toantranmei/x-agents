@@ -832,6 +832,10 @@ impl Root {
                 })
                 .enabled(exists)
             })
+            .when(!dir && exists && is_page(&full), |m| {
+                let page = full.clone();
+                m.item(icon::GLOBE, t!("Preview the page"), move |this, w, cx| this.preview(&page, w, cx))
+            })
             .when(dir, |m| {
                 m.item(icon::TERMINAL, t!("Open a terminal here"), move |this, w, cx| {
                     let quoted = plain(&here).display().to_string().replace('\'', r"'\''");

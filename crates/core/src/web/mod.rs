@@ -140,6 +140,10 @@ pub enum Action {
     Suggest {
         text: String,
     },
+    /// Những trang vừa vào, mới nhất trước.
+    History {
+        most: u32,
+    },
     /// Xoá lịch sử, hoặc cả đăng nhập.
     Forget {
         history: bool,
@@ -456,6 +460,10 @@ fn clear(profile: &Path) {
             std::thread::sleep(Duration::from_millis(25));
         }
         if std::mem::replace(&mut force, true) {
+            // Bị giết ngang thì nó không kịp gỡ khoá của mình, và trình duyệt mới sẽ tưởng hồ sơ còn người dùng.
+            for lock in ["SingletonLock", "SingletonSocket", "SingletonCookie"] {
+                let _ = std::fs::remove_file(profile.join(lock));
+            }
             return;
         }
     }
@@ -1218,7 +1226,11 @@ impl Browser {
                 return text(self.describe(aim));
             }
             // Những việc không thuộc về trang nào.
-            Action::Tabs | Action::Suggest { .. } | Action::Forget { .. } | Action::File { .. }
+            Action::Tabs
+            | Action::Suggest { .. }
+            | Action::History { .. }
+            | Action::Forget { .. }
+            | Action::File { .. }
                 if self.is_own() =>
             {
                 return self.run_app(action, aim);
@@ -1420,7 +1432,7 @@ impl Browser {
             }
             Action::Stop => page.call("Page.stopLoading", json!({})).and_then(|_| text(String::new())),
             Action::HardReload => own("XAgents.hard", json!({})).and_then(|_| text(String::new())),
-            Action::File { .. } | Action::Suggest { .. } | Action::Forget { .. } => {
+            Action::File { .. } | Action::Suggest { .. } | Action::History { .. } | Action::Forget { .. } => {
                 Err(needs_plugin().into())
             }
             Action::CloseTab => {
@@ -1442,6 +1454,7 @@ impl Browser {
         let call = |method: &str, params: Value| self.pipe()?.call(None, method, params);
         Ok(Answer::Text(match action {
             Action::Suggest { text } => call("XAgents.suggest", json!({ "text": text }))?.to_string(),
+            Action::History { most } => call("XAgents.history", json!({ "most": most }))?.to_string(),
             Action::Forget { history, cookies } => {
                 call("XAgents.forget", json!({ "history": history, "cookies": cookies }))?;
                 "done".into()

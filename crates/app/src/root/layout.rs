@@ -135,8 +135,7 @@ impl Root {
         }
         let (size, exited, font) = ((info.cols, info.rows), !info.alive, self.layout.font_size);
         let place = self.place_for(info);
-        let resumed = self.resumed.remove(&id);
-        let view = cx.new(|cx| TermView::new((id, place, resumed), size, exited, font, client, window, cx));
+        let view = cx.new(|cx| TermView::new((id, place), size, exited, font, client, window, cx));
         let focus = view.read(cx).focus.clone();
         let subscriptions = [
             cx.on_focus(&focus, window, move |this, window, cx| {

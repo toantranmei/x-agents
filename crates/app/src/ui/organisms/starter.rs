@@ -10,18 +10,8 @@ use crate::ui::organisms::tab_menu::session_hint;
 use crate::ui::tokens;
 use crate::ui::tokens::px;
 use gpui::{prelude::*, *};
-use std::sync::{Arc, LazyLock};
 use x_agents_core::scope::{machine_of_path, plain};
 use x_agents_lang::t;
-
-/// Biểu tượng của app, đủ màu.
-pub fn logo(side: f32) -> Img {
-    static PICTURE: LazyLock<Arc<Image>> = LazyLock::new(|| {
-        let png = include_bytes!("../../../bieu-tuong/x-agents.png").to_vec();
-        Arc::new(Image::from_bytes(ImageFormat::Png, png))
-    });
-    img(PICTURE.clone()).size(px(side)).flex_none()
-}
 
 /// Tên, lời giải thích và hình của từng cách thêm dự án.
 fn add_words(start: &Start) -> (&'static str, &'static str, &'static str) {
@@ -90,7 +80,7 @@ impl Root {
             .flex_col()
             .items_center()
             .gap_4()
-            .child(logo(64.))
+            .child(logo(px(54.)))
             .child(
                 div()
                     .flex()

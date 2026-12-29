@@ -21,7 +21,9 @@ alacritty_terminal.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 async-channel = "2"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 base64 = "0.22"
+x-agents-view = { path = "../view" }
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "tiff", "webp"] }
 pulldown-cmark = { version = "0.13", default-features = false }
 # Bộ phân tích cú pháp và luật tô màu của từng ngôn ngữ, đúng bộ mà Zed, Neovim, Helix dùng.
@@ -52,16 +54,22 @@ gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features =
 # Giải nén hình của máy ở nhà: macOS dùng phần cứng có sẵn, chỗ khác dùng CPU.
 [target.'cfg(target_os = "macos")'.dependencies]
 cpal = "0.18"
+block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSResponder", "NSView", "objc2-core-foundation", "objc2-quartz-core"] }
 objc2-core-foundation = "0.3"
 objc2-core-media = "0.3"
 objc2-core-video = { version = "0.3", features = ["objc2-io-surface"] }
 # Chỉ để bật phần `objc2-core-video` cần.
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSError", "NSString"] }
 objc2-io-surface = "0.3"
 objc2-quartz-core = "0.3"
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNNotificationSettings", "UNUserNotificationCenter"] }
 objc2-video-toolbox = "0.3"
 raw-window-handle = "0.6"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+notify-rust = "4"
 
 [target.'cfg(windows)'.dependencies]
 may-nha = { path = "../may-nha" }

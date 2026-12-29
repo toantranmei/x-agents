@@ -175,6 +175,13 @@ async fn ask(visitor: &Visitor, id: EndpointId, what: &[u8]) -> Res<(SendStream,
     })
 }
 
+/// Bỏ đường đang có tới máy này: nó im đã lâu, lần hỏi sau phải mở đường mới chứ đừng chờ nó thêm.
+pub fn hang_up(peer: &str) {
+    if let Ok(id) = id_of(peer) {
+        lines().iter().filter(|((_, to), _)| *to == id).for_each(|(_, line)| line.close(0u32.into(), b""));
+    }
+}
+
 /// Đang nối thẳng tới máy này, hay qua trạm trung gian. `None` khi chưa có đường nào.
 pub fn is_direct(peer: &str) -> Option<bool> {
     let id = id_of(peer).ok()?;

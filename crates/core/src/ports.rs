@@ -47,6 +47,28 @@ pub fn is_agent(program: &str) -> bool {
         || ["claude", "codex", "cursor", "cursor-agent", "gemini", "opencode"].contains(&name.as_str())
 }
 
+/// Kho dữ liệu, máy ảo, công cụ nền: không phải trang web, và gửi câu hỏi lạ tới thì chúng ghi lỗi hoặc treo.
+fn is_not_web(program: &str) -> bool {
+    let name = program.strip_suffix(".exe").unwrap_or(program).to_lowercase();
+    const NOT: [&str; 14] = [
+        "postgres",
+        "mysqld",
+        "mariadbd",
+        "redis-server",
+        "mongod",
+        "memcached",
+        "sshd",
+        "adb",
+        "qemu",
+        "rapportd",
+        "controlce",
+        "svchost",
+        "beam.smp",
+        "gpg-agent",
+    ];
+    NOT.iter().any(|n| name.starts_with(n))
+}
+
 /// Cổng này có trả lời như một trang web không, và tên trang. Nối được mà chưa kịp trả lời thì vẫn tính: máy chủ
 /// phát triển hay phải dựng trang trước đã.
 fn page(port: u16) -> Option<String> {
@@ -110,11 +132,13 @@ fn only_web(open: &mut Vec<Open>) -> BTreeMap<u16, String> {
 /// Trang web đang chạy của chính người dùng này; thứ chạy từ `place` đứng đầu.
 pub fn list(place: &Path) -> Vec<Port> {
     let mut all: BTreeMap<u16, Port> = BTreeMap::new();
-    let open = open_ports(None).into_iter().filter(|o| !is_agent(&o.program));
+    let open = open_ports(None).into_iter().filter(|o| !is_agent(&o.program) && !is_not_web(&o.program));
     let (mut open, far): (Vec<Open>, Vec<Open>) =
         open.partition(|o| o.cwd.as_ref().is_some_and(|c| c.starts_with(place)));
+    // Của dự án này đứng trước, vì mỗi lần chỉ hỏi được ngần ấy cổng.
+    open.extend(far);
     let names = only_web(&mut open);
-    for Open { port, program, cwd, .. } in open.into_iter().chain(far) {
+    for Open { port, program, cwd, .. } in open {
         let here = cwd.is_some_and(|c| c.starts_with(place));
         let slot = all.entry(port).or_insert_with(|| Port {
             port,

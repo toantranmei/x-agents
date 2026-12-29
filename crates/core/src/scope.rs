@@ -200,7 +200,10 @@ impl Request {
             | CommitLook { place, .. }
             | CommitDiff { place, .. }
             | BranchSwitch { place, .. } => path(place),
-            FileRead { path: p, .. } => path(p),
+            FileRead { path: p, within, .. } => {
+                path(p);
+                within.iter_mut().for_each(path);
+            }
             PictureWhole { term: id, file } => {
                 term(id);
                 path(file);

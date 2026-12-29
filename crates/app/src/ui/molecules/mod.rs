@@ -4,6 +4,7 @@
 mod agent_row;
 mod bar;
 mod change_mark;
+mod coming;
 mod drag;
 mod field;
 mod find;
@@ -26,6 +27,7 @@ mod tree_row;
 pub use agent_row::{AgentLine, agent_children, agent_row, more_children, state_mark, state_word};
 pub use bar::{notice_card, status_item};
 pub use change_mark::change_mark;
+pub use coming::{coming_card, coming_line, so_far};
 pub use drag::{Ghost, NoGhost, drop_mark, grab_line, pane_grip};
 pub use field::{field, search_box};
 pub use find::find_bar;
@@ -38,7 +40,7 @@ pub use prose::{CodeInks, Prose, Touch, part, unpart};
 pub use quota::{Span, quota, quota_line};
 pub use row::{choice_row, menu_row};
 pub use setting::{pair_row, segmented, setting_group, setting_line, setting_row, titled};
-pub use signal::signal_mark;
+pub use signal::{signal_card, signal_mark};
 pub use size_row::{size_row, usage_bar};
 pub use tab::tab_item;
 pub use talk::{

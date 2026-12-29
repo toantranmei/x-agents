@@ -285,6 +285,9 @@ pub enum Request {
         /// Đọc nhiều nhất chừng này mỗi lần.
         #[serde(default)]
         most: Option<u64>,
+        /// Chỉ đọc khi file thật sự nằm trong thư mục này, kể cả khi đi qua liên kết.
+        #[serde(default)]
+        within: Option<PathBuf>,
     },
     FileFind {
         place: PathBuf,
@@ -560,6 +563,39 @@ pub enum Message {
     Ok { id: u64, reply: Reply },
     Err { id: u64, error: String },
     Event { event: Event },
+}
+
+impl Request {
+    /// Chỉ hỏi, không đổi gì: hỏi lại lần nữa cũng không sao. Đứt mạng giữa chừng thì cứ chờ rồi hỏi lại.
+    pub fn is_look(&self) -> bool {
+        use Request::*;
+        matches!(
+            self,
+            TermText { .. }
+                | AgentSessions { .. }
+                | Changes { .. }
+                | Diff { .. }
+                | RemoteLook { .. }
+                | FileRead { .. }
+                | FileFind { .. }
+                | FileSpot { .. }
+                | PictureWhole { .. }
+                | TextFind { .. }
+                | Log { .. }
+                | CommitLook { .. }
+                | CommitDiff { .. }
+                | WebStateGet
+                | Ports { .. }
+                | ProjectList
+                | AgentsFind
+                | Folders { .. }
+                | BranchList { .. }
+                | WorktreeCheck { .. }
+                | DirList { .. }
+                | WorktreeWeigh { .. }
+                | DiskLook { .. }
+        )
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

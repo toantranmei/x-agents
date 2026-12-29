@@ -155,6 +155,14 @@ impl Tree {
         }
     }
 
+    /// Lá nằm ngay bên phải lá này; bên đó còn chia trên dưới thì lấy cái trên cùng.
+    fn right_of(&self, leaf: u64) -> Option<u64> {
+        let Tree::Split { axis, items, .. } = self else { return None };
+        let at = items.iter().position(|i| i.terms().contains(&leaf))?;
+        let next = items.get(at + 1).filter(|_| *axis == Axis::Row);
+        items[at].right_of(leaf).or_else(|| next?.terms().first().copied())
+    }
+
     /// Lá này chạm những mép nào của cả cây: trên, trái, phải.
     pub fn edges(&self, leaf: u64) -> Option<Edges> {
         match self {
@@ -506,6 +514,26 @@ impl Place {
             group.active = group.active.saturating_sub(1);
         }
         Some(tab)
+    }
+
+    /// `new` vừa mở lên từ tab `from`: đưa nó sang bên phải, còn bên này vẫn là tab đang xem lúc nãy.
+    fn put_beside(&mut self, new: TermId, from: TermId) -> bool {
+        let (Some((home, _)), Some((now, _))) = (self.find(from), self.find(new)) else { return false };
+        // Đã mở sẵn ở nhóm khác từ trước thì để yên đó.
+        if now != home {
+            return false;
+        }
+        let spot = match self.area.right_of(home) {
+            Some(group) => Spot::Body { group },
+            None => Spot::Edge { group: home, side: Side::Right },
+        };
+        if !self.drop_at(Carried::Tab(new), spot) {
+            return false;
+        }
+        if let Some((group, index)) = self.find(from) {
+            self.groups.get_mut(&group).expect("just seen").active = index;
+        }
+        true
     }
 
     fn drop_at(&mut self, what: Carried, spot: Spot) -> bool {
@@ -930,6 +958,11 @@ impl Layout {
         self.current_mut().is_some_and(|p| p.drop_at(what, spot))
     }
 
+    /// Đưa ô vừa mở sang bên phải ô `from`.
+    pub fn put_beside(&mut self, new: TermId, from: TermId) -> bool {
+        self.current_mut().is_some_and(|p| p.put_beside(new, from))
+    }
+
     pub fn current_tab_mut(&mut self) -> Option<&mut Tab> {
         let group = self.current_mut()?.group_mut();
         group.tabs.get_mut(group.active)
@@ -1185,6 +1218,34 @@ mod tests {
         assert!(l.split(2, Axis::Row, 4));
         assert!(l.split(3, Axis::Column, 5));
         l
+    }
+
+    #[test]
+    fn opening_beside_keeps_the_tab_you_were_on() {
+        let mut p = Place::default();
+        for id in [1, 2, 3] {
+            p.take_in(Tab::of(id));
+        }
+        p.reveal(1);
+        // Mở file thì nó thành tab cuối và được chọn, rồi mới sang bên phải.
+        p.take_in(Tab::of(9));
+        assert!(p.put_beside(9, 1));
+        assert_eq!(p.shown(), [1, 9]);
+        assert_eq!(p.tab().unwrap().focus, 9);
+        // Lần sau thì vào chung ô bên phải đã có, không chia thêm.
+        p.reveal(2);
+        p.take_in(Tab::of(10));
+        assert!(p.put_beside(10, 2));
+        assert_eq!(p.shown(), [2, 10]);
+        assert_eq!(p.area.terms().len(), 2);
+        // Đang đứng ở ô bên phải thì bên phải nó là ô mới.
+        p.take_in(Tab::of(11));
+        assert!(p.put_beside(11, 10));
+        assert_eq!(p.shown(), [2, 10, 11]);
+        // Nội dung đã mở sẵn ở ô khác thì chỉ chuyển tới nó.
+        p.reveal(11);
+        assert!(!p.put_beside(11, 2));
+        assert_eq!(p.shown(), [2, 10, 11]);
     }
 
     #[test]

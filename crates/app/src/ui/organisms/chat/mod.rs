@@ -194,10 +194,15 @@ impl ChatPane {
         .detach();
     }
 
+    /// Vừa nối lại: xin lại cuộc chat. Chữ đang soạn không đụng tới.
+    pub fn rejoin(&mut self, cx: &mut Context<Self>) {
+        self.act(Act::Watch, cx);
+    }
+
     // ── Tin từ daemon ──
 
     pub fn receive(&mut self, changes: Vec<Change>, cx: &mut Context<Self>) {
-        let mut touched = Vec::new();
+        let (mut touched, mut stood) = (Vec::new(), None);
         for change in changes {
             let id = match &change {
                 Change::Item(item) => Some(item.id),
@@ -206,6 +211,12 @@ impl ChatPane {
             };
             match self.copy.apply(change) {
                 Touched::All => {
+                    // Đang đọc phần trên thì sau khi tải lại vẫn đứng đó. Đếm từ dưới lên vì phần cũ có thể tải ít đi.
+                    if !self.list.is_following_tail() && self.list.is_scrolled_to_end() == Some(false) {
+                        let top = self.list.logical_scroll_top();
+                        stood =
+                            Some((self.rows.len() - top.item_ix.min(self.rows.len()), top.offset_in_item));
+                    }
                     self.ready.clear();
                     self.rows.clear();
                     self.list.reset(0);
@@ -225,6 +236,10 @@ impl ChatPane {
             self.area.update(cx, |a, cx| a.set(&text, cx));
         }
         self.lay_out(&touched);
+        if let Some((below, offset_in_item)) = stood.filter(|(below, _)| *below <= self.rows.len()) {
+            self.list.pause_following_tail();
+            self.list.scroll_to(ListOffset { item_ix: self.rows.len() - below, offset_in_item });
+        }
         self.follow_ask(cx);
         self.tick(cx);
         self.hint(cx);

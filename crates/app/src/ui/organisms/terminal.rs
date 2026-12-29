@@ -75,10 +75,12 @@ pub struct TermView {
     asked: Option<Fit>,
     /// Khung còn đang đổi cỡ: đợi nó đứng yên rồi mới xin.
     settling: Option<Fit>,
+    /// Lần cuối thấy khung đổi cỡ.
+    moved: Option<Instant>,
     /// Vừa giành cỡ, đang đợi daemon đổi.
     claiming: Option<Instant>,
-    /// Mở lại sau khi rớt mạng: không giành cỡ của người đang dùng ở máy khác.
-    resumed: bool,
+    /// Vừa nối lại: màn hình mới đang tải về đây, trong lúc đó vẫn hiện màn hình cũ.
+    coming: Option<Coming>,
     /// Chữ bộ gõ đang ghép, chưa gửi đi.
     marked: String,
     exited: bool,
@@ -107,6 +109,13 @@ pub struct TermView {
     /// Ảnh của những ô đánh dấu, theo số ảnh và chỗ đặt.
     pictures: HashMap<(u32, u32), Picture>,
     _subscriptions: Vec<Subscription>,
+}
+
+struct Coming {
+    screen: Screen,
+    /// Đã có chữ nào tới chưa.
+    fed: bool,
+    _wait: Task<()>,
 }
 
 /// Đã bấm xuống một liên kết. Thả ra tại chỗ là mở nó; kéo đi thì là bôi chữ, hoặc là việc của chương trình bên trong.
@@ -150,7 +159,7 @@ fn mods(m: &Modifiers) -> keys::Mods {
 
 impl TermView {
     pub fn new(
-        (id, place, resumed): (TermId, PathBuf, bool),
+        (id, place): (TermId, PathBuf),
         grid: (u16, u16),
         exited: bool,
         font_size: f32,
@@ -176,8 +185,9 @@ impl TermView {
             font_size,
             asked: None,
             settling: None,
+            moved: None,
             claiming: None,
-            resumed,
+            coming: None,
             marked: String::new(),
             exited,
             reported_focus: false,
@@ -202,6 +212,11 @@ impl TermView {
     }
 
     pub fn feed(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
+        if let Some(coming) = &mut self.coming {
+            coming.screen.feed(bytes);
+            coming.fed = true;
+            return;
+        }
         // Câu trả lời cho chương trình do daemon lo, ở đây chỉ cần hình.
         self.screen.feed(bytes);
         self.stale = true;
@@ -234,7 +249,63 @@ impl TermView {
         left.map(|(mark, r, c)| (mark, mark.id, r, c))
     }
 
+    /// Vừa nối lại: daemon coi đây là người mới, nên xin lại cả màn hình. Tải xong mới thay, và vẫn đứng ở chỗ đang đọc.
+    pub fn rejoin(&mut self, (cols, rows): (u16, u16), exited: bool, cx: &mut Context<Self>) {
+        self.exited = exited;
+        let (tx, rx) = async_channel::bounded(1);
+        self.client.call_then(Request::TermAttach { term: self.id }, move |r| {
+            let _ = tx.try_send(r.is_ok());
+        });
+        let wait = cx.spawn(async move |this, cx| {
+            if rx.recv().await != Ok(true) {
+                return;
+            }
+            // Câu trả lời đi đường tắt, nên chữ có thể còn nằm trong hàng chờ của cửa sổ.
+            for _ in 0..40 {
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+                let done = this.update(cx, |this, cx| {
+                    let fed = this.coming.as_ref().is_some_and(|c| c.fed);
+                    if fed {
+                        this.arrived(cx);
+                    }
+                    fed
+                });
+                if !matches!(done, Ok(false)) {
+                    return;
+                }
+            }
+            let _ = this.update(cx, |this, cx| this.arrived(cx));
+        });
+        let screen = Screen::new(GridSize::new(cols, rows), HISTORY);
+        self.coming = Some(Coming { screen, fed: false, _wait: wait });
+        // Không giành cỡ: trong lúc đứt có thể đã có người dùng ở máy khác.
+        if let Some(fit) = self.asked {
+            self.ask(fit, false, cx);
+        }
+    }
+
+    fn arrived(&mut self, cx: &mut Context<Self>) {
+        let Some(coming) = self.coming.take() else { return };
+        // Đang đọc phần trên thì đứng ở đúng dòng đó: trong lúc đứt có thêm chữ mới, nên đếm từ dòng đầu chứ
+        // đừng đếm từ cuối.
+        let old = self.screen.term().grid();
+        let (up, above) = (old.display_offset(), old.history_size() - old.display_offset());
+        self.screen = coming.screen;
+        let far = self.screen.term().grid().history_size().saturating_sub(above);
+        if up > 0 {
+            self.screen.term_mut().scroll_display(Scroll::Delta(far as i32));
+        }
+        self.stale = true;
+        self.guess.clear();
+        self.note_elsewhere(cx);
+        cx.notify();
+    }
+
     pub fn reset(&mut self, cols: u16, rows: u16, cx: &mut Context<Self>) {
+        if let Some(coming) = &mut self.coming {
+            coming.screen = Screen::new(GridSize::new(cols, rows), HISTORY);
+            return;
+        }
         self.screen = Screen::new(GridSize::new(cols, rows), HISTORY);
         self.stale = true;
         self.guess.clear();
@@ -242,6 +313,9 @@ impl TermView {
     }
 
     pub fn resized(&mut self, cols: u16, rows: u16, cx: &mut Context<Self>) {
+        if let Some(coming) = &mut self.coming {
+            return coming.screen.resize(GridSize::new(cols, rows));
+        }
         if self.screen.size() != GridSize::new(cols, rows) {
             self.screen.resize(GridSize::new(cols, rows));
             self.stale = true;
@@ -274,11 +348,13 @@ impl TermView {
 
     /// Xin cỡ vừa khung. `claim`: người dùng đang ở đây, nên giành cỡ dù cửa sổ khác đang giữ.
     fn ask(&mut self, (fit, cell): Fit, claim: bool, cx: &mut Context<Self>) {
+        let own = self.asked.is_some_and(|(had, _)| had == self.screen.size());
         (self.asked, self.settling) = (Some((fit, cell)), None);
         let (cols, rows) = (fit.cols, fit.rows);
         let request = Request::TermResize { term: self.id, cols, rows, cell: Some(cell), claim };
         self.client.call_then(request, |_| {});
-        if claim && self.screen.size() != fit {
+        // Đang giữ cỡ mà khung đổi thì cỡ mới sắp tới: đợi, chứ đừng coi như của cửa sổ khác mà thu chữ lại.
+        if (claim || own) && self.screen.size() != fit {
             self.claiming = Some(Instant::now());
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(CLAIM_WITHIN).await;
@@ -309,12 +385,17 @@ impl TermView {
             return;
         }
         if self.asked.is_none() {
-            let claim = active && !self.resumed;
-            return self.ask(fit, claim, cx);
+            return self.ask(fit, active, cx);
         }
         // Đang bôi chọn mà chữ chạy sang dòng khác thì hỏng vùng chọn.
         if self.settling == Some(fit) || self.selecting {
             return;
+        }
+        // Khung đang yên mà đổi cỡ thì thường là chia ô, đổi một lần rồi thôi: xin ngay. Đổi liên tiếp là đang kéo mép
+        // cửa sổ, khi đó mới đợi, kẻo agent vẽ lại cả chục lần.
+        let calm = self.moved.replace(Instant::now()).is_none_or(|at| at.elapsed() > STILL * 3);
+        if calm {
+            return self.ask(fit, active, cx);
         }
         self.settling = Some(fit);
         cx.spawn(async move |this, cx| {
@@ -390,6 +471,10 @@ impl TermView {
     fn typed(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
         if self.exited {
             return cx.emit(TermEvent::Dismiss);
+        }
+        // Đang đứt thì phím không tới được đâu: đứng yên, thẻ phía trên đã nói rồi.
+        if self.client.is_lost() {
+            return;
         }
         // Gõ ở máy nào thì terminal vừa khung máy đó.
         self.fit_here(cx);
@@ -1564,9 +1649,9 @@ impl Element for TermElement {
             underline: None,
             strikethrough: None,
         };
-        let say = |text: &'static str| {
+        let say = |text: SharedString| {
             let run = TextRun { len: text.len(), ..small.clone() };
-            text_system.shape_line(text.into(), font_size, &[run], None)
+            text_system.shape_line(text, font_size, &[run], None)
         };
         let pictures = all
             .iter()
@@ -1586,8 +1671,11 @@ impl Element for TermElement {
                     Look::Ready(image) => {
                         return Shot { clip, whole, image: Some(image), said: None };
                     }
-                    Look::Loading => t!("Loading the picture…"),
-                    Look::Failed => t!("The picture did not load. Click to try again."),
+                    Look::Loading(None) => t!("Loading the picture…").into(),
+                    Look::Loading(Some((got, whole))) => {
+                        t!("Loading {}", crate::ui::molecules::so_far(got, whole)).into()
+                    }
+                    Look::Failed => t!("The picture did not load. Click to try again.").into(),
                 };
                 Shot { clip, whole, image: None, said: (p.top == 0).then(|| say(said)) }
             })

@@ -5,7 +5,7 @@ use crate::root::*;
 use crate::ui::atoms::*;
 use crate::ui::molecules::{
     AgentLine, Ghost, Look, agent_children, agent_row, machine_header, more_children, nav_row, place_card,
-    project_header, search_box, signal_mark, state_mark, state_word,
+    project_header, search_box, signal_card, signal_mark, state_mark, state_word,
 };
 use crate::ui::organisms::dialog::Kind;
 use crate::ui::organisms::tab_strip::extra_icon;
@@ -118,6 +118,7 @@ impl Root {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .child(logo(px(18.)))
                     .child(strong("x-agents"))
                     .child(self.sidebar_button(cx))
                     .child(self.grip("nam-trai", cx)),
@@ -168,15 +169,15 @@ impl Root {
         let ready = matches!(host.link, Link::Ready(_));
         let about = match &host.link {
             Link::Ready(_) if id == 0 => div().into_any_element(),
-            Link::Ready(_) => {
-                let about = host.signal.about(&host.name);
-                signal_mark(Some(&host.signal))
-                    .id(("song", usize::from(id)))
-                    .tooltip(move |_, cx| cx.new(|_| Hint(about.clone().into())).into())
-                    .into_any_element()
-            }
+            Link::Ready(_) => signal_mark(Some(&host.signal))
+                .id(("song", usize::from(id)))
+                .tooltip(signal_card(&host.name, &host.signal))
+                .into_any_element(),
             Link::Connecting => note(t!("connecting…")).truncate().into_any_element(),
-            Link::Lost(_) => note(t!("connection lost")).truncate().into_any_element(),
+            Link::Lost(_) => {
+                let said = host.down.as_ref().map_or_else(|| t!("connection lost").into(), |d| d.doing());
+                note(said).truncate().into_any_element()
+            }
         };
         let sign = if id == 0 { icon::LAPTOP } else { icon::SCREEN };
         // Gập lại thì vẫn phải biết bên trong có gì cần mình.

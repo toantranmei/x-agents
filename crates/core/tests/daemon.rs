@@ -585,7 +585,9 @@ fn typing_waits(name: &str, scope: &Scope, keys: u8) -> Vec<Duration> {
     }
     let (done, finished) = channel();
     let path = scope.path(&rig.root.join("to.bin"));
-    far.call_then(Request::FileRead { path, from: 0, unless: None, most: None }, move |r| drop(done.send(r)));
+    far.call_then(Request::FileRead { path, from: 0, unless: None, most: None, within: None }, move |r| {
+        drop(done.send(r))
+    });
     std::thread::sleep(Duration::from_millis(1500));
     let mut waits = Vec::new();
     for n in 0..keys {
@@ -648,7 +650,13 @@ fn pictures_reach_every_viewer_however_late() {
     let (late, rx) = rig.client();
     late.call(Request::TermAttach { term }).unwrap();
     assert_eq!(pictures(&rx), first);
-    let read = Request::FileRead { path: first[0].file.clone(), from: 0, unless: None, most: Some(10) };
+    let read = Request::FileRead {
+        path: first[0].file.clone(),
+        from: 0,
+        unless: None,
+        most: Some(10),
+        within: None,
+    };
     let Reply::File { data, size, .. } = late.call(read).unwrap() else { panic!() };
     assert_eq!((data.as_deref(), size > 60), (Some("iVBORw0KGgoAAA=="), true));
 }

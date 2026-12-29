@@ -1,5 +1,5 @@
-use super::signal_mark;
-use crate::signal::Signal;
+use super::signal::tint as signal_tint;
+use crate::signal::{Signal, ms};
 use crate::ui::atoms::{badge, glyph, icon, selectable, strong};
 use crate::ui::tokens;
 use crate::ui::tokens::px;
@@ -116,12 +116,12 @@ pub fn machine_header(
         )
 }
 
-/// Nhãn nhỏ cho biết đang làm việc trên máy khác.
-pub fn machine_tag(name: &str, signal: Option<&Signal>) -> Div {
-    let tint = if signal.is_some() { tokens::accent() } else { tokens::danger() };
+/// Nhãn nhỏ cho biết đang làm việc trên máy khác: hình máy và độ trễ, màu theo độ tốt của đường nối.
+/// Tên máy đã có ở cột bên và khi rê chuột, viết lại ở đây chỉ chật chỗ của tab.
+pub fn machine_tag(signal: Option<&Signal>) -> Div {
+    let tint = signal.map_or_else(tokens::danger, |s| signal_tint(s.bars()));
     div()
         .flex_none()
-        .max_w(px(210.))
         .h(px(22.))
         .px_1p5()
         .rounded(tokens::radius_small())
@@ -131,7 +131,6 @@ pub fn machine_tag(name: &str, signal: Option<&Signal>) -> Div {
         .flex()
         .items_center()
         .gap_1()
-        .child(glyph(icon::SCREEN, tint).size(px(12.)))
-        .child(div().min_w_0().truncate().child(name.to_owned()))
-        .child(signal_mark(signal))
+        .child(glyph(icon::SCREEN, tint).size(px(13.)))
+        .children(signal.and_then(Signal::usual).map(ms))
 }

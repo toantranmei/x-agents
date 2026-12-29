@@ -1240,7 +1240,10 @@ impl Daemon {
             Request::Undiscard { place, kept } => {
                 sync::restore(&place, &kept, &self.paths.discarded()).map(|_| Reply::Done)
             }
-            Request::FileRead { path, from, unless, most } => {
+            Request::FileRead { path, from, unless, most, within } => {
+                if let Some(within) = within {
+                    files::must_be_in(&path, &within)?;
+                }
                 let (stamp, size) = files::stamp(&path)?;
                 let data =
                     if unless == Some(stamp) { None } else { Some(base64(&files::read(&path, from, most)?)) };

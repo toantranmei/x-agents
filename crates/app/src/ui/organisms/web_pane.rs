@@ -11,7 +11,7 @@ use crate::root::{
 };
 use crate::ui::atoms::input::Changed;
 use crate::ui::atoms::*;
-use crate::ui::molecules::{find_bar, usage_bar};
+use crate::ui::molecules::{coming_card, find_bar, usage_bar};
 use crate::ui::tokens;
 use crate::ui::tokens::px;
 use gpui::{prelude::*, *};
@@ -66,6 +66,15 @@ struct Seen {
     url: String,
     title: String,
     icon: String,
+    /// Lần vào gần nhất, mili giây từ 1970.
+    last: u64,
+}
+
+impl Seen {
+    fn name(&self) -> &str {
+        let host = self.url.split("://").last().unwrap_or(&self.url).split('/').next().unwrap_or_default();
+        if self.title.is_empty() { host } else { &self.title }
+    }
 }
 
 /// Hai ngón đang vuốt ngang để lùi hoặc tới.
@@ -110,7 +119,13 @@ pub struct WebPane {
     pub asked_at: std::time::Instant,
     /// Cho trang trống: server đang chạy ở đây, và những nơi hay vào.
     servers: Vec<Port>,
+    /// Trang của dự án khác, cùng máy đó.
+    others: Vec<Port>,
     often: Vec<Seen>,
+    recent: Vec<Seen>,
+    /// Đang mở rộng phần nào của trang trống.
+    others_open: bool,
+    recent_open: bool,
     greeted: bool,
     line: Option<Line>,
     tiles: Shown,
@@ -170,6 +185,11 @@ pub struct WebPane {
     marked: String,
     last_move: std::time::Instant,
     _changes: Subscription,
+    /// Trang xem trước tự tải lại khi file của nó đổi.
+    _fresh: Task<()>,
+    /// Vẽ lại đều khi trang ở máy khác đang tải, để con số chạy.
+    _moving: Option<Task<()>>,
+    moving_since: std::time::Instant,
 }
 
 fn press(button: MouseButton) -> Option<Press> {
@@ -243,7 +263,7 @@ impl WebPane {
         let address = cx.new(|cx| TextInput::new(t!("Type an address or search words"), cx).bare());
         let changes = cx.subscribe(&address, |this, input, _: &Changed, cx| {
             let text = input.read(cx).text();
-            this.typing = this.url() != text && this.last != text;
+            this.typing = this.url() != text && this.last != text && !this.is_shown(text);
             this.suggest(cx);
         });
         // Đóng tab thì trả lại chỗ trên card đồ hoạ. Lúc này cửa sổ có thể đang vẽ dở, nên chờ nó xong.
@@ -252,6 +272,24 @@ impl WebPane {
             cx.defer(move |cx| old.into_iter().for_each(|image| cx.drop_image(image, None)));
         })
         .detach();
+        let fresh = cx.spawn(async move |this, cx| {
+            loop {
+                // Sửa ở app khác mà mắt nhìn sang đây là chuyện thường, nên app ở sau cũng không hỏi thưa đi.
+                cx.background_executor().timer(Duration::from_millis(1200)).await;
+                let looking = this.read_with(cx, |this: &Self, _| {
+                    let url = (this.visible && !this.more().asleep).then(|| this.url().to_owned());
+                    url.filter(|u| crate::serve::file_of(u).is_some())
+                });
+                let Ok(looking) = looking else { return };
+                if let Some(url) = looking
+                    && crate::serve::is_stale(url).await
+                    && this.update(cx, |this, cx| this.quietly(Action::Reload, cx)).is_ok()
+                {
+                    // Đợi nó tải xong đã, kẻo thấy dấu cũ mà tải lại lần nữa.
+                    cx.background_executor().timer(Duration::from_millis(1500)).await;
+                }
+            }
+        });
         let asking = client.clone();
         cx.spawn(async move |this, cx| {
             if let Ok(Reply::Web { state }) = ask(&asking, Request::WebStateGet).await {
@@ -267,7 +305,11 @@ impl WebPane {
             met: false,
             asked_at: std::time::Instant::now(),
             servers: Vec::new(),
+            others: Vec::new(),
             often: Vec::new(),
+            recent: Vec::new(),
+            others_open: false,
+            recent_open: false,
             greeted: false,
             line: None,
             tiles: Shown::default(),
@@ -311,6 +353,9 @@ impl WebPane {
             marked: String::new(),
             last_move: std::time::Instant::now(),
             _changes: changes,
+            _fresh: fresh,
+            _moving: None,
+            moving_since: std::time::Instant::now(),
         }
     }
 
@@ -552,7 +597,7 @@ impl WebPane {
 
     pub fn open(&mut self, url: String, cx: &mut Context<Self>) {
         self.last = url.clone();
-        self.address.update(cx, |a, cx| a.set(&url, cx));
+        self.show_address(&url, cx);
         self.found.clear();
         self.typing = false;
         if self.through && launcher::web_of(&url).is_some() {
@@ -567,7 +612,7 @@ impl WebPane {
     pub fn go_on(&mut self, url: Option<String>, cx: &mut Context<Self>) {
         if let Some(url) = &url {
             self.last = url.clone();
-            self.address.update(cx, |a, cx| a.set(url, cx));
+            self.show_address(url, cx);
         }
         self.run(Action::Open { url: url.unwrap_or_default(), new_tab: false, hidden: Some(true) }, cx);
     }
@@ -581,13 +626,26 @@ impl WebPane {
         }
     }
 
+    /// Đường tới trình duyệt bên kia vừa nối lại: xin lại hình.
+    pub fn rejoin(&mut self, cx: &mut Context<Self>) {
+        (self.asked, self.waiting, self.greeted) = (None, None, false);
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            if let Ok(Reply::Web { state }) = ask(&client, Request::WebStateGet).await {
+                let _ = this.update(cx, |this, cx| this.changed(state, cx));
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
     pub fn fail(&mut self, why: String, cx: &mut Context<Self>) {
         (self.opening, self.error) = (false, Some(why));
         cx.notify();
     }
 
-    /// Địa chỉ để mở lại ở nơi khác.
-    fn wanted(&self) -> Option<String> {
+    /// Địa chỉ đang mở, hoặc sắp mở.
+    pub fn wanted(&self) -> Option<String> {
         let shown = Some(self.url().to_owned()).filter(|u| !u.is_empty() && u != "about:blank");
         shown.or_else(|| Some(self.last.clone()).filter(|l| !l.is_empty()))
     }
@@ -611,7 +669,7 @@ impl WebPane {
         self.back_to &= self.tab().is_none();
         if !self.typing && !self.back_to {
             let url = self.url().to_owned();
-            self.address.update(cx, |a, cx| a.set(&url, cx));
+            self.show_address(&url, cx);
         }
         if !self.state.running {
             self.old.extend(self.frame.take());
@@ -638,7 +696,36 @@ impl WebPane {
         }
         self.tend_line(cx);
         self.greet(cx);
+        self.watch_moving(cx);
         cx.notify();
+    }
+
+    /// Trang xem trước từ máy khác còn đang tải: đã về bao nhiêu trên cả thảy bao nhiêu byte.
+    fn moving(&self) -> Option<(u64, u64)> {
+        let loading = self.opening || self.tab().is_some_and(|t| t.loading);
+        crate::serve::moved(&self.wanted().filter(|_| loading && self.visible)?)
+    }
+
+    fn watch_moving(&mut self, cx: &mut Context<Self>) {
+        if self._moving.is_some() || self.moving().is_none() {
+            return;
+        }
+        self.moving_since = std::time::Instant::now();
+        self._moving = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(100)).await;
+                let going = this.update(cx, |this, cx| {
+                    cx.notify();
+                    if this.moving().is_none() {
+                        this._moving = None;
+                    }
+                    this._moving.is_some()
+                });
+                if !going.unwrap_or(false) {
+                    return;
+                }
+            }
+        }));
     }
 
     /// Trang người dùng đang xem, để lần sau mở lại đúng nó. Trang riêng của Chrome thì không nhớ.
@@ -648,9 +735,24 @@ impl WebPane {
 
     /// Lần trước tắt app khi đang xem trang này. Khung hiện ra thì mở lại.
     pub fn remember(&mut self, url: String, cx: &mut Context<Self>) {
-        self.address.update(cx, |a, cx| a.set(&url, cx));
+        self.show_address(&url, cx);
         self.last = url;
         self.back_to = true;
+    }
+
+    pub fn is_opening(&self) -> bool {
+        self.opening
+    }
+
+    /// File xem trước thì hiện đường dẫn của nó: địa chỉ thật chỉ là một dãy mã.
+    fn show_address(&mut self, url: &str, cx: &mut Context<Self>) {
+        let file = crate::serve::file_of(url);
+        self.address.update(cx, |a, cx| a.set(file.as_deref().unwrap_or(url), cx));
+    }
+
+    /// Chữ này là đường dẫn của file đang xem.
+    fn is_shown(&self, text: &str) -> bool {
+        [self.url(), &self.last].iter().any(|u| crate::serve::file_of(u).is_some_and(|f| f == text))
     }
 
     fn is_blank(&self) -> bool {
@@ -665,20 +767,30 @@ impl WebPane {
         let client = self.client.clone();
         let there = self.there.clone().unwrap_or_else(|| client.clone());
         let ports = Request::Ports { place: self.place.clone() };
-        let often = self.request(Action::Suggest { text: String::new() });
         cx.spawn(async move |this, cx| {
-            let ports = ask(&there, ports).await;
-            let often = ask(&client, often).await;
+            if let Ok(Reply::Ports { ports }) = ask(&there, ports).await {
+                let _ = this.update(cx, |this, cx| {
+                    (this.servers, this.others) = ports.into_iter().partition(|p| p.here);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        let often = self.request(Action::Suggest { text: String::new() });
+        let recent = self.request(Action::History { most: 100 });
+        cx.spawn(async move |this, cx| {
+            let read = |r| match r {
+                Ok(Reply::Text { text }) => serde_json::from_str::<Vec<Seen>>(&text).ok(),
+                _ => None,
+            };
+            let often = read(ask(&client, often).await);
+            let recent = read(ask(&client, recent).await);
             let _ = this.update(cx, |this, cx| {
-                if let Ok(Reply::Ports { ports }) = ports {
-                    // Của chương trình khác trong máy thì không phải thứ cần xem.
-                    this.servers = ports.into_iter().filter(|p| p.here).collect();
-                }
-                match often {
-                    Ok(Reply::Text { text }) => this.often = serde_json::from_str(&text).unwrap_or_default(),
-                    // Trình duyệt còn đang mở lên: hỏi lại khi có tin của nó.
-                    _ => this.greeted = false,
-                }
+                // Trình duyệt còn đang mở lên: hỏi lại khi có tin của nó.
+                this.greeted &= often.is_some();
+                this.often = often.unwrap_or_default();
+                // Bản plugin cũ chưa biết kể lại.
+                this.recent = recent.unwrap_or_default();
                 cx.notify();
             });
         })
@@ -782,6 +894,10 @@ impl WebPane {
         let picked = self.chosen.and_then(|i| self.found.get(i)).map(|s| s.url.clone());
         self.found.clear();
         self.chosen = None;
+        if picked.is_none() && self.is_shown(self.address.read(cx).text()) {
+            window.focus(&self.focus, cx);
+            return self.open(self.wanted().unwrap_or_default(), cx);
+        }
         let mut url = picked.unwrap_or_else(|| launcher::address(self.address.read(cx).text()));
         if let Some(words) = url.strip_prefix(launcher::SEARCH).filter(|_| !self.is_own()) {
             url = format!("{}{words}", launcher::CALM_SEARCH);
@@ -1293,7 +1409,7 @@ impl WebPane {
                         this.typing = false;
                         this.found.clear();
                         let url = this.url().to_owned();
-                        this.address.update(cx, |a, cx| a.set(&url, cx));
+                        this.show_address(&url, cx);
                         window.focus(&this.focus, cx);
                     }))
                     .flex_1()
@@ -1445,7 +1561,7 @@ impl WebPane {
                 .found
                 .iter()
                 .enumerate()
-                .map(|(i, Seen { url, title, icon })| {
+                .map(|(i, Seen { url, title, icon, .. })| {
                     let to = url.clone();
                     div()
                         .id(("goi-y", i))
@@ -1592,30 +1708,97 @@ impl WebPane {
             }))
     }
 
-    /// Trang trống: bấm là mở được ngay server của dự án này, hoặc nơi hay vào.
-    fn blank(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let mut servers = Vec::new();
-        for p in &self.servers {
-            let at = format!("localhost:{}", p.port);
-            let url = format!("http://{at}");
-            let words = match p.title.is_empty() {
-                true => (at, p.program.clone()),
-                false => (p.title.clone(), format!("{at} · {}", p.program)),
-            };
-            servers.push(Self::blank_row(format!("may-chu-{}", p.port), "", words, url, cx));
-        }
-        let mut often = Vec::new();
-        for (i, s) in self.often.iter().enumerate() {
-            let host = s.url.split("://").last().unwrap_or(&s.url).split('/').next().unwrap_or_default();
-            let name = if s.title.is_empty() { host } else { &s.title };
-            let words = (name.to_owned(), host.to_owned());
-            often.push(Self::blank_row(format!("hay-vao-{i}"), &s.icon, words, s.url.clone(), cx));
-        }
-        let nothing = servers.is_empty() && often.is_empty();
-        let part = |name: &'static str, rows: Vec<Stateful<Div>>| {
-            let head = note(name).text_xs().px_3().pb_1();
-            (!rows.is_empty()).then(|| div().flex().flex_col().child(head).children(rows))
+    fn port_row(p: &Port, cx: &mut Context<Self>) -> Stateful<Div> {
+        let at = format!("localhost:{}", p.port);
+        let url = format!("http://{at}");
+        let words = match p.title.is_empty() {
+            true => (at, p.program.clone()),
+            false => (p.title.clone(), format!("{at} · {}", p.program)),
         };
+        Self::blank_row(format!("may-chu-{}", p.port), "", words, url, cx)
+    }
+
+    /// Một nơi hay vào: biểu tượng to, tên ở dưới.
+    fn tile(at: usize, seen: &Seen, cx: &mut Context<Self>) -> Stateful<Div> {
+        let url = seen.url.clone();
+        let (name, whole) = (seen.name().to_owned(), format!("{}\n{}", seen.name(), seen.url));
+        div()
+            .id(("hay-vao", at))
+            .w(px(140.))
+            .px_2()
+            .py_3()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_2()
+            .rounded(tokens::radius_large())
+            .cursor_pointer()
+            .hover(|s| s.bg(tokens::hover()))
+            .child(favicon(&seen.icon, 28.))
+            .child(div().w_full().text_center().text_xs().truncate().child(name))
+            .tooltip(move |_, cx| cx.new(|_| Hint(whole.clone().into())).into())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                window.focus(&this.focus, cx);
+                this.open(url.clone(), cx);
+            }))
+    }
+
+    /// Trang trống: bấm là mở được ngay trang đang chạy ở máy này, nơi hay vào, hoặc trang vừa xem.
+    fn blank(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        /// Chưa bấm "xem hết" thì hiện chừng này.
+        const FEW: usize = 6;
+        let head = |name: String| note(name).text_xs().px_3().pb_1();
+        let more = |id: &'static str, text: String| {
+            let look = div().id(id).px_3().py_1().text_xs().text_color(tokens::dim()).cursor_pointer();
+            look.hover(|s| s.text_color(tokens::text())).child(text)
+        };
+        let servers: Vec<_> = self.servers.iter().map(|p| Self::port_row(p, cx)).collect();
+        let running = (!servers.is_empty()).then(|| {
+            let name = crate::root::folder_name(&self.place);
+            div().flex().flex_col().child(head(t!("Running in {name}"))).children(servers)
+        });
+        // Dự án này chưa chạy gì thì những trang khác là thứ đáng xem nhất, khỏi phải bấm mở ra.
+        let open = self.others_open || self.servers.is_empty();
+        let others = (!self.others.is_empty()).then(|| {
+            let rows: Vec<_> = self.others.iter().filter(|_| open).map(|p| Self::port_row(p, cx)).collect();
+            let count = self.others.len();
+            let title = match self.servers.is_empty() {
+                true => head(t!("Running on the same machine").into()).into_any_element(),
+                false => more("cong-khac", t!("{count} more running on the same machine"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.others_open = !this.others_open;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            };
+            div().flex().flex_col().child(title).children(rows)
+        });
+        let tiles: Vec<_> = self.often.iter().enumerate().map(|(i, s)| Self::tile(i, s, cx)).collect();
+        let often = (!tiles.is_empty()).then(|| {
+            let grid = div().flex().flex_wrap().gap_1().children(tiles);
+            div().flex().flex_col().child(head(t!("Frequently visited").into())).child(grid)
+        });
+        let shown = if self.recent_open { self.recent.len() } else { FEW };
+        let rows = self.recent.iter().take(shown).enumerate().map(|(i, s)| {
+            let when = launcher::ago(s.last / 1000);
+            let bare = s.url.split("://").last().unwrap_or(&s.url).trim_end_matches('/');
+            let bare = crate::serve::file_of(&s.url).unwrap_or_else(|| bare.to_owned());
+            let words = (s.name().to_owned(), format!("{when} · {bare}"));
+            Self::blank_row(format!("vua-xem-{i}"), &s.icon, words, s.url.clone(), cx)
+        });
+        let rows: Vec<_> = rows.collect();
+        let recent = (!rows.is_empty()).then(|| {
+            let rest = self.recent.len().saturating_sub(FEW);
+            let all = (rest > 0).then(|| {
+                let text = if self.recent_open { t!("Show less").into() } else { t!("Show {rest} more") };
+                more("xem-het", text).on_click(cx.listener(|this, _, _, cx| {
+                    this.recent_open = !this.recent_open;
+                    cx.notify();
+                }))
+            });
+            div().flex().flex_col().child(head(t!("History").into())).children(rows).children(all)
+        });
+        let nothing = running.is_none() && others.is_none() && often.is_none() && recent.is_none();
         div()
             .id("trang-trong")
             .size_full()
@@ -1627,17 +1810,19 @@ impl WebPane {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(520.))
+                    .max_w(px(640.))
                     .px_4()
                     .py(px(48.))
                     .flex()
                     .flex_col()
                     .gap_6()
-                    .children(part(t!("Running"), servers))
-                    .children(part(t!("Frequently visited"), often))
+                    .children(running)
+                    .children(others)
+                    .children(often)
+                    .children(recent)
                     .when(nothing, |d| {
                         d.child(
-                            note(t!("Type an address above. Servers you run in this project \
+                            note(t!("Type an address above. Servers you run and pages you visit \
                              show up here."))
                             .px_3(),
                         )
@@ -2007,6 +2192,15 @@ impl Render for WebPane {
                     .relative()
                     .bg(tokens::side())
                     .child(body)
+                    .children(
+                        self.moving()
+                            .filter(|_| {
+                                // Tải lại chớp nhoáng thì đừng nháy thẻ lên.
+                                self._moving.is_some()
+                                    && self.moving_since.elapsed() > Duration::from_millis(250)
+                            })
+                            .map(|far| coming_card(Some(far).filter(|f| f.1 > 0))),
+                    )
                     .children(problem.map(|why| {
                         div()
                             .absolute()

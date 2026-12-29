@@ -2,12 +2,11 @@
 
 use std::collections::VecDeque;
 use std::time::Duration;
-use x_agents_lang::t;
 
 /// Đo mỗi 3 giây, nên chừng này là một phút.
-const KEPT: usize = 20;
+pub const KEPT: usize = 20;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Signal {
     trips: VecDeque<Duration>,
     /// Đi thẳng tới máy kia, hay phải qua trạm trung gian. `None` là không biết.
@@ -18,6 +17,16 @@ pub struct Signal {
 
 pub fn ms(d: Duration) -> String {
     format!("{} ms", d.as_millis().max(1))
+}
+
+/// Chừng này mili giây thì được mấy vạch.
+pub fn grade(ms: u128) -> u8 {
+    match ms {
+        ..60 => 4,
+        60..130 => 3,
+        130..300 => 2,
+        _ => 1,
+    }
 }
 
 impl Signal {
@@ -52,38 +61,14 @@ impl Signal {
             return Some(1);
         }
         let usual = self.usual()?.as_millis();
-        let bars = match usual {
-            ..60 => 4,
-            60..130 => 3,
-            130..300 => 2,
-            _ => 1,
-        };
+        let bars = grade(usual);
         // Trễ đều thì quen tay, trễ thất thường mới khó chịu.
         Some(if self.sway().as_millis() > 80 { (bars - 1).max(1) } else { bars })
     }
 
-    pub fn word(&self) -> &'static str {
-        match self.bars() {
-            _ if self.stuck => t!("The network is stalling"),
-            None => t!("Measuring"),
-            Some(4) => t!("Very good"),
-            Some(3) => t!("Good"),
-            Some(2) => t!("Slightly slow"),
-            Some(_) => t!("Weak"),
-        }
-    }
-
-    pub fn about(&self, name: &str) -> String {
-        let mut lines = vec![format!("{name}: {}", self.word().to_lowercase())];
-        if let (Some(usual), Some(worst)) = (self.usual(), self.trips.iter().max()) {
-            lines.push(t!("Round trip {}, slowest in the last minute {}", ms(usual), ms(*worst)));
-            lines.push(t!("Varies by about {}", ms(self.sway())));
-        }
-        lines.extend(self.direct.map(|direct| match direct {
-            true => t!("Direct connection between the two machines").into(),
-            false => t!("Going through a relay, slower than a direct connection").to_owned(),
-        }));
-        lines.join("\n")
+    /// Những lần đo còn nhớ, cũ trước mới sau.
+    pub fn trips(&self) -> impl ExactSizeIterator<Item = Duration> + '_ {
+        self.trips.iter().copied()
     }
 }
 

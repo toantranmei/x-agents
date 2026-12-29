@@ -502,6 +502,31 @@ impl Root {
                                 ),
                         )
                         .into_any_element(),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap_2()
+                        .when(self.layout.notify, |d| {
+                            d.child(button("thu-bao", t!("Send a test notification"), None).on_click(
+                                |_, _, cx| {
+                                    crate::bell::ask();
+                                    crate::bell::ring(
+                                        "thu".into(),
+                                        "x-agents".into(),
+                                        t!("Notifications work. Click one to go to its agent.").into(),
+                                        cx,
+                                    );
+                                },
+                            ))
+                        })
+                        .when(self.layout.notify && crate::bell::is_blocked(), |d| {
+                            d.child(note(t!("macOS has not allowed x-agents to send notifications."))).child(
+                                button("mo-bao", t!("Open System Settings"), Some(tokens::accent()))
+                                    .on_click(|_, _, cx| cx.open_url(crate::bell::SWITCH)),
+                            )
+                        })
+                        .into_any_element(),
                 ],
             ),
             group(

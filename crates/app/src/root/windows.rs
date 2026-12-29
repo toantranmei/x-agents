@@ -61,6 +61,17 @@ pub(crate) fn is_first(me: WindowId) -> bool {
     ALL.with_borrow(|all| all.first().is_none_or(|s| s.handle.window_id() == me))
 }
 
+/// Bấm vào thông báo: đưa cửa sổ lên và tới đúng terminal. Chỗ đó đang hiện ở cửa sổ khác thì cửa sổ ấy tự nhận.
+pub(crate) fn come_to(term: TermId, cx: &mut App) {
+    let Some(first) = ALL.with_borrow(|all| all.first().map(|s| s.handle)) else { return };
+    let _ = first.update(cx, |root, window, cx| {
+        window.activate_window();
+        if root.terms.contains_key(&term) {
+            root.go_to(term, window, cx);
+        }
+    });
+}
+
 /// Bạn đang nhìn terminal này, ở cửa sổ nào cũng được.
 pub(crate) fn watched(term: TermId, cx: &App) -> bool {
     let Some(active) = cx.active_window() else { return false };

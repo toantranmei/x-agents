@@ -3,6 +3,7 @@
 use crate::highlight::{self, Inks};
 use crate::markdown::{Block, Rich};
 use crate::ui::atoms::{Looks, back, icon, icon_button, ink_color, looks_of, note};
+use crate::ui::molecules::coming_line;
 use crate::ui::pick::Pick;
 use crate::ui::tokens;
 use crate::ui::tokens::{px, text_px};
@@ -38,11 +39,15 @@ pub type CodeInks = HashMap<String, Inks>;
 
 type OnTouch = Rc<dyn Fn(Touch, &mut Window, &mut App)>;
 
+/// Đã về bao nhiêu trên cả thảy bao nhiêu byte.
+type Far = Option<(u64, u64)>;
+
 pub struct Prose<'a> {
     images: &'a HashMap<String, Arc<Image>>,
     inks: &'a CodeInks,
     pick: &'a Pick,
     on_touch: OnTouch,
+    coming: Option<&'a HashMap<String, Far>>,
     /// Số của đoạn kế tiếp.
     next: usize,
 }
@@ -55,7 +60,13 @@ impl<'a> Prose<'a> {
         pick: &'a Pick,
         on_touch: OnTouch,
     ) -> Self {
-        Self { images, inks, pick, on_touch, next: part(block, 0) }
+        Self { images, inks, pick, on_touch, coming: None, next: part(block, 0) }
+    }
+
+    /// Những ảnh còn đang tải.
+    pub fn coming(mut self, coming: &'a HashMap<String, Far>) -> Self {
+        self.coming = Some(coming);
+        self
     }
 
     fn all(&mut self, blocks: &[Block]) -> Vec<AnyElement> {
@@ -208,6 +219,17 @@ impl<'a> Prose<'a> {
             }
             Block::Image(path, alt) => match self.images.get(path) {
                 Some(image) => img(image.clone()).max_w_full().into_any_element(),
+                None if self.coming.is_some_and(|c| c.contains_key(path)) => div()
+                    .max_w_full()
+                    .w(px(320.))
+                    .h(px(140.))
+                    .rounded(tokens::radius())
+                    .bg(tokens::panel())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(coming_line(self.coming.and_then(|c| c.get(path).copied().flatten())))
+                    .into_any_element(),
                 None => note(t!("[image: {}]", if alt.is_empty() { path } else { alt })).into_any_element(),
             },
             Block::Rule => div().h(px(1.)).my_1().bg(tokens::line()).into_any_element(),

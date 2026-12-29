@@ -169,6 +169,7 @@ module.exports = ({ ses, trang, hinh, hoi, nho, chan, home }) => {
     'XAgents.answer': (p) => { hoi.answer(p.id, p.yes, p.text) },
     'XAgents.file': (p) => hoi[{ cancel: 'cancel', open: 'open', reveal: 'reveal' }[p.do]]?.(p.id),
     'XAgents.suggest': (p) => nho.suggest(p.text),
+    'XAgents.history': (p) => nho.recent(p.most),
     'XAgents.forget': async (p) => {
       if (p.history) nho.forget()
       if (p.site) { const o = new URL(p.site); await ses.clearData({ origins: [o.origin] }) } else if (p.cookies) await ses.clearData({})

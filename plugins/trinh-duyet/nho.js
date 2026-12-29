@@ -54,6 +54,8 @@ module.exports = (home, ses) => {
       }
       return history.map((h) => [score(h), h]).filter(([s]) => s).sort((a, b) => b[0] - a[0] || b[1].last - a[1].last).slice(0, 8).map(([, h]) => ({ url: h.url, title: h.title, icon: h.icon }))
     },
+    // Những trang vừa vào, mới nhất trước.
+    recent(most) { return history.slice(-Math.min(most || 50, 500)).reverse().map(({ url, title, icon, last }) => ({ url, title, icon, last })) },
     forget() { history.length = 0; write('lich-su.json', history) },
   }
 }

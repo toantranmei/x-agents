@@ -52,17 +52,10 @@ pub(super) fn shown(target: &Target) -> (String, String) {
     }
 }
 
-/// Địa chỉ `file://` của một file, cho trình duyệt.
-fn file_url(path: &Path) -> String {
-    let path = plain(path).to_string_lossy().replace('\\', "/");
-    let mut url = String::from(if path.starts_with('/') { "file://" } else { "file:///" });
-    for byte in path.bytes() {
-        match byte {
-            b'%' | b'#' | b'?' | b' ' | 0x80.. => url.push_str(&format!("%{byte:02X}")),
-            byte => url.push(byte as char),
-        }
-    }
-    url
+/// Trình duyệt hiện được file này đẹp hơn là xem chữ của nó.
+pub(crate) fn is_page(path: &Path) -> bool {
+    let end = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_lowercase();
+    matches!(end.as_str(), "html" | "htm" | "xhtml")
 }
 
 impl Root {
@@ -151,13 +144,14 @@ impl Root {
             let picture = picture.clone();
             Way::new(sign, text, move |this, w, cx| this.with_whole(id, &picture, then, w, cx))
         };
+        let open = |sign, text, beside: bool| {
+            let picture = picture.clone();
+            Way::new(sign, text, move |this, w, cx| this.open_picture(id, &picture, beside, w, cx))
+        };
         let far = machine_of_term(id) != 0;
         vec![
-            way(icon::SPLIT_RIGHT, t!("Open picture side by side"), |this, file, w, cx| {
-                this.open_line(file, None, w, cx);
-                this.newest_to_side(w, cx);
-            }),
-            way(icon::EYE, t!("Open picture"), |this, file, w, cx| this.open_line(file, None, w, cx)),
+            open(icon::SPLIT_RIGHT, t!("Open picture side by side"), true),
+            open(icon::EYE, t!("Open picture"), false),
             match far {
                 true => way(icon::EXTERNAL, t!("Download and open with default app"), |this, file, _, cx| {
                     this.download(file, true, cx);
@@ -171,12 +165,44 @@ impl Root {
         ]
     }
 
+    /// Mở tab ngay với bản đang vẽ, rồi mới tìm bản gốc để thay vào.
+    fn open_picture(
+        &mut self,
+        id: TermId,
+        picture: &Picture,
+        beside: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let small = picture.file.clone();
+        let first = picture.source.clone().unwrap_or_else(|| small.clone());
+        crate::pictures::is_whole_of(&first, &small);
+        match beside {
+            true => self.beside(window, cx, |this, w, cx| this.open_line(first, None, w, cx)),
+            false => self.open_line(first, None, window, cx),
+        }
+        if picture.source.is_none() {
+            self.with_whole(
+                id,
+                picture,
+                move |this, whole, window, cx| {
+                    if whole != small {
+                        crate::pictures::is_whole_of(&whole, &small);
+                        this.files_moved(&small, &whole, window, cx);
+                    }
+                },
+                window,
+                cx,
+            );
+        }
+    }
+
     /// Tìm bản gốc của ảnh rồi mới làm `then`. Không tìm được thì dùng bản đang vẽ.
     fn with_whole(
         &mut self,
         id: TermId,
         picture: &Picture,
-        then: fn(&mut Root, PathBuf, &mut Window, &mut Context<Root>),
+        then: impl FnOnce(&mut Root, PathBuf, &mut Window, &mut Context<Root>) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -243,8 +269,7 @@ impl Root {
             show(this, tab.clone(), w, cx);
         });
         let side = Way::new(icon::SPLIT_RIGHT, t!("x-agents browser, side by side"), move |this, w, cx| {
-            show(this, side.clone(), w, cx);
-            this.newest_to_side(w, cx);
+            this.beside(w, cx, |this, w, cx| show(this, side.clone(), w, cx));
         });
         let inside = self.layout.links_inside || machine != 0 && launcher::web_of(url).is_some();
         let ways = if inside { [tab, out, side] } else { [out, tab, side] };
@@ -272,6 +297,15 @@ impl Root {
             return ways;
         }
         let line = read.line;
+        // Có số dòng là đang nói về mã, còn không thì trang web là để xem.
+        let page = is_page(&spot.path);
+        let show = || {
+            let path = path();
+            Way::new(icon::GLOBE, t!("Preview the page"), move |this, w, cx| this.preview(&path, w, cx))
+        };
+        if page && line.is_none() {
+            ways.push(show());
+        }
         let (here, side) = (path(), path());
         ways.push(Way::new(icon::NOTE, t!("Open file"), move |this, w, cx| {
             this.open_line(here.clone(), line, w, cx);
@@ -289,15 +323,10 @@ impl Root {
             ));
         }
         ways.push(Way::new(icon::SPLIT_RIGHT, t!("Open file side by side"), move |this, w, cx| {
-            this.open_line(side.clone(), line, w, cx);
-            this.newest_to_side(w, cx);
+            this.beside(w, cx, |this, w, cx| this.open_line(side.clone(), line, w, cx));
         }));
-        let web = spot.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("html") || e == "htm");
-        if web {
-            let url = file_url(&spot.path);
-            ways.push(Way::new(icon::GLOBE, t!("x-agents browser"), move |this, w, cx| {
-                this.open_inside(url.clone(), w, cx);
-            }));
+        if page && line.is_some() {
+            ways.push(show());
         }
         let path = path();
         ways.push(if machine == 0 {
@@ -308,11 +337,32 @@ impl Root {
         ways
     }
 
-    /// Đưa tab vừa mở sang ô bên phải, nếu chỗ này chưa chia ô.
-    fn newest_to_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let alone = self.layout.current().is_some_and(|p| !p.is_split());
-        if let Some(id) = self.layout.focused().filter(|_| alone) {
-            self.tab_to_side(id, crate::layout::Side::Right, window, cx);
+    /// Xem trang trong trình duyệt của app, như khi mở nó thật. File ở máy khác thì đọc qua đường đang nối.
+    pub(crate) fn preview(&mut self, file: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let places = self.places();
+        let place = places.iter().filter(|p| file.starts_with(p)).max_by_key(|p| p.as_os_str().len());
+        match crate::serve::address(file, place.map(PathBuf::as_path)) {
+            Ok(url) if machine_of_path(file) == 0 => self.open_inside(url, window, cx),
+            Ok(url) => self.open_here(Some(url), window, cx),
+            Err(why) => self.say(why, cx),
+        }
+    }
+
+    /// Mở bằng `open`, nhưng ở bên phải: bên này vẫn giữ tab đang xem.
+    pub(crate) fn beside(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        open: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>),
+    ) {
+        let from = self.layout.focused();
+        open(self, window, cx);
+        let new = self.layout.focused();
+        if let (Some(from), Some(new)) = (from, new)
+            && from != new
+            && self.layout.put_beside(new, from)
+        {
+            self.changed(window, cx);
         }
     }
 
@@ -327,7 +377,12 @@ impl Root {
         let home = x_agents_core::os::home().filter(|_| !open).map(|h| h.join("Downloads"));
         let dir = home.unwrap_or_else(|| std::env::temp_dir().join("x-agents"));
         cx.spawn(async move |this, cx| {
-            let saved = bring(&client, &path, &dir, open).await;
+            let tell = |got, whole| {
+                let _ = this.update(cx, |this, cx| {
+                    this.say_far(&t!("Downloading {name} to this machine…"), (got, whole), cx);
+                });
+            };
+            let saved = bring(&client, &path, &dir, open, tell).await;
             let _ = this.update(cx, |this, cx| match saved {
                 Ok(to) => {
                     this.say(t!("Saved to {}", to.display()), cx);
@@ -392,16 +447,4 @@ async fn look_by_hand(
         }
     }
     None
-}
-
-#[cfg(test)]
-mod tests {
-    use super::file_url;
-    use std::path::Path;
-
-    #[test]
-    fn writes_addresses_a_browser_can_open() {
-        assert_eq!(file_url(Path::new("/tmp/báo cáo#1.html")), "file:///tmp/b%C3%A1o%20c%C3%A1o%231.html");
-        assert_eq!(file_url(Path::new("/ssh:2/C:/web/a.html")), "file:///C:/web/a.html");
-    }
 }

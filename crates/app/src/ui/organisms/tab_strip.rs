@@ -4,7 +4,7 @@ use crate::layout::{Axis, Carried, Edges, Extra, Place, Spot};
 use crate::root::carry::slot_in;
 use crate::root::*;
 use crate::ui::atoms::*;
-use crate::ui::molecules::{Ghost, machine_tag, tab_item};
+use crate::ui::molecules::{Ghost, machine_tag, signal_card, tab_item};
 use crate::ui::organisms::window_frame::{lights, own_frame, window_buttons};
 use crate::ui::tokens;
 use crate::ui::tokens::px;
@@ -214,10 +214,9 @@ impl Root {
             }))
             // Gõ vào đây là chạy ở máy khác: phải thấy ngay, không phải nhớ.
             .children(host.map(|h| {
-                let about = h.signal.about(&h.name);
-                machine_tag(&h.name, h.client().map(|_| &h.signal))
+                machine_tag(h.client().map(|_| &h.signal))
                     .id("may-nay")
-                    .tooltip(move |_, cx| cx.new(|_| Hint(about.clone().into())).into())
+                    .tooltip(signal_card(&h.name, &h.signal))
             }))
             .child(bar)
             .children(self.apart_chips(edges, cx))
