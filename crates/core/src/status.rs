@@ -99,6 +99,8 @@ pub enum ChildReport {
     },
     /// Tên việc của từng agent con, theo mã: giao nhiều việc một lúc thì lúc này mới biết cái nào là của ai.
     Named(Vec<(String, String)>),
+    /// Chỉ còn những agent con này đang chạy.
+    Left(Vec<String>),
     /// Dùng xong một công cụ: nếu vừa phải xin phép thì là đã được cho.
     Allowed,
 }
@@ -147,16 +149,21 @@ pub fn apply(slot: &mut Option<AgentInfo>, report: Report) -> bool {
             agent.children.retain(|c| c.id != id);
             // Đang chỉ ngồi canh mà tin này nói không còn gì chạy nền nữa.
             if agent.state == State::Monitoring && state == State::Done {
+                // Ghi chú đang kể việc nền vừa hết.
+                agent.note.clear();
                 (agent.state, agent.since) = (state, now());
             }
             return *slot != before;
         }
         Some(ChildReport::Named(names)) => name_children(agent, &names),
+        Some(ChildReport::Left(ids)) => agent.children.retain(|c| ids.contains(&c.id)),
         // Agent chính có thể đã xong lượt mà agent con vẫn chạy nền.
         Some(ChildReport::Allowed) if agent.state != State::Waiting => return false,
         Some(ChildReport::Given(what)) => agent.given.push(what),
         Some(ChildReport::Allowed) | None => {}
     }
+    // Bản Claude cũ không kể việc nền lúc dừng: còn agent con chạy thì vẫn là chưa xong.
+    let state = if state == State::Done && !agent.children.is_empty() { State::Monitoring } else { state };
     if agent.state == State::Waiting && state == State::Running {
         agent.note.clear();
     }
@@ -366,8 +373,15 @@ pub fn claude_hook(input: &Value, home: Option<PathBuf>) -> Option<Report> {
             let names =
                 tasks.filter_map(|t| Some((t["id"].as_str()?.into(), short(t["description"].as_str()?))));
             let names: Vec<_> = names.filter(|(_, name)| !name.is_empty()).collect();
-            report.child = (!names.is_empty()).then_some(ChildReport::Named(names));
-            let left = in_background(input, None);
+            let mut left = in_background(input, None);
+            report.child = match (names.is_empty(), left.is_empty() && input["background_tasks"].is_array()) {
+                (_, true) => Some(ChildReport::Left(Vec::new())),
+                (false, _) => Some(ChildReport::Named(names)),
+                _ => None,
+            };
+            // Hẹn giờ quay lại xem bản dựng cũng là chưa xong.
+            let timers = input["session_crons"].as_array().into_iter().flatten();
+            left.extend(timers.map(|t| short(t["prompt"].as_str().unwrap_or(t!("a task")))));
             (report.state, report.note) = if left.is_empty() {
                 (Some(State::Done), Some(short(&text("last_assistant_message").unwrap_or_default())))
             } else {
@@ -579,10 +593,10 @@ mod tests {
         let a = hook(json!({"hook_event_name":"SubagentStop","agent_id":"c1"}));
         assert_eq!((a.children.len(), a.state), (1, State::Running));
         let a = hook(json!({"hook_event_name":"Stop","last_assistant_message":"Đã sửa","session_id":"s1"}));
-        assert_eq!((a.task.as_str(), a.note.as_str(), a.state), ("sửa lỗi", "Đã sửa", State::Done));
-        // Agent con chạy nền dùng công cụ thì agent chính vẫn là đã xong.
+        assert_eq!((a.task.as_str(), a.note.as_str(), a.state), ("sửa lỗi", "Đã sửa", State::Monitoring));
+        // Agent con chạy nền dùng công cụ thì agent chính vẫn chỉ đang chờ nó.
         let a = hook(json!({"hook_event_name":"PostToolUse","tool_name":"Read","agent_id":"c2"}));
-        assert_eq!(a.state, State::Done);
+        assert_eq!(a.state, State::Monitoring);
         let a = hook(
             json!({"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"ls"},"agent_id":"c2"}),
         );
@@ -605,6 +619,13 @@ mod tests {
         let a = hook(json!({"hook_event_name":"Stop","background_tasks":sub}));
         assert_eq!(a.state, State::Monitoring);
         let a = hook(json!({"hook_event_name":"SubagentStop","agent_id":"c2","background_tasks":sub}));
+        assert_eq!((a.state, a.children.len()), (State::Done, 0));
+        let a = hook(json!({"hook_event_name":"Stop","background_tasks":[],
+            "session_crons":[{"id":"k","prompt":"xem lại bản dựng"}]}));
+        assert_eq!((a.state, a.note.as_str()), (State::Monitoring, "In background: xem lại bản dựng"));
+        // Không còn gì chạy nữa mới là xong, kể cả khi lỡ mất tin một agent con đã dừng.
+        hook(json!({"hook_event_name":"SubagentStart","agent_id":"c9","agent_type":"Explore"}));
+        let a = hook(json!({"hook_event_name":"Stop","background_tasks":[]}));
         assert_eq!((a.state, a.children.len()), (State::Done, 0));
         let a = hook(json!({"hook_event_name":"StopFailure","error":"rate_limit"}));
         assert_eq!((a.state, a.note.as_str()), (State::Failed, "Usage limit reached, wait and try again"));

@@ -4,6 +4,12 @@ Notable changes to x-agents. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-29
+
+### Fixed
+
+- An agent is only marked as done, and only sends a notification, when nothing it started is still running. While background commands, subagents or timers are left, its tab shows the same blue mark as the sidebar.
+
 ## [0.1.5] - 2026-12-29
 
 ### Added

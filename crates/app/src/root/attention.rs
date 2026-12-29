@@ -45,7 +45,8 @@ impl Root {
             // Xem rồi thì thôi báo.
             Some(State::Done) => unseen.then_some(News::Done),
             Some(State::Failed) => unseen.then_some(News::Failed),
-            Some(State::Monitoring) => Some(if unseen { News::Done } else { News::Monitoring }),
+            // Việc nền còn chạy thì chưa xong, dù bạn đã xem câu trả lời hay chưa.
+            Some(State::Monitoring) => Some(News::Monitoring),
             Some(State::Interrupted) => None,
             Some(State::Ready) | None => unseen.then_some(News::Waiting),
         }
@@ -76,20 +77,43 @@ impl Root {
         let worth = match agent.state {
             State::Waiting | State::Failed => true,
             // Tiêu đề đổi trước tin của hook nên có thể ghé qua "bị dừng" một nhịp.
-            State::Done | State::Monitoring => {
+            State::Done => {
                 matches!(before, Some(State::Running | State::Interrupted | State::Monitoring))
             }
             // Chính bạn vừa bấm dừng.
-            State::Ready | State::Interrupted | State::Running => false,
+            // Còn việc nền: đợi hết hẳn mới gọi.
+            State::Ready | State::Interrupted | State::Running | State::Monitoring => false,
         };
         if !worth {
             return;
         }
+        let first = windows::is_first(window.window_handle().window_id());
+        if before != Some(State::Monitoring) {
+            return self.call_out(term, first, cx);
+        }
+        // Việc nền cuối vừa xong thì Claude thường tự làm tiếp ngay. Đợi một nhịp, vẫn yên mới là xong thật.
+        let id = term.id;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_secs(4)).await;
+            let _ = this.update(cx, |this, cx| {
+                let still = |t: &&TermInfo| t.agent.as_ref().is_some_and(|a| a.state == State::Done);
+                if let Some(term) = this.terms.get(&id).filter(still).cloned() {
+                    this.call_out(&term, first, cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Đánh dấu là chưa xem, và báo qua hệ điều hành.
+    fn call_out(&mut self, term: &TermInfo, first: bool, cx: &mut Context<Self>) {
+        let Some(agent) = &term.agent else { return };
         if windows::watched(term.id, cx) {
             return;
         }
         self.calling.insert(term.id);
-        if self.layout.notify && windows::is_first(window.window_handle().window_id()) {
+        if self.layout.notify && first {
             let place = self.place_for(term);
             let tree = self.projects.iter().flat_map(|p| &p.worktrees).find(|w| w.path == place);
             let place = tree.map_or_else(|| folder_name(&place), branch_name);

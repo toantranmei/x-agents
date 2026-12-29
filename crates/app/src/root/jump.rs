@@ -285,8 +285,8 @@ impl Root {
         match agent.state {
             State::Waiting => 0,
             State::Failed => 1,
-            State::Done | State::Monitoring if self.calling.contains(&id) => 2,
-            State::Running => 3,
+            State::Done if self.calling.contains(&id) => 2,
+            State::Running | State::Monitoring => 3,
             _ => 4,
         }
     }

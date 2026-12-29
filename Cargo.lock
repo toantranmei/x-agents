@@ -3987,7 +3987,7 @@ dependencies = [
 
 [[package]]
 name = "may-nha"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "openh264",
  "png 0.18.1",
@@ -9213,7 +9213,7 @@ dependencies = [
 
 [[package]]
 name = "x-agents-app"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "alacritty_terminal",
  "async-channel",
@@ -9268,7 +9268,7 @@ dependencies = [
 
 [[package]]
 name = "x-agents-cli"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "base64 0.22.1",
  "libc",
@@ -9283,7 +9283,7 @@ dependencies = [
 
 [[package]]
 name = "x-agents-core"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "alacritty_terminal",
  "base64 0.22.1",
@@ -9307,7 +9307,7 @@ dependencies = [
 
 [[package]]
 name = "x-agents-lang"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "serde_json",
  "x-agents-lang-macros",
@@ -9315,7 +9315,7 @@ dependencies = [
 
 [[package]]
 name = "x-agents-lang-macros"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -9325,7 +9325,7 @@ dependencies = [
 
 [[package]]
 name = "x-agents-link"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "quinn",
  "rcgen",
@@ -9338,7 +9338,7 @@ dependencies = [
 
 [[package]]
 name = "x-agents-meet"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "bytes",
  "iroh",
@@ -9355,7 +9355,7 @@ dependencies = [
 
 [[package]]
 name = "x-agents-pty"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "libc",
  "serde",
@@ -9363,7 +9363,7 @@ dependencies = [
 
 [[package]]
 name = "x-agents-setup"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "windows-sys 0.61.2",
  "x-agents-lang",
@@ -9372,7 +9372,7 @@ dependencies = [
 
 [[package]]
 name = "x-agents-update"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "bidiff",
  "bipatch",
