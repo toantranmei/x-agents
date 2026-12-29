@@ -110,7 +110,7 @@ fn terminal_outlives_the_app_and_comes_back_the_same() {
 
     let (c2, rx2) = rig.client();
     let second = mirror(&c2, rx2, t);
-    c2.call(Request::TermResize { term: t, cols: 40, rows: 10 }).unwrap();
+    c2.call(Request::TermResize { term: t, cols: 40, rows: 10, cell: None }).unwrap();
     until(|| screen.lock().unwrap().size() == Size::new(40, 10));
     until(|| second.lock().unwrap().text(100) == screen.lock().unwrap().text(100));
 }
@@ -338,6 +338,29 @@ fn worktree_flow_refuses_to_lose_work() {
     assert!(terms.is_empty());
 
     // Bỏ dự án không đụng tới file.
+    // Thư mục ngoài dự án: thấy trong danh sách, tìm được file, và worktree nào của dự án cũng có.
+    let outside = x_agents_core::os::real(&repo).unwrap().with_file_name("tai lieu");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("quy-uoc.md"), "mau xanh").unwrap();
+    let link = |path: &std::path::Path| {
+        c.call(Request::ProjectLink { project: project.id.clone(), path: path.into() })
+    };
+    assert!(link(&repo.join("khong-co")).is_err());
+    assert!(link(&repo).is_err());
+    link(&outside).unwrap();
+    link(&outside).unwrap();
+    let Reply::Projects { projects } = c.call(Request::ProjectList).unwrap() else { panic!() };
+    assert_eq!(projects[0].folders, std::slice::from_ref(&outside));
+    let find = || {
+        let request = Request::FileFind { place: project.path.clone(), query: "quy uoc".into() };
+        let Reply::Files { files } = c.call(request).unwrap() else { panic!() };
+        files
+    };
+    assert_eq!(find(), [outside.join("quy-uoc.md")]);
+    c.call(Request::ProjectUnlink { project: project.id.clone(), path: outside.clone() }).unwrap();
+    assert!(find().is_empty());
+    assert!(outside.join("quy-uoc.md").is_file());
+
     c.call(Request::ProjectForget { project: project.id }).unwrap();
     assert!(repo.join("a").exists());
 }
@@ -465,11 +488,15 @@ fn terminals_come_back_after_the_daemon_dies() {
     assert_eq!(terms.iter().map(|t| (t.id, t.resting, t.alive)).collect::<Vec<_>>(), [(term.id, true, true)]);
     assert!(text(&c, term.id).contains("chu-42-cu"));
     let screen = mirror(&c, rx, term.id);
+    // App báo cỡ thật ngay khi vừa xem, lúc shell còn chưa mở xong.
+    c.call(Request::TermResize { term: term.id, cols: 61, rows: 17, cell: None }).unwrap();
     until(|| screen.lock().unwrap().text(100).contains("Reopened after a shutdown"));
     // Phím gõ ngay lúc shell còn đang mở cũng không mất.
     c.input(term.id, b"echo dang-o-$(basename \"$PWD\")\n".to_vec()).unwrap();
     until(|| screen.lock().unwrap().text(100).contains("dang-o-con"));
     assert!(screen.lock().unwrap().text(100).contains("chu-42-cu"));
+    c.input(term.id, b"stty size\n".to_vec()).unwrap();
+    until(|| screen.lock().unwrap().text(100).contains("17 61"));
     let Reply::Terms { terms } = c.call(Request::TermList).unwrap() else { panic!() };
     assert!(!terms[0].resting);
     // Terminal mới không dùng lại số cũ.
@@ -524,7 +551,7 @@ fn typing_waits(name: &str, scope: &Scope, keys: u8) -> Vec<Duration> {
     }
     let (done, finished) = channel();
     let path = scope.path(&rig.root.join("to.bin"));
-    far.call_then(Request::FileRead { path, from: 0, unless: None }, move |r| drop(done.send(r)));
+    far.call_then(Request::FileRead { path, from: 0, unless: None, most: None }, move |r| drop(done.send(r)));
     std::thread::sleep(Duration::from_millis(1500));
     let mut waits = Vec::new();
     for n in 0..keys {
@@ -563,4 +590,31 @@ fn typing_stays_quick_on_a_slow_line() {
 fn typing_the_old_way() {
     let waits = typing_waits("xa-cu", &Scope::default(), 4);
     eprintln!("cách cũ: giữa {:?}, chậm nhất {:?}", waits[2], waits[3]);
+}
+
+/// Ảnh chương trình in ra: chỉ gửi một lần, mà ai vào xem sau vẫn có, và đọc được file của nó từ xa.
+#[test]
+fn pictures_reach_every_viewer_however_late() {
+    let rig = Rig::new("anh");
+    let (c, rx) = rig.client();
+    let dot =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    let line = format!("sleep 0.4; printf '\\033_Ga=T,f=100,c=3,r=2;{dot}\\033\\\\xong\\n'; sleep 30");
+    let term = rig.open(&c, &line).id;
+    let pictures = |rx: &Receiver<Incoming>| loop {
+        match rx.recv_timeout(Duration::from_secs(10)).expect("không thấy ảnh") {
+            Incoming::Event(Event::TermPictures { term: t, pictures }) if t == term => break pictures,
+            _ => {}
+        }
+    };
+    c.call(Request::TermAttach { term }).unwrap();
+    let first = pictures(&rx);
+    assert_eq!((first[0].cols, first[0].rows, first[0].width), (3, 2, 1));
+    until(|| text(&c, term).contains("xong"));
+    let (late, rx) = rig.client();
+    late.call(Request::TermAttach { term }).unwrap();
+    assert_eq!(pictures(&rx), first);
+    let read = Request::FileRead { path: first[0].file.clone(), from: 0, unless: None, most: Some(10) };
+    let Reply::File { data, size, .. } = late.call(read).unwrap() else { panic!() };
+    assert_eq!((data.as_deref(), size > 60), (Some("iVBORw0KGgoAAA=="), true));
 }

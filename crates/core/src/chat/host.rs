@@ -38,6 +38,7 @@ pub struct Chats {
 pub struct Chat {
     id: TermId,
     cwd: PathBuf,
+    paths: Paths,
     dir: PathBuf,
     own: Weak<Chat>,
     tell: Tell,
@@ -119,6 +120,7 @@ impl Chats {
         let chat = Arc::new_cyclic(|own| Chat {
             id,
             cwd,
+            paths: self.paths.clone(),
             dir: self.root().join(id.to_string()),
             own: own.clone(),
             tell: self.tell.clone(),
@@ -738,6 +740,7 @@ impl Chat {
         inner.renew = false;
         let info = inner.talk.info.clone();
         let cwd = self.cwd.to_string_lossy().into_owned();
+        let folders = crate::store::folders_at(&self.paths, &self.cwd);
         let mut session = None;
         let (mut brain, args): (Box<dyn Brain>, Vec<String>) = match info.kind {
             Kind::Claude => {
@@ -750,10 +753,14 @@ impl Chat {
                 } else {
                     session = Some(new.clone());
                 }
-                (Box::new(claude::Claude::new(&cwd)), claude::flags(&info, resume, &new))
+                let mut flags = claude::flags(&info, resume, &new);
+                for folder in &folders {
+                    flags.extend(["--add-dir".into(), folder.display().to_string()]);
+                }
+                (Box::new(claude::Claude::new(&cwd)), flags)
             }
             Kind::Cursor => (Box::new(cursor::Cursor::new(&cwd)), vec!["acp".into()]),
-            Kind::Codex => (Box::new(codex::Codex::new(&cwd)), vec!["app-server".into()]),
+            Kind::Codex => (Box::new(codex::Codex::new(&cwd, &folders)), vec!["app-server".into()]),
         };
         let mut child = start(&info.command, &args, &self.cwd)
             .map_err(|e| t!("Could not start {}: {e}", info.kind.label()))?;

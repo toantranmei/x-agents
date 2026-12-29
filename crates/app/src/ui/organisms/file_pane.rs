@@ -1,6 +1,6 @@
 //! Xem trước một file: Markdown, ảnh, chữ thường; video thì mở bằng trình phát của máy.
 
-use crate::ask::{Whole, ask, read_file, rest};
+use crate::ask::{Whole, ask, bring, read_file, rest};
 use crate::code::{Code, file_colors};
 use crate::launcher;
 use crate::markdown::{self, Block};
@@ -144,7 +144,6 @@ async fn show(
 
 const MOST_TEXT: u64 = 4 * 1024 * 1024;
 const MOST_PICTURE: u64 = 64 * 1024 * 1024;
-const MOST_DOWNLOAD: u64 = 1024 * 1024 * 1024;
 
 impl FilePane {
     pub fn new(path: PathBuf, client: Arc<Client>, cx: &mut Context<Self>) -> Self {
@@ -386,19 +385,9 @@ impl FilePane {
             let say = |text: String, cx: &mut AsyncApp| {
                 let _ = this.update(cx, |_, cx| cx.emit(FileEvent::Say(text)));
             };
-            let name = path.file_name().unwrap_or_default().to_owned();
-            say(t!("Downloading {} to this machine…", name.to_string_lossy()), cx);
-            let read = read_file(&client, &path, None, MOST_DOWNLOAD, |_, _| {}).await;
-            let saved = match read {
-                Ok(Some(whole)) => {
-                    let dir = std::env::temp_dir().join("x-agents");
-                    let to = dir.join(name);
-                    let write = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&to, whole.bytes));
-                    write.map(|()| to).map_err(|e| e.to_string())
-                }
-                Ok(None) => return,
-                Err(e) => Err(e),
-            };
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            say(t!("Downloading {name} to this machine…"), cx);
+            let saved = bring(&client, &path, &std::env::temp_dir().join("x-agents"), true).await;
             match saved {
                 Ok(to) => {
                     say(t!("Downloaded {}", to.display()), cx);
@@ -494,7 +483,14 @@ impl Render for FilePane {
                     .border_b_1()
                     .border_color(tokens::line())
                     .child(
-                        note(plain(&self.path).display().to_string()).flex_1().min_w_0().truncate().text_xs(),
+                        note(match x_agents_core::pictures::is_kept(&self.path) {
+                            true => t!("Picture from the terminal").to_owned(),
+                            false => plain(&self.path).display().to_string(),
+                        })
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs(),
                     )
                     .when(mark, |d| {
                         d.child(
@@ -521,7 +517,11 @@ impl Render for FilePane {
 
 /// File có thật ở máy đó không; dùng khi bấm vào một đường dẫn trong terminal.
 pub async fn exists(client: &Arc<Client>, path: &Path) -> bool {
-    let request =
-        x_agents_core::proto::Request::FileRead { path: path.to_owned(), from: 1 << 40, unless: None };
+    let request = x_agents_core::proto::Request::FileRead {
+        path: path.to_owned(),
+        from: 1 << 40,
+        unless: None,
+        most: None,
+    };
     ask(client, request).await.is_ok()
 }

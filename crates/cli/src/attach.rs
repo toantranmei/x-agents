@@ -138,7 +138,7 @@ pub fn attach(paths: &Paths, term: TermId) -> Result<(), String> {
         }
     });
     let resize = |(cols, rows)| {
-        client.call_then(Request::TermResize { term, cols, rows }, |_| {});
+        client.call_then(Request::TermResize { term, cols, rows, cell: None }, |_| {});
     };
     resize(tty::size());
     client.call(Request::TermAttach { term })?;

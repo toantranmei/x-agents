@@ -1,10 +1,15 @@
 //! Cổng web đang mở trên máy này, kèm chương trình và thư mục của nó.
 
+use memchr::memmem;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpStream};
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::process::Command;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Port {
@@ -12,6 +17,9 @@ pub struct Port {
     pub program: String,
     /// Chạy từ bên trong chỗ làm việc được hỏi.
     pub here: bool,
+    /// Tên trang đang chạy ở đó, nếu biết.
+    #[serde(default)]
+    pub title: String,
 }
 
 /// Cổng mà các tiến trình này đang mở, kèm số của tiến trình.
@@ -30,12 +38,90 @@ struct Open {
     cwd: Option<PathBuf>,
 }
 
-/// Cổng của chính người dùng này; thứ chạy từ `place` đứng đầu.
+/// Agent mở cổng cho riêng nó dùng, không phải trang web nào. Claude Code đặt tên file chạy theo số phiên bản.
+pub fn is_agent(program: &str) -> bool {
+    let name = program.strip_suffix(".exe").unwrap_or(program).to_lowercase();
+    let version = name.split('.').count() == 3 && name.split('.').all(|p| p.parse::<u32>().is_ok());
+    version
+        || name.starts_with("x-agents")
+        || ["claude", "codex", "cursor", "cursor-agent", "gemini", "opencode"].contains(&name.as_str())
+}
+
+/// Cổng này có trả lời như một trang web không, và tên trang. Nối được mà chưa kịp trả lời thì vẫn tính: máy chủ
+/// phát triển hay phải dựng trang trước đã.
+fn page(port: u16) -> Option<String> {
+    const SOON: Duration = Duration::from_millis(400);
+    let hosts: [IpAddr; 2] = [Ipv4Addr::LOCALHOST.into(), Ipv6Addr::LOCALHOST.into()];
+    let mut line = hosts.iter().find_map(|h| TcpStream::connect_timeout(&(*h, port).into(), SOON).ok())?;
+    let _ = line.set_read_timeout(Some(SOON));
+    let ask =
+        format!("GET / HTTP/1.1\r\nHost: localhost:{port}\r\nAccept: text/html\r\nConnection: close\r\n\r\n");
+    line.write_all(ask.as_bytes()).ok()?;
+    let (start, mut got, mut part) = (Instant::now(), Vec::new(), [0; 8192]);
+    // Tên trang nằm ở đầu, không cần đọc hết.
+    while got.len() < 64 * 1024 && start.elapsed() < SOON * 2 {
+        match line.read(&mut part) {
+            Ok(0) => break,
+            Ok(n) => got.extend_from_slice(&part[..n]),
+            Err(e) if got.is_empty() && matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                return Some(String::new());
+            }
+            Err(_) => break,
+        }
+        if memmem::find(&got, b"</title>").is_some() {
+            break;
+        }
+    }
+    // Byte 0x15 là máy chủ chỉ nói HTTPS.
+    (got.starts_with(b"HTTP/") || got.first() == Some(&0x15)).then(|| title(&String::from_utf8_lossy(&got)))
+}
+
+fn title(page: &str) -> String {
+    let name =
+        page.split_once("<title").and_then(|(_, r)| r.split_once('>')).and_then(|(_, r)| r.split_once('<'));
+    let name = name.map_or("", |(name, _)| name);
+    let name = name.replace("&amp;", "&").replace("&#39;", "'").replace("&quot;", "\"");
+    name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect()
+}
+
+/// Hỏi mọi cổng cùng lúc, và nhớ câu trả lời một lát: menu mở ra đóng vào liên tục.
+fn only_web(open: &mut Vec<Open>) -> BTreeMap<u16, String> {
+    const FRESH: Duration = Duration::from_secs(20);
+    /// Chương trình nào ở cổng nào, hỏi lúc nào, có phải trang web không.
+    type Known = BTreeMap<(u32, u16), (Instant, Option<String>)>;
+    static KNOWN: Mutex<Known> = Mutex::new(BTreeMap::new());
+    let known = || KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    known().retain(|_, (when, _)| when.elapsed() < FRESH);
+    let mut new: Vec<(u32, u16)> = open.iter().map(|o| (o.pid, o.port)).collect();
+    new.retain(|key| !known().contains_key(key));
+    std::thread::scope(|all| {
+        for key in new.into_iter().take(32) {
+            all.spawn(move || {
+                let web = page(key.1);
+                known().insert(key, (Instant::now(), web));
+            });
+        }
+    });
+    let known = known();
+    open.retain(|o| known.get(&(o.pid, o.port)).is_none_or(|(_, web)| web.is_some()));
+    known.iter().filter_map(|((_, port), (_, name))| Some((*port, name.clone()?))).collect()
+}
+
+/// Trang web đang chạy của chính người dùng này; thứ chạy từ `place` đứng đầu.
 pub fn list(place: &Path) -> Vec<Port> {
     let mut all: BTreeMap<u16, Port> = BTreeMap::new();
-    for Open { port, program, cwd, .. } in open_ports(None) {
+    let open = open_ports(None).into_iter().filter(|o| !is_agent(&o.program));
+    let (mut open, far): (Vec<Open>, Vec<Open>) =
+        open.partition(|o| o.cwd.as_ref().is_some_and(|c| c.starts_with(place)));
+    let names = only_web(&mut open);
+    for Open { port, program, cwd, .. } in open.into_iter().chain(far) {
         let here = cwd.is_some_and(|c| c.starts_with(place));
-        let slot = all.entry(port).or_insert_with(|| Port { port, program, here });
+        let slot = all.entry(port).or_insert_with(|| Port {
+            port,
+            program,
+            here,
+            title: names.get(&port).cloned().unwrap_or_default(),
+        });
         slot.here |= here;
     }
     let mut all: Vec<Port> = all.into_values().collect();
@@ -159,6 +245,27 @@ mod tests {
     use super::*;
 
     #[cfg(unix)]
+    #[test]
+    fn lists_web_pages_and_not_what_agents_open_for_themselves() {
+        assert!(is_agent("2.1.358") && is_agent("claude") && is_agent("codex.exe"));
+        assert!(!is_agent("node") && !is_agent("python3.12") && !is_agent("1.2"));
+        let serve = |answer: &'static [u8]| {
+            let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = door.local_addr().unwrap().port();
+            std::thread::spawn(move || {
+                let (mut line, _) = door.accept().unwrap();
+                let _ = line.read(&mut [0; 200]);
+                let _ = line.write_all(answer);
+            });
+            port
+        };
+        let html = b"HTTP/1.1 200 OK\r\n\r\n<html><title>\n Gi\xe1\xbb\x8f &amp; h\xc3\xa0ng </title>";
+        assert_eq!(page(serve(html)).as_deref(), Some("Gi\u{1ecf} & h\u{e0}ng"));
+        assert_eq!(page(serve(b"HTTP/1.1 404 Not Found\r\n\r\n")).as_deref(), Some(""));
+        assert_eq!(page(serve(b"-ERR unknown command\r\n")), None);
+        assert_eq!(page(serve(b"")), None);
+    }
+
     #[test]
     fn sees_a_server_started_here() {
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

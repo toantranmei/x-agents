@@ -64,18 +64,37 @@ pub struct Effects {
     pub left_alt: bool,
 }
 
+impl Effects {
+    /// Gộp phần của đợt chữ ngay sau.
+    pub fn add(&mut self, next: Self) {
+        self.reply.extend(next.reply);
+        self.title = next.title.or(self.title.take());
+        self.copy = next.copy.or(self.copy.take());
+        self.bell |= next.bell;
+        self.left_alt |= next.left_alt;
+    }
+}
+
 pub struct Screen {
     term: Term<Queue>,
     parser: Processor,
     queue: Queue,
     size: Size,
+    /// Một ô rộng và cao bao nhiêu điểm ảnh, theo app đang xem.
+    pub cell: (u16, u16),
 }
 
 impl Screen {
     pub fn new(size: Size, history: usize) -> Self {
         let queue = Queue::default();
         let config = Config { scrolling_history: history, kitty_keyboard: true, ..Config::default() };
-        Self { term: Term::new(config, &size, queue.clone()), parser: Processor::new(), queue, size }
+        Self {
+            term: Term::new(config, &size, queue.clone()),
+            parser: Processor::new(),
+            queue,
+            size,
+            cell: (10, 20),
+        }
     }
 
     pub fn term(&self) -> &Term<Queue> {
@@ -114,8 +133,8 @@ impl Screen {
                     let size = WindowSize {
                         num_lines: self.size.rows,
                         num_cols: self.size.cols,
-                        cell_width: 8,
-                        cell_height: 16,
+                        cell_width: self.cell.0,
+                        cell_height: self.cell.1,
                     };
                     out.reply.extend_from_slice(format(size).as_bytes());
                 }
@@ -126,6 +145,13 @@ impl Screen {
                 _ => {}
             }
         }
+        out
+    }
+
+    /// Lệnh đưa màu và kiểu chữ về đúng như đang bật.
+    pub fn pen(&self) -> String {
+        let mut out = String::from("\x1b[0m");
+        Pen::default().set(&mut out, &self.term.grid().cursor.template);
         out
     }
 
@@ -247,7 +273,8 @@ impl Screen {
             let folded = row[Column(grid.columns() - 1)].flags.contains(Flags::WRAPLINE);
             for c in 0..if folded { grid.columns() } else { row_len(row) } {
                 let cell = &row[Column(c)];
-                if !cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+                let hidden = Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER;
+                if !cell.flags.intersects(hidden) && cell.c != crate::pictures::marks::MARK {
                     text.push(cell.c);
                     text.extend(cell.zerowidth().unwrap_or_default());
                 }

@@ -108,6 +108,14 @@ impl Root {
                 }
                 Request::ProjectAdd { path: typed_path(*machine, &typed) }
             }
+            Kind::LinkFolders { machine, project, path, .. } => {
+                let typed = trimmed(path, cx);
+                if typed.is_empty() {
+                    dialog.error = Some(t!("Enter a folder path first.").into());
+                    return cx.notify();
+                }
+                Request::ProjectLink { project: project.clone(), path: typed_path(*machine, &typed) }
+            }
             Kind::CloneProject { machine, url, into, .. } => {
                 let (url, into) = (trimmed(url, cx), trimmed(into, cx));
                 if url.is_empty() || into.is_empty() {

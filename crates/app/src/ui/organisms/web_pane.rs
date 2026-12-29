@@ -4,6 +4,7 @@
 use crate::ask::ask;
 use crate::frames::{self, Line, News, Shown, TILE};
 use crate::launcher;
+use crate::plugins::{BROWSER, Doing, Plugins};
 use crate::root::clean::bytes;
 use crate::root::{
     Cancel, Confirm, FindNext, FindPrevious, MenuDown, MenuUp, ScaleDown, ScaleReset, ScaleUp,
@@ -35,6 +36,8 @@ pub enum WebEvent {
     /// Nút ba chấm.
     More(Point<Pixels>),
     Install,
+    /// Đừng mời cài plugin nữa.
+    Quiet,
     /// Những chỗ vừa chỉ trên trang, đưa cho agent.
     Tell(String),
 }
@@ -60,6 +63,20 @@ struct Seen {
     title: String,
     icon: String,
 }
+
+/// Hai ngón đang vuốt ngang để lùi hoặc tới.
+#[derive(Default)]
+struct Swipe {
+    /// Đi ngang bao xa: dương là lùi.
+    far: f32,
+    down: f32,
+    /// Trang không cuộn ngang được nữa, nên cú vuốt là để lùi hoặc tới. Trống là đang hỏi.
+    free: Option<bool>,
+    asked: bool,
+}
+
+/// Vuốt quá mức này thì đổi trang.
+const SWIPE: f32 = 110.;
 
 struct Find {
     input: Entity<TextInput>,
@@ -125,6 +142,14 @@ pub struct WebPane {
     /// Địa chỉ vừa mở, để còn hiện khi trang hỏng.
     last: String,
     asked: Option<(u32, u32)>,
+    /// Cỡ khung vừa đổi, chờ nó đứng yên rồi mới xin hình cỡ mới.
+    waiting: Option<(u32, u32)>,
+    swipe: Option<Swipe>,
+    scrolled: std::time::Instant,
+    /// Còn hiện dòng mời cài plugin.
+    pub invite: bool,
+    /// Còn trang của lần trước chưa mở lại.
+    back_to: bool,
     /// Số hình đã nhận, và số thứ tự của hình đang hiện.
     received: u64,
     shown: u64,
@@ -187,6 +212,15 @@ fn decode(jpeg: &[u8]) -> Option<Arc<RenderImage>> {
         pixel.0.swap(0, 2);
     }
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(image)])))
+}
+
+thread_local! {
+    /// Độ nét của màn hình đang dùng.
+    static SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.) };
+}
+
+pub fn set_scale(scale: f32) {
+    SCALE.set(scale);
 }
 
 impl WebPane {
@@ -252,6 +286,11 @@ impl WebPane {
             picked: false,
             last: String::new(),
             asked: None,
+            waiting: None,
+            swipe: None,
+            scrolled: std::time::Instant::now(),
+            back_to: false,
+            invite: true,
             received: 0,
             shown: 0,
             visible: false,
@@ -513,6 +552,7 @@ impl WebPane {
         self.tab()
             .map(|t| if t.title.is_empty() { t.url.clone() } else { t.title.clone() })
             .filter(|t| !t.is_empty() && t != "about:blank")
+            .or_else(|| self.last.split_once("://").map(|(_, rest)| rest.trim_end_matches('/').to_owned()))
             .unwrap_or_else(|| t!("Browser").into())
     }
 
@@ -524,7 +564,8 @@ impl WebPane {
         if self.url() != before && !self.opening {
             self.error = None;
         }
-        if !self.typing {
+        self.back_to &= self.tab().is_none();
+        if !self.typing && !self.back_to {
             let url = self.url().to_owned();
             self.address.update(cx, |a, cx| a.set(&url, cx));
         }
@@ -556,6 +597,18 @@ impl WebPane {
         cx.notify();
     }
 
+    /// Trang người dùng đang xem, để lần sau mở lại đúng nó. Trang riêng của Chrome thì không nhớ.
+    pub fn at_page(&self) -> Option<&str> {
+        Some(self.url()).filter(|u| u.contains("://") && !u.starts_with("chrome"))
+    }
+
+    /// Lần trước tắt app khi đang xem trang này. Khung hiện ra thì mở lại.
+    pub fn remember(&mut self, url: String, cx: &mut Context<Self>) {
+        self.address.update(cx, |a, cx| a.set(&url, cx));
+        self.last = url;
+        self.back_to = true;
+    }
+
     fn is_blank(&self) -> bool {
         self.is_own() && self.url().is_empty() && self.last.is_empty()
     }
@@ -573,13 +626,8 @@ impl WebPane {
             let often = ask(&client, often).await;
             let _ = this.update(cx, |this, cx| {
                 if let Ok(Reply::Ports { ports }) = ports {
-                    // Cổng của chính agent và của chương trình khác trong máy thì không phải thứ cần xem.
-                    let agent = |p: &Port| {
-                        ["claude", "codex", "cursor", "gemini", "opencode"]
-                            .iter()
-                            .any(|a| p.program.starts_with(a))
-                    };
-                    this.servers = ports.into_iter().filter(|p| p.here && !agent(p)).collect();
+                    // Của chương trình khác trong máy thì không phải thứ cần xem.
+                    this.servers = ports.into_iter().filter(|p| p.here).collect();
                 }
                 match often {
                     Ok(Reply::Text { text }) => this.often = serde_json::from_str(&text).unwrap_or_default(),
@@ -638,6 +686,9 @@ impl WebPane {
 
     /// Khung vừa hiện mà trang chưa có thì mở luôn: trình duyệt nhớ những tab lần trước.
     pub fn wake(&mut self, cx: &mut Context<Self>) {
+        if self.visible && std::mem::take(&mut self.back_to) && !self.is_own() {
+            return self.open(self.last.clone(), cx);
+        }
         if self.visible && !self.opening && self.is_own() {
             self.run(Action::Open { url: String::new(), new_tab: false, hidden: Some(true) }, cx);
         }
@@ -646,6 +697,12 @@ impl WebPane {
     pub fn run(&mut self, action: Action, cx: &mut Context<Self>) {
         self.error = None;
         self.opening = matches!(action, Action::Open { .. });
+        if self.opening && !self.state.running && !self.is_own() {
+            // Chrome chỉ nhận độ nét lúc mở lên, nên phải nói trước là màn hình này nét bao nhiêu.
+            let scale = SCALE.get();
+            self.ask_size(((1280. * scale) as u32, (800. * scale) as u32), scale);
+            self.asked = None;
+        }
         let client = self.client.clone();
         let request = self.request(action);
         cx.spawn(async move |this, cx| {
@@ -676,14 +733,9 @@ impl WebPane {
         let picked = self.chosen.and_then(|i| self.found.get(i)).map(|s| s.url.clone());
         self.found.clear();
         self.chosen = None;
-        let url = picked.unwrap_or_else(|| launcher::address(self.address.read(cx).text()));
-        if url.starts_with(launcher::SEARCH) && !self.is_own() {
-            // Chrome trong khung tự khai là do chương trình điều khiển, nên Google bắt giải captcha mãi.
-            // Tìm kiếm là việc của người, để Chrome của người làm.
-            self.typing = false;
-            let shown = self.url().to_owned();
-            self.address.update(cx, |a, cx| a.set(&shown, cx));
-            return self.open_outside(url, cx);
+        let mut url = picked.unwrap_or_else(|| launcher::address(self.address.read(cx).text()));
+        if let Some(words) = url.strip_prefix(launcher::SEARCH).filter(|_| !self.is_own()) {
+            url = format!("{}{words}", launcher::CALM_SEARCH);
         }
         window.focus(&self.focus, cx);
         self.open(url, cx);
@@ -735,6 +787,89 @@ impl WebPane {
         let Some((x, y)) = self.at(position) else { return };
         let button = self.held.unwrap_or(Press::None);
         self.send(Input::Mouse { kind, x, y, button, clicks: clicks as u32, modifiers: bits(m) });
+    }
+
+    /// Vuốt hai ngón ngang. Trang còn cuộn ngang được thì cú vuốt là của trang.
+    fn swiped(&mut self, e: &ScrollEvent, cx: &mut Context<Self>) {
+        let by = match e.delta {
+            ScrollDelta::Pixels(by) => by,
+            // Windows báo bàn rê như bánh lăn. Giữ Shift mà lăn thì là cuộn ngang, không phải vuốt.
+            ScrollDelta::Lines(_) if cfg!(windows) && !e.modifiers.shift => {
+                e.delta.pixel_delta(gpui::px(40.))
+            }
+            ScrollDelta::Lines(_) => return,
+        };
+        let idle = std::mem::replace(&mut self.scrolled, std::time::Instant::now()).elapsed();
+        if e.touch_phase == TouchPhase::Started || idle > Duration::from_millis(250) {
+            self.swipe = Some(Swipe::default());
+        }
+        let Some((x, y)) = self.at(e.position) else { return };
+        let Some(swipe) = &mut self.swipe else { return };
+        swipe.far += f32::from(by.x);
+        swipe.down += f32::from(by.y).abs();
+        if swipe.down > swipe.far.abs() && swipe.down > 12. {
+            self.swipe = None;
+            return cx.notify();
+        }
+        let (far, free) = (swipe.far, swipe.free == Some(true));
+        let there = if far > 0. { self.more().back } else { self.more().forward };
+        // Mac báo lúc nhấc tay; nơi khác thì đủ xa là đi.
+        let lifted = e.touch_phase == TouchPhase::Ended;
+        if lifted || !cfg!(target_os = "macos") && free && far.abs() > SWIPE {
+            self.swipe = None;
+            if free && there && far.abs() > SWIPE {
+                self.run(if far > 0. { Action::Back } else { Action::Forward }, cx);
+            }
+            return cx.notify();
+        }
+        if free {
+            return cx.notify();
+        }
+        let Some(swipe) = self.swipe.as_mut().filter(|s| there && far.abs() > 6. && !s.asked) else { return };
+        swipe.asked = true;
+        let left = far > 0.;
+        let code = format!(
+            "(() => {{ let e = document.elementFromPoint(innerWidth * {x}, innerHeight * {y}); \
+             for (; e; e = e.parentElement) {{ const s = getComputedStyle(e), root = e === document.scrollingElement; \
+             if (s.overscrollBehaviorX !== 'auto') return true; \
+             if (e.scrollWidth <= e.clientWidth + 1 || !(root || /auto|scroll/.test(s.overflowX))) continue; \
+             if ({left} ? e.scrollLeft > 0 : e.scrollLeft + e.clientWidth < e.scrollWidth - 1) return true }} \
+             return false }})()"
+        );
+        let (client, request) = (self.client.clone(), self.request(Action::Eval { code, seconds: None }));
+        cx.spawn(async move |this, cx| {
+            let taken =
+                !matches!(ask(&client, request).await, Ok(Reply::Text { text }) if text.trim() == "false");
+            let _ = this.update(cx, |this, _| {
+                if let Some(swipe) = &mut this.swipe {
+                    swipe.free = Some(!taken);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Mũi tên hiện dần ở mép khi vuốt.
+    fn swipe_mark(&self) -> Option<Div> {
+        let far = self.swipe.as_ref().filter(|s| s.free == Some(true)).map(|s| s.far)?;
+        let part = (far.abs() / SWIPE).min(1.);
+        let mark = div()
+            .size(px(36.))
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(if part >= 1. { tokens::accent() } else { tokens::panel() })
+            .border_1()
+            .border_color(tokens::line())
+            .opacity(0.3 + 0.7 * part)
+            .child(glyph(
+                if far > 0. { icon::BACK } else { icon::CHEVRON },
+                if part >= 1. { tokens::side() } else { tokens::text() },
+            ));
+        let edge = px(4. + 14. * part);
+        let bar = div().absolute().top_0().bottom_0().flex().items_center().child(mark);
+        Some(if far > 0. { bar.left(edge) } else { bar.right(edge) })
     }
 
     /// Phím của trình duyệt, không gửi vào trang.
@@ -804,19 +939,39 @@ impl WebPane {
     }
 
     /// Xin hình đúng cỡ khung, không lớn hơn: đỡ băng thông mà vẫn nét.
-    fn fit(&mut self, size: Size<Pixels>, scale: f32) {
+    fn fit(&mut self, size: Size<Pixels>, scale: f32, cx: &mut Context<Self>) {
         let want = ((f32::from(size.width) * scale) as u32, (f32::from(size.height) * scale) as u32);
         // Kéo vạch chia thì cỡ đổi liên tục: chỉ xin lại khi lệch đáng kể.
         let direct = self.is_direct();
         if direct && self.line.is_none() {
             return;
         }
-        // Lấy thẳng thì phải đúng từng điểm mới nét.
-        let slack = if direct { 1 } else { 24 };
-        let close = |a: u32, b: u32| a.abs_diff(b) < slack;
-        if want.0 < 50 || self.asked.is_some_and(|a| close(a.0, want.0) && close(a.1, want.1)) {
+        if want.0 < 50 || self.asked == Some(want) {
+            self.waiting = None;
             return;
         }
+        // Phải đúng từng điểm mới nét. Nhưng hình gửi tới thì mỗi lần đổi cỡ là một lần bắt đầu lại, nên đang kéo
+        // vạch chia thì chờ thả tay đã.
+        if !direct && self.asked.is_some() {
+            if self.waiting.replace(want) != Some(want) {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_millis(140)).await;
+                    let _ = this.update(cx, |this, _| {
+                        if this.waiting == Some(want) {
+                            this.waiting = None;
+                            this.ask_size(want, scale);
+                        }
+                    });
+                })
+                .detach();
+            }
+            return;
+        }
+        self.ask_size(want, scale);
+    }
+
+    fn ask_size(&mut self, want: (u32, u32), scale: f32) {
+        let direct = self.is_direct();
         self.asked = Some(want);
         self.asked_at = std::time::Instant::now();
         let (width, height, tab) = (want.0, want.1, self.page.clone());
@@ -980,11 +1135,82 @@ impl WebPane {
         )
     }
 
+    /// Cài thẳng từ đây, và cho thấy đã tải tới đâu.
+    fn install_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let own = cx.global::<Plugins>();
+        let size = own.offers.iter().find(|o| o.id == BROWSER).map(|o| own.to_fetch(o)).filter(|b| *b > 0);
+        let text = match own.doing.get(BROWSER) {
+            Some(Doing::Loading(got, whole)) if *whole > 0 => {
+                let part = *got as f32 / *whole as f32;
+                let about = t!("Installing, {} of {}", bytes(*got), bytes(*whole));
+                return div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().w(px(120.)).child(usage_bar(part, tokens::accent(), 4.)))
+                    .child(note(about).text_xs())
+                    .into_any_element();
+            }
+            Some(Doing::Loading(..)) => return note(t!("Installing…")).text_xs().into_any_element(),
+            Some(Doing::Failed(_)) => t!("Try installing again").to_owned(),
+            None => match size {
+                Some(size) => t!("Install the x-agents browser ({})", bytes(size)),
+                None => t!("Install the x-agents browser").into(),
+            },
+        };
+        button("cai-plugin", text, Some(tokens::accent()))
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(WebEvent::Install)))
+            .into_any_element()
+    }
+
+    /// Đang xem Chrome qua hình: nói rõ, và mời dùng trình duyệt của x-agents.
+    fn invitation(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.is_own() || self.remote || !self.invite || !self.state.running {
+            return None;
+        }
+        let about =
+            t!("This is a live picture of Chrome. The x-agents browser is sharper and keeps your sign-ins.");
+        Some(
+            div()
+                .flex_none()
+                .px_3()
+                .py_1()
+                .flex()
+                .items_center()
+                .gap_3()
+                .border_b_1()
+                .border_color(tokens::line())
+                .bg(tokens::panel())
+                .child(note(about).text_xs().flex_1().min_w_0())
+                .child(div().flex_none().child(self.install_button(cx)))
+                .child(quiet_icon_button("thoi-moi", icon::CLOSE).on_click(cx.listener(|this, _, _, cx| {
+                    this.invite = false;
+                    cx.emit(WebEvent::Quiet);
+                    cx.notify();
+                }))),
+        )
+    }
+
     fn toolbar(&self, cx: &mut Context<Self>) -> Div {
         let tool = |id: &'static str, name, hint: &'static str| icon_button(id, name, hint).size(px(26.));
         let loading = self.opening || self.tab().is_some_and(|t| t.loading);
         let (own, more) = (self.is_own(), self.more());
-        let faded = |d: Stateful<Div>, on: bool| if own && !on { d.opacity(0.35) } else { d };
+        // Không có trang để tới thì nút không bấm được, như mọi trình duyệt.
+        let way =
+            |id: &'static str, name, hint: &'static str, on: bool, to: Action, cx: &mut Context<Self>| {
+                match on {
+                    true => tool(id, name, hint)
+                        .on_click(cx.listener(move |this, _, _, cx| this.run(to.clone(), cx))),
+                    false => div()
+                        .id(id)
+                        .size(px(26.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(glyph(name, tokens::dim().opacity(0.4))),
+                }
+            };
         div()
             .flex_none()
             .h(px(38.))
@@ -994,14 +1220,8 @@ impl WebPane {
             .gap_1()
             .border_b_1()
             .border_color(tokens::line())
-            .child(
-                faded(tool("lui", icon::BACK, t!("Back")), more.back)
-                    .on_click(cx.listener(|this, _, _, cx| this.run(Action::Back, cx))),
-            )
-            .child(
-                faded(tool("toi", icon::CHEVRON, t!("Forward")), more.forward)
-                    .on_click(cx.listener(|this, _, _, cx| this.run(Action::Forward, cx))),
-            )
+            .child(way("lui", icon::BACK, t!("Back"), more.back, Action::Back, cx))
+            .child(way("toi", icon::CHEVRON, t!("Forward"), more.forward, Action::Forward, cx))
             .child(match loading && own {
                 true => tool("dung", icon::CLOSE, t!("Stop loading"))
                     .on_click(cx.listener(|this, _, _, cx| this.quietly(Action::Stop, cx))),
@@ -1328,9 +1548,12 @@ impl WebPane {
         let mut servers = Vec::new();
         for p in &self.servers {
             let at = format!("localhost:{}", p.port);
-            let about = p.program.clone();
             let url = format!("http://{at}");
-            servers.push(Self::blank_row(format!("may-chu-{}", p.port), "", (at, about), url, cx));
+            let words = match p.title.is_empty() {
+                true => (at, p.program.clone()),
+                false => (p.title.clone(), format!("{at} · {}", p.program)),
+            };
+            servers.push(Self::blank_row(format!("may-chu-{}", p.port), "", words, url, cx));
         }
         let mut often = Vec::new();
         for (i, s) in self.often.iter().enumerate() {
@@ -1388,7 +1611,7 @@ impl WebPane {
                         if fixed
                             && (dots(page.0) > bounds.size.width || dots(page.1) > bounds.size.height) =>
                     {
-                        contain(bounds, size(DevicePixels(page.0 as i32), DevicePixels(page.1 as i32)))
+                        contain(bounds, size(DevicePixels(page.0 as i32), DevicePixels(page.1 as i32)), scale)
                     }
                     // Nhỏ hơn khung là đang xem cỡ điện thoại: để ở giữa.
                     (true, _) if page.0 > 0 => {
@@ -1397,12 +1620,12 @@ impl WebPane {
                         let left = gpui::px((f32::from(bounds.left() + spare) * scale).round() / scale);
                         Bounds::new(point(left, bounds.top()), size)
                     }
-                    (_, Some(frame)) => contain(bounds, frame.size(0)),
+                    (_, Some(frame)) => contain(bounds, frame.size(0), scale),
                     _ => bounds,
                 };
-                this.update(cx, |this, _| {
+                this.update(cx, |this, cx| {
                     this.drawn = drawn;
-                    this.fit(bounds.size, scale);
+                    this.fit(bounds.size, scale, cx);
                 });
                 window.handle_input(&focus, ElementInputHandler::new(bounds, this.clone()), cx);
                 if direct {
@@ -1467,7 +1690,8 @@ impl WebPane {
                 }
                 d
             })
-            .on_scroll(cx.listener(|this, e: &ScrollEvent, _, _| {
+            .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
+                this.swiped(e, cx);
                 let Some((x, y)) = this.at(e.position) else { return };
                 let by = e.delta.pixel_delta(gpui::px(40.));
                 let (dx, dy) = (-f32::from(by.x), -f32::from(by.y));
@@ -1477,9 +1701,11 @@ impl WebPane {
 }
 
 /// Khung lớn nhất cùng tỉ lệ với hình, nằm giữa.
-fn contain(bounds: Bounds<Pixels>, image: Size<DevicePixels>) -> Bounds<Pixels> {
+fn contain(bounds: Bounds<Pixels>, image: Size<DevicePixels>, scale: f32) -> Bounds<Pixels> {
     let (w, h) = (image.width.0.max(1) as f32, image.height.0.max(1) as f32);
     let fit = (f32::from(bounds.size.width) / w).min(f32::from(bounds.size.height) / h);
+    // Lệch vài điểm thì vẽ đúng cỡ thật: co giãn chút xíu là nhoè cả trang.
+    let fit = if (fit * scale - 1.).abs() < 0.03 { 1. / scale } else { fit };
     let inner = size(gpui::px(w * fit), gpui::px(h * fit));
     // Dính mép trên cho liền với thanh địa chỉ.
     Bounds::new(point(bounds.left() + (bounds.size.width - inner.width) / 2., bounds.top()), inner)
@@ -1631,6 +1857,7 @@ impl EventEmitter<WebEvent> for WebPane {}
 
 impl Render for WebPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        SCALE.set(window.scale_factor());
         self.picked &= self.address.read(cx).focus.is_focused(window);
         for old in self.old.drain(..) {
             let _ = window.drop_image(old);
@@ -1655,8 +1882,8 @@ impl Render for WebPane {
             let text = match (self.opening, have) {
                 (true, _) => t!("Opening the browser…"),
                 (_, true) => t!("The browser is not open."),
-                _ => t!("Install the Browser plugin to open web pages right here. Or watch the \
-                 Chrome the agent is using."),
+                _ => t!("Install the x-agents browser to open web pages right here: sharp, with your \
+                 sign-ins kept. Or watch the Chrome on this machine."),
             };
             div()
                 .size_full()
@@ -1665,19 +1892,13 @@ impl Render for WebPane {
                 .items_center()
                 .justify_center()
                 .gap_4()
-                .child(note(text))
+                .child(note(text).px_6().max_w(px(520.)).text_center())
                 // Trang bị đóng từ nơi khác thì tab này cũng sắp đi theo, không cần nút gì.
                 .when(!self.opening && !(self.met && self.state.running), |d| {
-                    d.when(!have, |d| {
-                        d.child(
-                            button("cai-plugin", t!("Install the Browser plugin"), Some(tokens::accent()))
-                                .on_click(cx.listener(|_, _, _, cx| cx.emit(WebEvent::Install))),
-                        )
-                    })
-                    .child(
+                    d.when(!have, |d| d.child(self.install_button(cx))).child(
                         button(
                             "mo-chrome",
-                            if have { t!("Open browser") } else { t!("Open Chrome") },
+                            if have { t!("Open browser") } else { t!("Use Chrome instead") },
                             have.then(tokens::accent),
                         )
                         .on_click(cx.listener(|this, _, window, cx| this.go(window, cx))),
@@ -1717,6 +1938,7 @@ impl Render for WebPane {
                     )
             })
             .child(self.toolbar(cx))
+            .children(self.invitation(cx))
             .children(self.error.clone().map(|e| error(e).flex_none().px_3().py_1().text_xs()))
             .child(
                 div()
@@ -1768,6 +1990,7 @@ impl Render for WebPane {
                     .children(self.suggestions(cx))
                     .children(self.pointing(cx).filter(|_| !blank))
                     .children(self.ask_card(cx))
+                    .children(self.swipe_mark())
                     .when(!self.over.is_empty() && !blank, |d| {
                         d.child(
                             div()

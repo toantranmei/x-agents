@@ -456,6 +456,7 @@ mod tests {
             worktrees: vec![w(&web, true), w(&tree, false)],
             problem: None,
             setup: String::new(),
+            folders: Vec::new(),
         };
         // Giờ của một ngày sau, để phiên vừa ghi không bị coi là đang mở.
         let now = crate::status::now() + DAY;

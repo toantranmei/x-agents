@@ -67,6 +67,12 @@ Theo chỗ đang xem, tự cập nhật, tô màu file đã đổi so với comm
 
 Bấm chuột phải để tạo, đổi tên, xoá; hai nút ở đầu cây tạo ở thư mục gốc. Gõ tên có dấu `/` thì các thư mục ở giữa được tạo luôn. Không bao giờ đè lên file đang có. Đổi tên thì tab đang xem file đó đi theo. Xoá không hỏi lại, nhưng bản đã xoá được cất ở `~/.x-agents/discarded` 30 ngày và có nút "Lấy lại" ngay bên dưới.
 
+Thả file từ Finder hay Explorer vào cây để chép vào dự án, kể cả dự án ở máy đã ghép; kéo một mục trong cây để dời nó.
+
+### Thư mục ngoài dự án
+
+Bấm chuột phải vào dự án, chọn *Thư mục ngoài dự án…*, hoặc bấm nút liên kết phía trên cây thư mục. Agent mở sau đó đọc và sửa được các thư mục này, chúng cũng hiện trong cây và khi tìm kiếm. Không có gì bị chép. Cursor chưa có lựa chọn thêm thư mục nên không tự có quyền vào. Dùng lệnh thì là `x-agents link <dự án> <thư mục>`.
+
 ## Tìm chữ trong cả dự án
 
 ⇧⌘F. Gõ tới đâu tìm tới đó, ↑ ↓ rồi Enter để mở file ở đúng dòng. Bỏ qua những gì git bỏ qua, file không phải chữ và file trên 16 MB; hiện tối đa 2.000 dòng. Có hai nút để phân biệt hoa thường và để tìm theo biểu thức chính quy.
@@ -128,6 +134,12 @@ Nói chuyện với Claude, Codex hoặc Cursor trong khung chat thay vì termin
 - Phần chạy nền giữ agent, nên đóng app thì agent vẫn làm, và máy đã ghép xem được cùng cuộc chat. Rảnh 10 phút thì tiến trình agent tự tắt, nhắn tiếp là bật lại đúng phiên.
 
 Nội dung lưu ở `~/.x-agents/chats`; đóng tab là xoá bản đó, còn phiên của Claude và Codex vẫn ở chỗ của chúng.
+
+## Liên kết và ảnh trong terminal
+
+Bấm vào địa chỉ web, đường dẫn file hay ảnh để chọn cách mở. ⌘ hoặc Ctrl+bấm thì mở ngay; thêm Shift để dùng cách thứ hai. Đổi ở *Cài đặt › Terminal*.
+
+Claude Code tự hiện ảnh khi chạy trong x-agents. Chương trình khác dùng chuẩn Kitty, iTerm2 hay Sixel cũng hiện được ảnh.
 
 ## Nhiều tài khoản
 

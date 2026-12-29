@@ -6,6 +6,7 @@ use crate::theme;
 use crate::ui::organisms::past_pane::{PastEvent, PastPane};
 use crate::ui::organisms::settings::Section;
 use crate::ui::organisms::tree_pane::{TreeEvent, TreePane};
+use x_agents_core::scope::plain;
 use x_agents_core::usage::Account;
 use x_agents_lang::t;
 
@@ -44,17 +45,32 @@ impl Root {
         self.ensure_past(window, cx);
         let place = self.layout.selected.clone().filter(|_| self.layout.tree && !self.layout.past);
         if self.tree.as_ref().map(|t| &t.place) == place.as_ref() {
+            if let Some(tree) = &self.tree {
+                let linked = self.linked_at(&tree.place);
+                tree.view.clone().update(cx, |t, cx| t.set_linked(linked, cx));
+            }
             return;
         }
         self.tree = None;
         let Some(place) = place else { return };
         let Some(client) = self.client_on(machine_of_path(&place)).cloned() else { return };
         let open = self.layout.opened.get(&place).cloned().unwrap_or_default();
-        let view = cx.new(|cx| TreePane::new(place.clone(), open, client, cx));
+        let view = cx.new(|cx| TreePane::new(place.clone(), self.linked_at(&place), open, client, cx));
         let at = place.clone();
         let events = cx.subscribe_in(&view, window, move |this, tree, event, window, cx| match event {
             TreeEvent::Open(path) => this.show_extra(Extra::File { path: at.join(path) }, window, cx),
             TreeEvent::Insert(path) => this.insert_path(path, window, cx),
+            TreeEvent::Bring(place, dir, files) => {
+                let tree = tree.downgrade();
+                let done = move |_: &mut Root, cx: &mut Context<Root>| {
+                    let _ = tree.update(cx, |t, cx| t.reload(cx));
+                };
+                this.bring_files(place.clone(), dir.clone(), files.clone(), done, cx);
+            }
+            TreeEvent::Link => this.link_folders(None, window, cx),
+            TreeEvent::Menu { path, at: spot, .. } if this.linked_at(&at).contains(path) => {
+                this.linked_menu(at.clone(), PathBuf::from(path), tree.downgrade(), *spot, window, cx);
+            }
             TreeEvent::Menu { path, dir, at: spot } => {
                 let from = extras::Source::Tree(tree.downgrade());
                 this.file_menu(at.clone(), path.clone(), *dir, true, from, *spot, window, cx);
@@ -68,6 +84,15 @@ impl Root {
             TreeEvent::Gone(path) => this.files_gone(&at.join(path), window, cx),
         });
         self.tree = Some(Tree { place, view, _events: events });
+    }
+
+    /// Thư mục ngoài của dự án đang mở ở `place`, viết như cây thư mục cần.
+    fn linked_at(&self, place: &Path) -> Vec<String> {
+        let here = |p: &&Project| p.path == place || p.worktrees.iter().any(|w| w.path == place);
+        let project = self.projects.iter().find(here);
+        project.map_or(Vec::new(), |p| {
+            p.folders.iter().map(|f| x_agents_core::os::slashed(f).display().to_string()).collect()
+        })
     }
 
     fn ensure_past(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -94,6 +119,8 @@ impl Root {
 
     /// Gõ đường dẫn vào terminal: agent thì kèm `@` để nó tự đọc file.
     pub(crate) fn insert_path(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let path = plain(Path::new(path)).to_string_lossy();
+        let path = path.as_ref();
         let quoted = if path.chars().all(|c| c.is_alphanumeric() || "/._-".contains(c)) {
             path.to_owned()
         } else {

@@ -103,7 +103,24 @@ impl TabMenu {
     fn render_main(&self, items: &[Item], cx: &mut Context<Root>) -> Stateful<Div> {
         let tool = |id: &'static str, name, hint: &'static str| icon_button(id, name, hint).size(px(26.));
         let mut list = div().flex().flex_col().p_1();
+        let typing = !self.search.read(cx).text().trim().is_empty();
+        let mut before = None;
         for (i, item) in items.iter().enumerate() {
+            // Mỗi loại một tên, để không ai lẫn trang đang chạy với phiên cũ hay với agent.
+            let head = match item {
+                _ if typing => None,
+                Item::Quick(_) => Some(t!("Quick commands")),
+                Item::Port(_) => Some(t!("Websites running in this project")),
+                Item::Session(_) => Some(t!("Recent sessions")),
+                _ => None,
+            };
+            if head != before {
+                list = match head {
+                    Some(name) => list.child(note(name).text_xs().px_2().pt_2().pb_1()),
+                    None => list.child(div().h(px(1.)).mx_2().my_1().bg(tokens::soft_line())),
+                };
+                before = head;
+            }
             list = list.child(self.render_item(i, item, cx));
         }
         sheet("menu-tab", width())
@@ -170,14 +187,20 @@ impl TabMenu {
             Item::Session(s) => {
                 (agent_mark(s.kind, 14.).into_any_element(), s.title.clone(), Some(session_hint(s)))
             }
-            Item::Port(port, program) => (
-                glyph(icon::GLOBE, tokens::dim()).into_any_element(),
-                format!("localhost:{port}"),
-                Some(program.clone()),
-            ),
+            Item::Port(p) => {
+                let at = format!("localhost:{}", p.port);
+                let (name, about) = match p.title.is_empty() {
+                    true => (at, p.program.clone()),
+                    false => (p.title.clone(), format!(":{}", p.port)),
+                };
+                (glyph(icon::GLOBE, tokens::dim()).into_any_element(), name, Some(about))
+            }
             Item::File(path) => {
                 let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                let dir = path.parent().map(|d| d.display().to_string()).filter(|d| !d.is_empty());
+                let dir = path
+                    .parent()
+                    .map(|d| x_agents_core::scope::plain(d).display().to_string())
+                    .filter(|d| !d.is_empty());
                 (glyph(icon::NOTE, tokens::dim()).into_any_element(), name, dir)
             }
             Item::Url(url) => (

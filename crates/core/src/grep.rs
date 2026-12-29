@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Read;
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use x_agents_lang::t;
@@ -96,6 +96,30 @@ pub fn grep(place: &Path, query: &Query, asker: u64) -> Result<(Vec<Found>, bool
         }
     }
     Ok((out, more))
+}
+
+/// Như `grep`, rồi tìm tiếp trong các thư mục ngoài đi kèm. File ở ngoài mang đường dẫn đầy đủ.
+pub fn grep_with(
+    place: &Path,
+    folders: &[PathBuf],
+    query: &Query,
+    asker: u64,
+) -> Result<(Vec<Found>, bool), String> {
+    let (mut all, mut more) = grep(place, query, asker)?;
+    for folder in folders {
+        let used: usize = all.iter().map(|f| f.spots.len()).sum();
+        if used >= MOST_LINES {
+            return Ok((all, true));
+        }
+        let (found, over) = grep(folder, query, asker)?;
+        more |= over;
+        all.extend(found.into_iter().map(|f| Found { path: join(folder, &f.path), ..f }));
+    }
+    Ok((all, more))
+}
+
+fn join(folder: &Path, path: &str) -> String {
+    crate::os::slashed(&folder.join(path)).display().to_string()
 }
 
 /// Dừng câu trước của `asker`, trả về cờ dừng của câu này.

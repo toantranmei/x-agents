@@ -116,6 +116,27 @@ impl Kind {
     }
 }
 
+/// Thêm vào lệnh mở agent những thư mục ngoài mà nó được đọc và sửa.
+pub fn with_folders(kind: Kind, line: &str, folders: &[std::path::PathBuf]) -> String {
+    // Cursor chưa có lựa chọn này.
+    if kind == Kind::Cursor {
+        return line.into();
+    }
+    let (head, tail) = match line.find(" -- ") {
+        Some(at) => line.split_at(at),
+        None => (line, ""),
+    };
+    let mut out = head.trim_end().to_owned();
+    for folder in folders {
+        let folder = quote(&folder.display().to_string());
+        // Lệnh mở lại phiên cũ đã mang theo từ lần trước.
+        if !out.contains(&format!("--add-dir {folder}")) {
+            out += &format!(" --add-dir {folder}");
+        }
+    }
+    out + tail
+}
+
 fn quote(s: &str) -> String {
     let plain = |c: char| c.is_ascii_alphanumeric() || "-_./".contains(c);
     if !s.is_empty() && s.chars().all(plain) { s.into() } else { format!("'{}'", s.replace('\'', r"'\''")) }
@@ -212,6 +233,21 @@ mod tests {
             "codex --model gpt-6-luna -c model_reasoning_effort=low"
         );
         assert_eq!(Kind::Claude.launch("claude-p", None, None, ""), "claude-p");
+    }
+
+    #[test]
+    fn adds_outside_folders_before_the_task() {
+        let folders = ["/a/tai lieu".into(), "/b".into()];
+        let with = |kind, line: &str| with_folders(kind, line, &folders);
+        assert_eq!(
+            with(Kind::Claude, "claude --model opus -- 'sửa -- lỗi'"),
+            "claude --model opus --add-dir '/a/tai lieu' --add-dir /b -- 'sửa -- lỗi'"
+        );
+        // Mở lại phiên cũ bằng lệnh đã có sẵn thì không thêm lần hai.
+        let once = with(Kind::Codex, "codex resume x");
+        assert_eq!(once, "codex resume x --add-dir '/a/tai lieu' --add-dir /b");
+        assert_eq!(with(Kind::Codex, &once), once);
+        assert_eq!(with(Kind::Cursor, "cursor-agent"), "cursor-agent");
     }
 
     #[test]

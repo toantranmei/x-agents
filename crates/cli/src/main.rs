@@ -28,6 +28,8 @@ x-agents: projects, worktrees and long-lived terminals
   x-agents ls                              projects, worktrees and running terminals
   x-agents add <folder>                    add a project
   x-agents forget <project>                remove it from the list (deletes no files)
+  x-agents link <project> <folder>         show agents a folder outside the project
+  x-agents unlink <project> <folder>       stop showing it (deletes no files)
 
   x-agents wt new <project> <branch> [--from <base branch>]
   x-agents wt check <project> <branch|path>      see what would be lost
@@ -135,6 +137,12 @@ fn go(args: &[&str]) -> Res<()> {
             Ok(())
         }
         ["forget", project] => done(&paths, Request::ProjectForget { project: project.to_string() }),
+        ["link", project, path] => {
+            done(&paths, Request::ProjectLink { project: project.to_string(), path: there(path)? })
+        }
+        ["unlink", project, path] => {
+            done(&paths, Request::ProjectUnlink { project: project.to_string(), path: there(path)? })
+        }
         ["wt", "new", project, branch, rest @ ..] => {
             let base = match rest {
                 [] => None,

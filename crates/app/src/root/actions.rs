@@ -144,6 +144,28 @@ impl Root {
         window.focus(&first, cx);
     }
 
+    /// Thư mục ngoài của một dự án; `None` là dự án đang xem.
+    pub(crate) fn link_folders(
+        &mut self,
+        project: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let found = match project {
+            Some(id) => self.projects.iter().find(|p| p.id == id),
+            None => self.selected_project(),
+        };
+        let Some(p) = found else { return };
+        let (project, name, folders) = (p.id.clone(), p.name.clone(), p.folders.clone());
+        let machine = machine_of_path(&p.path);
+        let hint =
+            if machine == 0 { t!("~/projects/design") } else { t!("~/projects/web or D:\\projects\\web") };
+        let path = cx.new(|cx| TextInput::new(hint, cx));
+        let first = path.read(cx).focus.clone();
+        self.show_dialog(Kind::LinkFolders { machine, project, name, folders, path }, window, cx);
+        window.focus(&first, cx);
+    }
+
     pub(crate) fn add_folder(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.ask(Request::ProjectAdd { path }, window, cx, |this, result, window, cx| match result {
             Ok(Reply::Project { project }) => this.project_added(project, window, cx),

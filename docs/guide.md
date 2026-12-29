@@ -59,6 +59,16 @@ alias claude-work='CLAUDE_CONFIG_DIR=~/.claude-work claude'
 
 Codex uses `CODEX_HOME`. The agent asks you to sign in the first time.
 
+### Links and pictures
+
+Click a web address, a file path or a picture in a terminal to choose how to open it. ⌘ or Ctrl+click opens it right away; add Shift for the second choice. Change this in *Settings › Terminal*.
+
+Claude Code shows pictures by itself in x-agents. Pictures are also shown for other programs that use Kitty, iTerm2 or Sixel graphics.
+
+### Folders outside the project
+
+Right-click a project and choose *Folders outside the project…*, or use the link button above the file tree. Agents you open afterwards can read and edit those folders, and they appear in the file tree and in search. Nothing is copied. Cursor has no option for extra folders, so it does not get access by itself.
+
 ### New worktrees
 
 Files that Git ignores but a new worktree needs can be listed in `.worktreeinclude` at the project root, one path per line, no wildcards. Without that file, x-agents copies `.env*` from the root.

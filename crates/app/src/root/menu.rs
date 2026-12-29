@@ -4,6 +4,7 @@ use super::*;
 use crate::layout::Extra;
 use crate::ui::organisms::settings::Section;
 use x_agents_core::accounts::Account;
+use x_agents_core::ports::Port;
 use x_agents_core::sessions::Session;
 use x_agents_lang::t;
 
@@ -248,7 +249,7 @@ impl Root {
                 let name = Some(quick.label().to_owned());
                 self.open_named(Slot::Tab, Some(quick.line), name, window, cx);
             }
-            Item::Port(port, _) => {
+            Item::Port(Port { port, .. }) => {
                 let machine = self.layout.selected.as_ref().map_or(0, |p| machine_of_path(p));
                 self.open_port(machine, port, window, cx);
             }

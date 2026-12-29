@@ -22,7 +22,7 @@ serde.workspace = true
 serde_json.workspace = true
 async-channel = "2"
 base64 = "0.22"
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "tiff"] }
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "tiff", "webp"] }
 pulldown-cmark = { version = "0.13", default-features = false }
 # Bộ phân tích cú pháp và luật tô màu của từng ngôn ngữ, đúng bộ mà Zed, Neovim, Helix dùng.
 tree-sitter = "0.27"

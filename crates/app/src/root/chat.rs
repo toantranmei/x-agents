@@ -78,8 +78,9 @@ impl Root {
             }),
             cx.subscribe_in(&pane, window, move |this, _, event, window, cx| match event {
                 ChatEvent::Say(text) => this.say(text.clone(), cx),
-                ChatEvent::OpenPath(path) => this.open_path_from(id, path, window, cx),
-                ChatEvent::OpenLink(url) => this.open_link(machine_of_term(id), url, window, cx),
+                ChatEvent::Link { target, how } => {
+                    this.follow(id, window.mouse_position(), target.clone(), *how, window, cx);
+                }
                 ChatEvent::ToTerminal => this.move_to_terminal(id, window, cx),
                 ChatEvent::SignIn => this.sign_in(id, window, cx),
                 ChatEvent::OpenAgent => {

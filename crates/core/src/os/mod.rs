@@ -15,15 +15,15 @@ mod windows;
 use windows as own;
 
 pub use own::{
-    Asleep, Listener, Running, Stream, cwd_of, detach, end, find_program, foreground, into_std, is_runnable,
-    login_shell, memory, programs_seen, quiet, shell_args, shell_line, symlink, talk_to, tool_dirs,
-    tool_name, weigh_file,
+    Asleep, Listener, Running, Stream, console_host, cwd_of, detach, end, find_program, foreground, into_std,
+    is_runnable, login_shell, memory, programs_seen, quiet, shell_args, shell_line, symlink, talk_to,
+    tool_dirs, tool_name, weigh_file,
 };
 #[cfg(windows)]
 pub(crate) use own::{OLD_WINDOWS, SYSTEM, clean_system, installed, program, uninstall};
 pub(crate) use own::{
-    ask_to_quit, delete_as_admin, empty_trash, end_group, hidden_id, is_alive, is_online_only, names_of,
-    open_app, own_bytes, programs, same_file, to_trash, trash,
+    ask_to_quit, delete_as_admin, empty_trash, end_group, hidden_id, holder_of, is_alive, is_online_only,
+    names_of, open_app, own_bytes, programs, same_file, to_trash, trash,
 };
 #[cfg(target_os = "macos")]
 pub(crate) use own::{last_used, trash_as_admin};

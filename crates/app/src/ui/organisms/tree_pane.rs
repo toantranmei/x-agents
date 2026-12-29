@@ -3,17 +3,18 @@
 use crate::ask::{ask, rest};
 use crate::root::{Cancel, Confirm};
 use crate::ui::atoms::*;
-use crate::ui::molecules::{change_mark, tree_input, tree_row};
+use crate::ui::molecules::{Ghost, change_mark, tree_input, tree_row};
 use crate::ui::tokens;
 use crate::ui::tokens::px;
 use gpui::{prelude::*, *};
 use std::collections::{BTreeSet, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use x_agents_core::client::Client;
 use x_agents_core::files::{Dir, Entry};
 use x_agents_core::proto::{Change, Reply, Request};
+use x_agents_core::scope::plain;
 use x_agents_lang::t;
 
 pub enum TreeEvent {
@@ -32,6 +33,10 @@ pub enum TreeEvent {
     Moved(String, String),
     /// Vừa xoá.
     Gone(String),
+    /// Muốn thêm hoặc bớt thư mục ngoài.
+    Link,
+    /// Thả file từ ngoài vào thư mục này: gốc, và đường dẫn tính từ đó.
+    Bring(PathBuf, String, Vec<PathBuf>),
 }
 
 /// Đang gõ tên cho cái gì.
@@ -60,9 +65,12 @@ fn parent(path: &str) -> &str {
 pub struct TreePane {
     place: PathBuf,
     client: Arc<Client>,
+    /// Thư mục ngoài dự án, hiện như thư mục ở gốc. Thứ bên trong mang đường dẫn đầy đủ thay vì tính từ `place`.
+    linked: Vec<String>,
     open: BTreeSet<String>,
     dirs: HashMap<String, Vec<Entry>>,
-    stamp: Option<u64>,
+    /// Dấu của lần đọc trước, theo từng gốc; gốc `""` là `place`.
+    stamps: HashMap<String, u64>,
     /// File đã đổi so với commit gần nhất.
     changes: Vec<Change>,
     error: Option<String>,
@@ -84,13 +92,24 @@ struct Line {
     mark: Option<(&'static str, Hsla)>,
     /// Dòng này đang là ô gõ tên.
     typing: bool,
+    /// Là gốc của một thư mục ngoài dự án.
+    linked: bool,
 }
 
+/// Một mục đang được kéo trong cây.
+struct Dragged(String);
+
 impl TreePane {
-    pub fn new(place: PathBuf, open: BTreeSet<String>, client: Arc<Client>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        place: PathBuf,
+        linked: Vec<String>,
+        open: BTreeSet<String>,
+        client: Arc<Client>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let watch = cx.spawn(async move |this, cx| {
             for turn in 0u64.. {
-                let Ok(request) = this.read_with(cx, |this, _| this.request(false)) else { return };
+                let Ok(request) = this.read_with(cx, |this, _| this.requests(false)) else { return };
                 if refresh(&this, request, cx).await.is_err() {
                     return;
                 }
@@ -116,9 +135,10 @@ impl TreePane {
         Self {
             place,
             client,
+            linked,
             open,
             dirs: HashMap::new(),
-            stamp: None,
+            stamps: HashMap::new(),
             changes: Vec::new(),
             error: None,
             edit: None,
@@ -128,16 +148,51 @@ impl TreePane {
         }
     }
 
-    fn request(&self, fresh: bool) -> (Arc<Client>, Request) {
-        let dirs = std::iter::once(String::new()).chain(self.open.iter().cloned()).collect();
-        let unless = if fresh { None } else { self.stamp };
-        (self.client.clone(), Request::DirList { place: self.place.clone(), dirs, unless })
+    pub fn set_linked(&mut self, linked: Vec<String>, cx: &mut Context<Self>) {
+        if self.linked != linked {
+            self.linked = linked;
+            self.reload(cx);
+            cx.notify();
+        }
+    }
+
+    /// Dòng này thuộc thư mục ngoài nào; `""` là nằm trong dự án.
+    fn root_of(&self, path: &str) -> &str {
+        let within =
+            |r: &&String| path.strip_prefix(r.as_str()).is_some_and(|p| p.is_empty() || p.starts_with('/'));
+        self.linked.iter().filter(within).max_by_key(|r| r.len()).map_or("", |r| r)
+    }
+
+    /// Chỗ thật của một dòng: thư mục gốc, và đường dẫn tính từ đó.
+    fn seat(&self, path: &str) -> (PathBuf, String) {
+        match self.root_of(path) {
+            "" => (self.place.clone(), path.to_owned()),
+            root => (PathBuf::from(root), path[root.len()..].trim_start_matches('/').to_owned()),
+        }
+    }
+
+    /// Mỗi gốc hỏi riêng, và chỉ hỏi thư mục ngoài đang mở.
+    fn requests(&self, fresh: bool) -> Vec<(Arc<Client>, String, Request)> {
+        let roots = self.linked.iter().filter(|r| self.open.contains(*r)).cloned();
+        std::iter::once(String::new())
+            .chain(roots)
+            .map(|root| {
+                let inside = self.open.iter().filter(|p| self.root_of(p) == root).map(|p| self.seat(p).1);
+                let mut dirs: Vec<String> = inside.collect();
+                if !dirs.iter().any(String::is_empty) {
+                    dirs.insert(0, String::new());
+                }
+                let place = if root.is_empty() { self.place.clone() } else { PathBuf::from(&root) };
+                let unless = self.stamps.get(&root).copied().filter(|_| !fresh);
+                (self.client.clone(), root, Request::DirList { place, dirs, unless })
+            })
+            .collect()
     }
 
     fn toggle(&mut self, path: String, cx: &mut Context<Self>) {
         if !self.open.remove(&path) {
             self.open.insert(path);
-            let request = self.request(true);
+            let request = self.requests(true);
             cx.spawn(async move |this, cx| {
                 let _ = refresh(&this, request, cx).await;
             })
@@ -152,8 +207,8 @@ impl TreePane {
         self.edit.is_some()
     }
 
-    fn reload(&self, cx: &mut Context<Self>) {
-        let request = self.request(true);
+    pub fn reload(&self, cx: &mut Context<Self>) {
+        let request = self.requests(true);
         cx.spawn(async move |this, cx| {
             let _ = refresh(&this, request, cx).await;
         })
@@ -215,21 +270,24 @@ impl TreePane {
         }
         cx.notify();
         let name = edit.input.read(cx).text().trim().trim_end_matches('/').to_owned();
-        let (place, naming) = (self.place.clone(), edit.naming.clone());
+        let naming = edit.naming.clone();
         let (path, request) = match &naming {
             Naming::New { dir, folder } => {
-                let path = join(dir, &name);
-                (path.clone(), Request::FileMake { place, path, dir: *folder })
+                let whole = join(dir, &name);
+                let (place, path) = self.seat(&whole);
+                (whole, Request::FileMake { place, path, dir: *folder })
             }
             Naming::Old { path } => {
-                let to = join(parent(path), &name);
-                (to.clone(), Request::FileRename { place, path: path.clone(), to })
+                let whole = join(parent(path), &name);
+                let ((place, path), (_, to)) = (self.seat(path), self.seat(&whole));
+                (whole, Request::FileRename { place, path, to })
             }
         };
         if !keep || name.is_empty() || matches!(&naming, Naming::Old { path: old } if *old == path) {
             self.edit = None;
             return;
         }
+        let Some(edit) = &mut self.edit else { return };
         edit.busy = true;
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
@@ -268,9 +326,37 @@ impl TreePane {
         .detach();
     }
 
+    /// Thả lên một dòng: thư mục thì vào trong nó, file thì vào thư mục chứa nó.
+    fn landing(line: &Line) -> String {
+        if line.entry.dir { line.path.clone() } else { parent(&line.path).to_owned() }
+    }
+
+    fn bring(&mut self, dir: String, files: &ExternalPaths, cx: &mut Context<Self>) {
+        self.open_to(dir.clone(), cx);
+        let (place, dir) = self.seat(&dir);
+        cx.emit(TreeEvent::Bring(place, dir, files.paths().to_vec()));
+    }
+
+    fn shift(&mut self, from: String, dir: String, cx: &mut Context<Self>) {
+        let to = join(&dir, from.rsplit('/').next().unwrap_or(&from));
+        if to == from || self.linked.contains(&from) {
+            return;
+        }
+        if self.root_of(&from) != self.root_of(&dir) {
+            self.error = Some(t!("Move files between linked folders in your file manager.").into());
+            return cx.notify();
+        }
+        let ((place, path), (_, inside)) = (self.seat(&from), self.seat(&to));
+        self.run(Request::FileRename { place, path, to: inside }, cx, move |this, _, cx| {
+            this.open_to(dir, cx);
+            cx.emit(TreeEvent::Moved(from, to));
+        });
+    }
+
     /// Xoá ngay, không hỏi: bản đã xoá được cất và lấy lại được bằng một nút bấm.
     pub fn trash(&mut self, path: String, cx: &mut Context<Self>) {
-        let request = Request::FileTrash { place: self.place.clone(), path: path.clone() };
+        let (place, inside) = self.seat(&path);
+        let request = Request::FileTrash { place, path: inside };
         self.run(request, cx, move |this, reply, cx| {
             if let Reply::Kept { kept: Some(kept) } = reply {
                 this.gone = Some((path.clone(), kept));
@@ -280,8 +366,8 @@ impl TreePane {
     }
 
     fn bring_back(&mut self, cx: &mut Context<Self>) {
-        let Some((_, kept)) = self.gone.take() else { return };
-        let request = Request::FileUntrash { place: self.place.clone(), kept };
+        let Some((path, kept)) = self.gone.take() else { return };
+        let request = Request::FileUntrash { place: self.seat(&path).0, kept };
         self.run(request, cx, |_, _, _| {});
     }
 
@@ -320,6 +406,23 @@ impl TreePane {
 
     fn lines(&self) -> Vec<Line> {
         let mut out = Vec::new();
+        // Đứng đầu, để cây dài tới đâu cũng thấy.
+        for root in &self.linked {
+            let name = root.trim_end_matches('/').rsplit('/').next().unwrap_or(root).to_owned();
+            let (open, entry) = (self.open.contains(root), Entry { name, dir: true, ignored: false });
+            out.push(Line {
+                path: root.clone(),
+                entry,
+                depth: 0,
+                open,
+                mark: None,
+                typing: false,
+                linked: true,
+            });
+            if open {
+                self.collect(root, 1, &mut out);
+            }
+        }
         self.collect("", 0, &mut out);
         out
     }
@@ -330,14 +433,30 @@ impl TreePane {
             && at == dir
         {
             let entry = Entry { name: String::new(), dir: *folder, ignored: false };
-            out.push(Line { path: String::new(), entry, depth, open: false, mark: None, typing: true });
+            out.push(Line {
+                path: String::new(),
+                entry,
+                depth,
+                open: false,
+                mark: None,
+                typing: true,
+                linked: false,
+            });
         }
         for entry in self.dirs.get(dir).into_iter().flatten() {
             let path = join(dir, &entry.name);
             let typing = matches!(naming, Some(Naming::Old { path: at }) if *at == path);
             let open = entry.dir && self.open.contains(&path);
             let mark = self.mark(&path, entry.dir);
-            out.push(Line { path: path.clone(), entry: entry.clone(), depth, open, mark, typing });
+            out.push(Line {
+                path: path.clone(),
+                entry: entry.clone(),
+                depth,
+                open,
+                mark,
+                typing,
+                linked: false,
+            });
             // Liên kết vòng tròn thì cũng chỉ sâu tới mức người dùng tự bấm mở.
             if open {
                 self.collect(&path, depth + 1, out);
@@ -348,23 +467,34 @@ impl TreePane {
 
 async fn refresh(
     this: &WeakEntity<TreePane>,
-    (client, request): (Arc<Client>, Request),
+    requests: Vec<(Arc<Client>, String, Request)>,
     cx: &mut AsyncApp,
 ) -> Result<(), ()> {
-    let result = ask(&client, request).await;
-    this.update(cx, |this, cx| {
-        match result {
-            Ok(Reply::Dirs { dirs: Some(dirs), stamp }) => {
-                this.dirs = dirs.into_iter().map(|Dir { path, entries }| (path, entries)).collect();
-                this.stamp = Some(stamp);
-                this.error = None;
+    for (client, root, request) in requests {
+        let result = ask(&client, request).await;
+        this.update(cx, |this, cx| {
+            match result {
+                Ok(Reply::Dirs { dirs: Some(dirs), stamp }) => {
+                    let old: Vec<String> =
+                        this.dirs.keys().filter(|p| this.root_of(p) == root).cloned().collect();
+                    old.iter().for_each(|p| drop(this.dirs.remove(p)));
+                    let whole = |path: String| match (root.as_str(), path.as_str()) {
+                        ("", _) => path,
+                        (root, "") => root.to_owned(),
+                        (root, path) => format!("{root}/{path}"),
+                    };
+                    this.dirs.extend(dirs.into_iter().map(|Dir { path, entries }| (whole(path), entries)));
+                    this.stamps.insert(root, stamp);
+                    this.error = None;
+                }
+                Err(e) if this.error.as_ref() != Some(&e) => this.error = Some(e),
+                _ => return,
             }
-            Err(e) if this.error.as_ref() != Some(&e) => this.error = Some(e),
-            _ => return,
-        }
-        cx.notify();
-    })
-    .map_err(drop)
+            cx.notify();
+        })
+        .map_err(drop)?;
+    }
+    Ok(())
 }
 
 impl Render for TreePane {
@@ -403,6 +533,11 @@ impl Render for TreePane {
                         line.mark,
                     )
                     .group(group.clone())
+                    .when(line.linked, |d| {
+                        let whole = SharedString::from(plain(Path::new(&line.path)).display().to_string());
+                        d.child(glyph(icon::LINK, tokens::dim()).size(px(12.)))
+                            .tooltip(move |_, cx| cx.new(|_| Hint(whole.clone())).into())
+                    })
                     .child(
                         icon_button(
                             format!("chen-{i}"),
@@ -417,6 +552,26 @@ impl Render for TreePane {
                             let _ = put.update(cx, |_, cx| cx.emit(TreeEvent::Insert(insert.clone())));
                         }),
                     )
+                    .on_drag(Dragged(line.path.clone()), {
+                        let name = SharedString::from(line.entry.name.clone());
+                        move |_, _, _, cx| cx.new(|_| Ghost(name.clone()))
+                    })
+                    .drag_over::<Dragged>(|s, _, _, _| s.bg(tokens::around()))
+                    .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(tokens::around()))
+                    .on_drop({
+                        let (tree, dir) = (this.clone(), Self::landing(line));
+                        move |from: &Dragged, _, cx| {
+                            cx.stop_propagation();
+                            let _ = tree.update(cx, |t, cx| t.shift(from.0.clone(), dir.clone(), cx));
+                        }
+                    })
+                    .on_drop({
+                        let (tree, dir) = (this.clone(), Self::landing(line));
+                        move |files: &ExternalPaths, _, cx| {
+                            cx.stop_propagation();
+                            let _ = tree.update(cx, |t, cx| t.bring(dir.clone(), files, cx));
+                        }
+                    })
                     .on_mouse_down(MouseButton::Right, move |e, _, cx| {
                         cx.stop_propagation();
                         let event = TreeEvent::Menu { path: about.clone(), dir, at: e.position };
@@ -458,6 +613,10 @@ impl Render for TreePane {
                             cx.listener(|this, _, w, cx| this.start_new(String::new(), true, w, cx)),
                         ),
                     )
+                    .child(
+                        icon_button("thu-muc-ngoai", icon::LINK, t!("Folders outside the project"))
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(TreeEvent::Link))),
+                    )
                     .when(!self.open.is_empty(), |d| {
                         d.child(icon_button("gap-het", icon::UP, t!("Collapse all")).on_click(cx.listener(
                             |this, _, _, cx| {
@@ -469,7 +628,19 @@ impl Render for TreePane {
                     }),
             )
             .children(wrong.map(|e| error(e).px_3().pb_1().text_xs()))
-            .child(div().flex_1().min_h_0().child(list))
+            .child(
+                // Thả vào chỗ trống là vào gốc của dự án.
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(list)
+                    .on_drop(cx.listener(|this, from: &Dragged, _, cx| {
+                        this.shift(from.0.clone(), String::new(), cx);
+                    }))
+                    .on_drop(cx.listener(|this, files: &ExternalPaths, _, cx| {
+                        this.bring(String::new(), files, cx);
+                    })),
+            )
             .children(self.gone.clone().map(|(path, _)| {
                 let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
                 div()

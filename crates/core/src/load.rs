@@ -89,7 +89,9 @@ impl Program {
             ["claude", "codex", "cursor-agent", "gemini"].contains(&name)
         };
         // Có bản đặt tên chương trình theo số phiên bản, có bản chạy bằng node: lúc đó dòng lệnh mới nói đúng.
-        known(&self.name) || self.line.split_whitespace().take(2).any(known)
+        crate::ports::is_agent(&self.name)
+            || known(&self.name)
+            || self.line.split_whitespace().take(2).any(known)
     }
 }
 

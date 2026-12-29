@@ -4,7 +4,7 @@ use super::*;
 use crate::ask::ask;
 use crate::layout::{Extra, LOCAL};
 use crate::ui::organisms::changes_pane::{ChangesEvent, ChangesPane};
-use crate::ui::organisms::file_pane::{FileEvent, FilePane, exists};
+use crate::ui::organisms::file_pane::{FileEvent, FilePane};
 use crate::ui::organisms::history_pane::{HistoryEvent, HistoryPane};
 use crate::ui::organisms::search_pane::{SearchEvent, SearchPane};
 use crate::ui::organisms::tree_pane::TreePane;
@@ -110,6 +110,13 @@ impl Root {
         }
         self.close_tab_menu(window, cx);
         self.open_page(None, None, true, window, cx);
+    }
+
+    /// Mở địa chỉ trong khung xem Chrome đang được chọn.
+    pub(crate) fn open_in_chrome_pane(&mut self, url: String, cx: &mut Context<Self>) {
+        if let Some(id) = self.layout.focused() {
+            self.ensure_pane(id, |pane, cx| pane.open(url, cx), cx);
+        }
     }
 
     /// Máy đó dùng plugin Trình duyệt, nên mỗi trang là một tab.
@@ -326,13 +333,43 @@ impl Root {
             Extra::Web | Extra::Page { .. } => {
                 let page = if let Extra::Page { id } = extra { Some(id) } else { None };
                 let state = self.webs.get(&machine).cloned();
-                let view = cx.new(|cx| WebPane::new(client, machine != 0, page, place, state, cx));
+                let invite = !self.layout.chrome_known;
+                let back_to = self.layout.seen.get(&id).cloned().filter(|_| page.is_none());
+                let watching = page.is_none();
+                let view = cx.new(|cx| {
+                    let mut pane = WebPane::new(client, machine != 0, page, place, state, cx);
+                    pane.invite = invite;
+                    if let Some(url) = back_to {
+                        pane.remember(url, cx);
+                    }
+                    pane
+                });
                 // Tên tab lấy từ tên trang.
-                kept.push(cx.observe(&view, |_, _, cx| cx.notify()));
+                kept.push(cx.observe_in(&view, window, move |this, pane, window, cx| {
+                    let at = pane.read(cx).at_page().filter(|_| watching);
+                    if let Some(at) = at.filter(|&at| this.layout.seen.get(&id).is_none_or(|s| s != at)) {
+                        let at = at.to_owned();
+                        this.layout.seen.insert(id, at);
+                        this.changed(window, cx);
+                    }
+                    cx.notify();
+                }));
                 kept.push(cx.subscribe_in(&view, window, move |this, pane, event, window, cx| match event {
                     WebEvent::Menu(menu) => this.web_menu(id, pane, menu.clone(), window, cx),
                     WebEvent::More(at) => this.web_more(pane, *at, window, cx),
-                    WebEvent::Install => this.open_plugins(window, cx),
+                    WebEvent::Install => {
+                        // Chưa lấy được danh sách (mất mạng) thì sang trang Plugins, ở đó có nói vì sao.
+                        let known = cx.global::<crate::plugins::Plugins>().offers.iter();
+                        if known.clone().any(|o| o.id == crate::plugins::BROWSER) {
+                            crate::plugins::bring(crate::plugins::BROWSER, cx);
+                        } else {
+                            this.open_plugins(window, cx);
+                        }
+                    }
+                    WebEvent::Quiet => {
+                        this.layout.chrome_known = true;
+                        this.changed(window, cx);
+                    }
                     WebEvent::Tell(text) => this.insert_text(window, cx, |_| format!("{} ", text.trim_end())),
                 }));
                 ExtraView::Web(view)
@@ -357,6 +394,7 @@ impl Root {
 
     pub(crate) fn extra_name(&self, id: TermId, cx: &App) -> Option<String> {
         Some(match &self.layout.extras.get(&id)?.1 {
+            Extra::File { path } if x_agents_core::pictures::is_kept(path) => t!("Picture").into(),
             Extra::File { path } => folder_name(path),
             Extra::Changes => t!("Changes").into(),
             Extra::Search => t!("Search").into(),
@@ -476,52 +514,6 @@ impl Root {
         for id in ids {
             self.close(id, window, cx);
         }
-    }
-
-    /// Bấm vào một đường dẫn in trong terminal.
-    pub(crate) fn open_path_from(
-        &mut self,
-        term: TermId,
-        text: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(info) = self.terms.get(&term) else { return };
-        let Some(client) = self.client_on(machine_of_term(term)).cloned() else { return };
-        let text = text.trim_end_matches(['.', ',', ':', ';']);
-        // Tách phần `:dòng:cột` ở cuối.
-        let (mut name, mut line) = (text, None);
-        while let Some((rest, number)) = name.rsplit_once(':') {
-            if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit()) {
-                break;
-            }
-            line = number.parse::<u32>().ok();
-            name = rest;
-        }
-        let scope = x_agents_core::scope::Scope { machine: machine_of_term(term) };
-        let place = self.place_for(info);
-        let tries: Vec<PathBuf> = if name.starts_with('/') {
-            vec![scope.path(Path::new(name))]
-        } else {
-            let name =
-                name.strip_prefix("a/").or(name.strip_prefix("b/")).map_or(vec![name], |r| vec![name, r]);
-            // `./a` và `a` là một, đừng mở hai tab.
-            let clean = |p: PathBuf| p.components().collect::<PathBuf>();
-            name.iter().flat_map(|n| [clean(info.cwd.join(n)), clean(place.join(n))]).collect()
-        };
-        let shown = name.to_owned();
-        cx.spawn_in(window, async move |this, cx| {
-            for path in tries {
-                if exists(&client, &path).await {
-                    let _ = this.update_in(cx, |this, window, cx| {
-                        this.open_line(path, line, window, cx);
-                    });
-                    return;
-                }
-            }
-            let _ = this.update(cx, |this, cx| this.say(t!("File not found: {shown}."), cx));
-        })
-        .detach();
     }
 
     /// Tìm file theo chữ đang gõ trong menu.

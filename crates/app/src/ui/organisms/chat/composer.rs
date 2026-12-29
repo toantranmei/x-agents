@@ -6,6 +6,7 @@ use crate::ui::tokens;
 use crate::ui::tokens::px;
 use x_agents_core::chat::{Mode, Progress};
 use x_agents_core::fold::fold;
+use x_agents_core::scope::plain;
 use x_agents_core::status::{self, State};
 use x_agents_lang::t;
 
@@ -109,7 +110,7 @@ impl ChatPane {
             Some(Popup::Files { found, index, .. }) => {
                 let line = |p: &PathBuf| {
                     let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                    let dir = p.parent().map(|d| d.display().to_string()).unwrap_or_default();
+                    let dir = p.parent().map(|d| plain(d).display().to_string()).unwrap_or_default();
                     (name, dir, false)
                 };
                 (found.iter().map(line).collect(), *index)
@@ -191,7 +192,7 @@ impl ChatPane {
             }
             Some(Popup::Files { from, found, .. }) => {
                 if let Some(path) = found.get(index) {
-                    let path = path.display().to_string();
+                    let path = plain(path).display().to_string();
                     self.area.update(cx, |a, cx| a.replace(from..a.head(), &format!("@{path} "), cx));
                 }
             }

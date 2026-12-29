@@ -81,6 +81,8 @@ const SPARE: &[(&str, &str, bool)] = &[
     ("nhay", "ctrl-shift-p", true),
     ("nhay", "ctrl-shift-j", true),
     ("nhay", "ctrl-j", false),
+    ("tab-sau", "ctrl-shift-]", true),
+    ("tab-truoc", "ctrl-shift-[", true),
     ("dong", "ctrl-shift-w", true),
     ("cot-trai", "ctrl-b", false),
     ("them-du-an", "ctrl-o", false),

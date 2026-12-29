@@ -177,6 +177,9 @@ pub enum Request {
         term: TermId,
         cols: u16,
         rows: u16,
+        /// Một ô rộng và cao bao nhiêu điểm ảnh.
+        #[serde(default)]
+        cell: Option<(u16, u16)>,
     },
     /// Đóng hẳn: dừng chương trình và bỏ terminal.
     TermClose {
@@ -275,10 +278,24 @@ pub enum Request {
         path: PathBuf,
         from: u64,
         unless: Option<u64>,
+        /// Đọc nhiều nhất chừng này mỗi lần.
+        #[serde(default)]
+        most: Option<u64>,
     },
     FileFind {
         place: PathBuf,
         query: String,
+    },
+    /// Chữ in trong terminal có phải một file thật không. `names` là các cách đọc, thử lần lượt.
+    FileSpot {
+        term: TermId,
+        place: PathBuf,
+        names: Vec<String>,
+    },
+    /// Bản gốc của một ảnh mà chương trình đã thu nhỏ để vẽ lên terminal.
+    PictureWhole {
+        term: TermId,
+        file: PathBuf,
     },
     /// Tìm chữ trong mọi file. `asker` là số của ô đang hỏi: hỏi câu mới thì câu cũ của nó dừng.
     TextFind {
@@ -291,6 +308,14 @@ pub enum Request {
         place: PathBuf,
         path: String,
         dir: bool,
+    },
+    /// Đưa file hay thư mục có sẵn trên máy vào thư mục `dir` của `place`. Trùng tên thì thêm số.
+    FileBring {
+        place: PathBuf,
+        dir: String,
+        from: Vec<PathBuf>,
+        /// Bỏ bản cũ sau khi đưa vào: dùng cho file vừa gửi từ máy khác sang.
+        take: bool,
     },
     FileRename {
         place: PathBuf,
@@ -417,6 +442,15 @@ pub enum Request {
     ProjectSetup {
         project: String,
         setup: String,
+    },
+    /// Cho dự án thấy thêm một thư mục nằm ngoài nó. Chỉ là lời nhắc đường, không chép và không tạo gì.
+    ProjectLink {
+        project: String,
+        path: PathBuf,
+    },
+    ProjectUnlink {
+        project: String,
+        path: PathBuf,
     },
     BranchList {
         project: String,
@@ -655,6 +689,10 @@ pub enum Reply {
     Loads {
         load: crate::load::Load,
     },
+    /// Cách đọc thứ mấy là đúng, và nó ở đâu.
+    Spot {
+        spot: Option<crate::files::Spot>,
+    },
     Folders {
         here: PathBuf,
         up: Option<PathBuf>,
@@ -707,6 +745,11 @@ pub enum Event {
         term: TermId,
         text: String,
     },
+    /// Những ô đánh dấu trong terminal này hiện ảnh nào. Chỉ có phần mới.
+    TermPictures {
+        term: TermId,
+        pictures: Vec<crate::pictures::Picture>,
+    },
     /// Cuộc chat đang xem có gì mới.
     Chat {
         term: TermId,
@@ -734,6 +777,7 @@ impl Event {
             | TermBell { term }
             | TermReset { term, .. }
             | TermCopy { term, .. }
+            | TermPictures { term, .. }
             | Chat { term, .. } => Some(*term),
             ProjectsChanged | Cloning { .. } | WebChanged { .. } => None,
         }
@@ -772,6 +816,9 @@ pub struct Project {
     pub problem: Option<String>,
     #[serde(default)]
     pub setup: String,
+    /// Thư mục ngoài dự án mà agent và cây thư mục cũng thấy.
+    #[serde(default)]
+    pub folders: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -917,6 +964,7 @@ mod tests {
             worktrees,
             problem: None,
             setup: String::new(),
+            folders: Vec::new(),
         };
         let all = [project("/a", true, vec![tree("/a"), tree("/a/wt/x")]), project("/notes", false, vec![])];
         let place = |dir: &str| place_of(&all, Path::new(dir)).map(|p| p.to_str().unwrap());

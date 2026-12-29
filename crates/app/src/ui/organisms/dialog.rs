@@ -10,7 +10,7 @@ use crate::ui::tokens::px;
 use gpui::{prelude::*, *};
 use std::path::PathBuf;
 use x_agents_core::begin;
-use x_agents_core::proto::{RemovalCheck, TermId, Working};
+use x_agents_core::proto::{RemovalCheck, Request, TermId, Working};
 use x_agents_core::scope::plain;
 use x_agents_lang::t;
 
@@ -35,6 +35,14 @@ pub enum Kind {
     AddRemote {
         machine: u16,
         name: String,
+        path: Entity<TextInput>,
+    },
+    /// Thư mục ngoài dự án mà agent cũng được xem.
+    LinkFolders {
+        machine: u16,
+        project: String,
+        name: String,
+        folders: Vec<PathBuf>,
         path: Entity<TextInput>,
     },
     CloneProject {
@@ -153,6 +161,46 @@ impl Dialog {
                 t!("Add"),
                 tokens::accent(),
             ),
+            Kind::LinkFolders { machine, project, name, folders, path } => {
+                let row = |folder: &PathBuf| {
+                    let (project, gone) = (project.clone(), folder.clone());
+                    let drop =
+                        move |this: &mut Root, _: &ClickEvent, _: &mut Window, cx: &mut Context<Root>| {
+                            let (project, path) = (project.clone(), gone.clone());
+                            if let Some(Dialog { kind: Kind::LinkFolders { folders, .. }, .. }) =
+                                &mut this.dialog
+                            {
+                                folders.retain(|f| *f != path);
+                            }
+                            this.send(Request::ProjectUnlink { project, path });
+                            cx.notify();
+                        };
+                    let whole = plain(folder).display().to_string();
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(glyph(icon::LINK, tokens::dim()))
+                        .child(div().flex_1().min_w_0().truncate().child(whole.clone()))
+                        .child(
+                            icon_button(format!("bo-{whole}"), icon::CLOSE, t!("Unlink from this project"))
+                                .on_click(cx.listener(drop)),
+                        )
+                };
+                let rows: Vec<_> = folders.iter().map(row).collect();
+                let body = div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(note(t!(
+                        "Agents opened in this project can read and edit these folders too. They \
+                         also show up in the file tree and in search. Nothing is copied or moved."
+                    )))
+                    .when(!rows.is_empty(), |d| d.child(div().flex().flex_col().gap_1().children(rows)))
+                    .child(folder_field(*machine, path, cx))
+                    .children(self.browse.as_ref().map(|b| folder_list(b, cx)));
+                (t!("Folders outside {name}"), body, t!("Link folder"), tokens::accent())
+            }
             Kind::CloneProject { machine, url, into, said, .. } => {
                 let name = begin::name_of(url.read(cx).text());
                 let body = div()

@@ -314,6 +314,7 @@ mod tests {
             git: true,
             problem: None,
             setup: String::new(),
+            folders: Vec::new(),
         };
         let projects = [
             project("a-nhe", vec![tree("/n", "main")]),

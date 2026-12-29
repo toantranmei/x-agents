@@ -1,5 +1,6 @@
 //! Tab và ô chia của từng chỗ làm việc, nhớ lại giữa các lần mở app.
 
+use crate::links::Click;
 use gpui::{Bounds, Pixels, point, px, size};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -57,6 +58,26 @@ impl Side {
 
     fn is_before(self) -> bool {
         matches!(self, Side::Left | Side::Up)
+    }
+}
+
+/// Tốc độ cuộn terminal.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Pace {
+    Slow,
+    #[default]
+    Normal,
+    Fast,
+}
+
+impl Pace {
+    pub fn times(self) -> f32 {
+        match self {
+            Pace::Slow => 0.5,
+            Pace::Normal => 1.,
+            Pace::Fast => 2.,
+        }
     }
 }
 
@@ -616,16 +637,34 @@ pub struct Layout {
     #[serde(skip)]
     pub own: Option<u64>,
     pub font_size: f32,
+    /// Phông chữ của terminal và mã; trống là phông của máy.
+    #[serde(default)]
+    pub font: String,
     /// Bản cũ có cỡ mặc định 13. Chưa có dấu này mà đang 13 thì là chưa từng chỉnh.
     #[serde(default)]
     pub sized: bool,
     pub sidebar: bool,
     /// Mở agent bằng chat thay vì terminal.
     pub chat: bool,
+    /// Bấm vào liên kết trong terminal thì làm gì.
+    #[serde(default)]
+    pub link_click: Click,
+    /// Mở trang web trong trình duyệt của x-agents trước, thay vì trình duyệt của máy.
+    #[serde(default)]
+    pub links_inside: bool,
+    /// Đã tắt lời mời cài trình duyệt của x-agents.
+    #[serde(default)]
+    pub chrome_known: bool,
+    /// Lăn chuột một nấc thì đi nhiều hay ít.
+    #[serde(default)]
+    pub scroll: Pace,
     /// Báo qua hệ điều hành khi agent xong hoặc cần bạn.
     pub notify: bool,
     /// Ô không phải terminal và chỗ làm việc của nó.
     pub extras: BTreeMap<TermId, (PathBuf, Extra)>,
+    /// Trang đang xem trong khung Chrome, để mở lại app thì về đúng chỗ.
+    #[serde(default)]
+    pub seen: BTreeMap<TermId, String>,
     /// Thứ tự dự án do người dùng kéo; dự án không có ở đây thì đứng sau.
     pub order: Vec<String>,
     pub pinned: BTreeSet<String>,
@@ -660,11 +699,17 @@ impl Default for Layout {
             apart: BTreeMap::new(),
             own: None,
             font_size: FONT,
+            font: String::new(),
             sized: true,
             sidebar: true,
             chat: false,
+            link_click: Click::Ask,
+            links_inside: false,
+            chrome_known: false,
+            scroll: Pace::Normal,
             notify: true,
             extras: BTreeMap::new(),
+            seen: BTreeMap::new(),
             order: Vec::new(),
             pinned: BTreeSet::new(),
             collapsed: BTreeSet::new(),
@@ -981,6 +1026,7 @@ impl Layout {
 
     pub fn remove(&mut self, term: TermId) {
         self.extras.remove(&term);
+        self.seen.remove(&term);
         for (_, place) in self.all_places_mut() {
             place.keep(&|id| id != term);
         }

@@ -34,6 +34,7 @@ pub fn place_card(
     look: Look,
     missing: bool,
     trailing: impl IntoElement,
+    sign: &'static str,
     inside: &[String],
 ) -> Stateful<Div> {
     let more = inside.len().saturating_sub(3);
@@ -74,7 +75,7 @@ pub fn place_card(
                     .gap_1()
                     .text_xs()
                     .text_color(tokens::dim())
-                    .child(glyph(icon::TERMINAL, tokens::dim()).size(px(12.)))
+                    .child(glyph(sign, tokens::dim()).size(px(12.)))
                     .child(div().min_w_0().truncate().child(first))
                     .when(more > 0, |d| d.child(div().flex_none().child(format!("+{more}")))),
             )

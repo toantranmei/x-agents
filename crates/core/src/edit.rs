@@ -59,6 +59,30 @@ pub fn rename(place: &Path, from: &str, to: &str) -> Result<()> {
     std::fs::rename(&old, &new).map_err(|e| t!("Could not rename {from}: {e}"))
 }
 
+/// Đưa thứ ở ngoài vào thư mục `dir`, không đè lên gì: trùng tên thì thành `tên (1)`.
+pub fn bring(place: &Path, dir: &str, from: &[PathBuf], take: bool) -> Result<()> {
+    let into = if dir.is_empty() { place.to_owned() } else { inside(place, dir)? };
+    for source in from {
+        let name = source.file_name().ok_or_else(|| t!("This name cannot be used: {}", source.display()))?;
+        if into.starts_with(source) {
+            return Err(t!("A folder cannot be moved into itself.").into());
+        }
+        let (stem, end) = match (source.is_dir(), Path::new(name).extension()) {
+            (false, Some(end)) => (
+                Path::new(name).file_stem().unwrap_or(name).to_string_lossy().into_owned(),
+                format!(".{}", end.to_string_lossy()),
+            ),
+            _ => (name.to_string_lossy().into_owned(), String::new()),
+        };
+        let numbered = (1..).map(|n| into.join(format!("{stem} ({n}){end}")));
+        let to = std::iter::once(into.join(name)).chain(numbered).find(|p| !exists(p)).unwrap_or_default();
+        parent(&to)?;
+        let done = if take { relocate(source, &to) } else { crate::git::copy_tree(source, &to) };
+        done.map_err(|e| t!("Could not copy {}: {e}", source.display()))?;
+    }
+    Ok(())
+}
+
 fn same(a: &Path, b: &Path) -> bool {
     // Hai tên nối cứng của một file cũng cùng số, nhưng khác hẳn chữ.
     let low = |p: &Path| p.to_string_lossy().to_lowercase();
@@ -130,6 +154,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn brings_things_in_without_overwriting() {
+        let (place, out) = (dir("vao"), dir("ngoai"));
+        std::fs::create_dir_all(out.join("bộ/con")).unwrap();
+        std::fs::write(out.join("bộ/con/a"), "1").unwrap();
+        std::fs::write(out.join("ảnh.png"), "2").unwrap();
+        let from = [out.join("bộ"), out.join("ảnh.png")];
+        bring(&place, "", &from, false).unwrap();
+        bring(&place, "", &from, true).unwrap();
+        for name in ["bộ/con/a", "bộ (1)/con/a", "ảnh.png", "ảnh (1).png"] {
+            assert!(place.join(name).is_file(), "{name}");
+        }
+        assert!(!out.join("ảnh.png").exists());
+        assert!(bring(&place, "bộ", &[place.join("bộ")], false).is_err());
+        assert!(bring(&place, "../x", &[], false).is_err());
     }
 
     #[test]

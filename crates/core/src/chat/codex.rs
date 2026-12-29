@@ -4,11 +4,14 @@ use super::claude::{said, thousands};
 use super::*;
 use serde_json::json;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use x_agents_lang::t;
 
 #[derive(Default)]
 pub struct Codex {
     cwd: String,
+    /// Thư mục ngoài dự án mà nó cũng được sửa.
+    folders: Vec<PathBuf>,
     replay: bool,
     next: u64,
     thread: Option<String>,
@@ -55,8 +58,8 @@ enum Wanted {
 }
 
 impl Codex {
-    pub fn new(cwd: &str) -> Self {
-        Self { cwd: cwd.into(), ..Self::default() }
+    pub fn new(cwd: &str, folders: &[PathBuf]) -> Self {
+        Self { cwd: cwd.into(), folders: folders.into(), ..Self::default() }
     }
 
     fn call(&mut self, wanted: Wanted, method: &str, params: Value) -> Value {
@@ -72,6 +75,9 @@ impl Codex {
             params["approvalPolicy"] = approval.into();
             params["sandbox"] = sandbox.into();
             params["approvalsReviewer"] = reviewer.into();
+        }
+        if let Some(note) = crate::store::about_folders(&self.folders) {
+            params["developerInstructions"] = note.into();
         }
         params
     }
@@ -100,7 +106,7 @@ impl Codex {
             params["sandboxPolicy"] = match sandbox {
                 "read-only" => json!({"type": "readOnly", "networkAccess": false}),
                 "workspace-write" => {
-                    json!({"type": "workspaceWrite", "writableRoots": [], "networkAccess": false,
+                    json!({"type": "workspaceWrite", "writableRoots": self.folders, "networkAccess": false,
                     "excludeTmpdirEnvVar": false, "excludeSlashTmp": false})
                 }
                 _ => json!({"type": "dangerFullAccess"}),
@@ -852,7 +858,7 @@ mod tests {
     use super::*;
 
     fn ready() -> (Codex, Talk) {
-        let (mut c, mut t) = (Codex::new("/du/an"), Talk::default());
+        let (mut c, mut t) = (Codex::new("/du/an", &[]), Talk::default());
         c.hello(&mut t);
         let out = c.hear(&json!({"id": 1, "result": {}}), &mut t);
         let open = out.iter().find(|m| m["method"] == "thread/start").unwrap()["id"].clone();
@@ -866,7 +872,7 @@ mod tests {
 
     #[test]
     fn a_message_typed_before_the_session_exists_is_not_lost() {
-        let (mut c, mut t) = (Codex::new("/"), Talk::default());
+        let (mut c, mut t) = (Codex::new("/", &[]), Talk::default());
         c.hello(&mut t);
         say(&mut t, "a");
         assert!(c.send("a", "a", &[], &mut t).is_empty());

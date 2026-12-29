@@ -348,9 +348,26 @@ impl Root {
         cx.notify();
     }
 
-    /// Mở web đang chạy ở cổng `port` của `machine` bằng Chrome trên máy này.
+    /// Mở web đang chạy ở cổng `port` ngay trong app. Trình duyệt chạy trên chính máy có cổng đó, nên `localhost` là
+    /// đúng nó, không phải đưa cổng về đây.
     pub(crate) fn open_port(&mut self, machine: u16, port: u16, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_web(machine, Web { scheme: "http", port, rest: String::new() }, window, cx);
+        let url = format!("http://localhost:{port}");
+        let here = self.layout.selected.as_ref().map(|p| machine_of_path(p));
+        if here != Some(machine) {
+            return self.open_web(machine, Web { scheme: "http", port, rest: String::new() }, window, cx);
+        }
+        self.open_inside(url, window, cx);
+    }
+
+    /// Mở địa chỉ trong app, ở chỗ đang xem: tab của trình duyệt x-agents, chưa cài thì khung xem Chrome.
+    pub(crate) fn open_inside(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_tab_menu(window, cx);
+        let machine = self.layout.selected.as_ref().map_or(0, |p| machine_of_path(p));
+        if self.has_pages(machine, cx) {
+            return self.open_page(Some(url), None, true, window, cx);
+        }
+        self.show_extra(Extra::Web, window, cx);
+        self.open_in_chrome_pane(url, cx);
     }
 
     pub(crate) fn open_web(&mut self, machine: u16, web: Web, window: &mut Window, cx: &mut Context<Self>) {

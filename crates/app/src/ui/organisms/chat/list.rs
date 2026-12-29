@@ -1,6 +1,7 @@
 //! Phần tin nhắn của ô chat.
 
 use super::*;
+use crate::links::{How, Place, Target};
 use crate::ui::molecules::*;
 use crate::ui::tokens;
 use crate::ui::tokens::{px, text_px};
@@ -356,7 +357,8 @@ impl ChatPane {
                 d.child(icon_button(format!("mo-{id}"), icon::EXTERNAL, t!("Open file")).on_click(
                     cx.listener(move |_, _, _, cx| {
                         cx.stop_propagation();
-                        cx.emit(ChatEvent::OpenPath(path.clone()));
+                        let target = Target::File(Place::of(&path));
+                        cx.emit(ChatEvent::Link { target, how: How::Open });
                     }),
                 ))
             },

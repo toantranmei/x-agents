@@ -13,11 +13,14 @@ const TAIL: u64 = 12 * 1024 * 1024;
 
 /// Phiên này nằm ở file nào, trong mọi thư mục cấu hình của người dùng.
 pub fn find(user: &Path, id: &str) -> Option<PathBuf> {
+    crate::accounts::homes(user, crate::agents::Kind::Claude).iter().find_map(|home| inside(home, id))
+}
+
+/// Bản ghi phiên `id` trong thư mục cấu hình `home` của một tài khoản.
+pub fn inside(home: &Path, id: &str) -> Option<PathBuf> {
     let name = format!("{id}.jsonl");
-    crate::accounts::homes(user, crate::agents::Kind::Claude).iter().find_map(|home| {
-        let projects = std::fs::read_dir(home.join("projects")).ok()?;
-        projects.flatten().map(|p| p.path().join(&name)).find(|p| p.is_file())
-    })
+    let projects = std::fs::read_dir(home.join("projects")).ok()?;
+    projects.flatten().map(|p| p.path().join(&name)).find(|p| p.is_file())
 }
 
 /// Trả về số token ngữ cảnh phiên đang mang.

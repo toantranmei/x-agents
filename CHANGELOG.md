@@ -4,6 +4,34 @@ Notable changes to x-agents. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-29
+
+### Added
+
+- Pictures that agents print now show in the terminal, on this machine and on paired ones. Click a picture to open the original side by side, copy it or save it. Kitty, iTerm2 and Sixel graphics are supported.
+- Clicking a link or a file path in a terminal shows where it can open: the system browser, the x-agents browser, next to the terminal or in the default app. Links that wrap over several lines are recognised. Settings › Terminal can open links right away instead.
+- Projects can use folders outside of them. Agents opened in the project get access to them, and they show up in the file tree, in *Jump to anything* and in search. Right-click a project, or run `x-agents link <project> <folder>`.
+- Drop files from Finder or Explorer into the file tree to copy them in, also on a paired machine, and drag files inside the tree to move them.
+- The terminal font can be chosen in Settings › Appearance.
+- Files on a paired machine can be downloaded from their right-click menu.
+
+### Changed
+
+- Scrolling in terminals follows the wheel and trackpad more closely and no longer jumps. Its speed can be changed in Settings › Terminal.
+- The **+** menu names running websites by their page title and leaves out ports that agents open for themselves.
+- Web pages from the **+** menu open inside the app.
+- Without the browser plugin, words typed in the address bar are searched inside the pane with DuckDuckGo. Google keeps asking that browser for a CAPTCHA.
+- File names with numbers sort by value, so `9` comes before `10`.
+
+### Fixed
+
+- The browser pane no longer reports that Chrome was closed while the page opens in a separate window. This happened when an earlier Chrome was still running.
+- Text is no longer scrambled when a terminal wakes up in a window of another size.
+- Web pages in the Chrome pane are sharp on high-density screens, and the pane no longer stays empty now and then.
+- The Chrome pane returns to its page after the app restarts.
+- Back and forward are dimmed when there is nowhere to go, a two-finger swipe goes back and forward, and long addresses scroll.
+- On Windows, terminals use the current Microsoft console host. The one in older Windows versions dropped picture data and left empty frames.
+
 ## [0.1.4] - 2026-12-29
 
 ### Added

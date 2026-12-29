@@ -42,6 +42,10 @@ impl Root {
 
     /// Gọi sau mọi thay đổi bố cục: chuẩn bị ô đang hiện, nhả ô khuất lâu, lưu lại.
     pub(crate) fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::links::set_click(self.layout.link_click);
+        tokens::set_mono(&self.layout.font);
+        crate::links::set_pace(self.layout.scroll.times());
+        crate::ui::organisms::web_pane::set_scale(window.scale_factor());
         self.yield_place(window, cx);
         self.follow_loads(window, cx);
         self.note_steps();
@@ -123,7 +127,8 @@ impl Root {
             return;
         }
         let (size, exited, font) = ((info.cols, info.rows), !info.alive, self.layout.font_size);
-        let view = cx.new(|cx| TermView::new(id, size, exited, font, client, window, cx));
+        let place = self.place_for(info);
+        let view = cx.new(|cx| TermView::new((id, place), size, exited, font, client, window, cx));
         let focus = view.read(cx).focus.clone();
         let subscriptions = [
             cx.on_focus(&focus, window, move |this, window, cx| {
@@ -136,11 +141,10 @@ impl Root {
             }),
             cx.subscribe_in(&view, window, move |this, _, event, window, cx| match event {
                 TermEvent::Dismiss => this.send(Request::TermClose { term: id }),
-                TermEvent::Menu { at, link, path } => {
-                    this.terminal_menu(id, *at, link.clone(), path.clone(), window, cx);
+                TermEvent::Menu { at, link } => this.terminal_menu(id, *at, link.clone(), window, cx),
+                TermEvent::Link { at, target, how } => {
+                    this.follow(id, *at, target.clone(), *how, window, cx);
                 }
-                TermEvent::OpenPath(path) => this.open_path_from(id, path, window, cx),
-                TermEvent::OpenLink(url) => this.open_link(machine_of_term(id), url, window, cx),
                 TermEvent::Files(files) => this.drop_files(id, files.clone(), cx),
                 TermEvent::Picture(image) => this.drop_picture(id, image.clone(), cx),
             }),

@@ -18,13 +18,14 @@ use crate::memory::{self, Memory, Note, Who};
 use crate::os::{self, Foreground, Listener, Running, Stream};
 use crate::pace::Pace;
 use crate::paths::Paths;
+use crate::pictures::{self, Album, Picture, Shelf, Taken};
 use crate::ports;
 use crate::proto::{self, Call, Event, Frame, Message, Reply, Request, TermId, TermInfo};
 use crate::screen::{self, HISTORY, Screen, Size};
 use crate::sessions;
 use crate::settings::{Settings, find_shell};
 use crate::status::{self, AgentInfo, State};
-use crate::store::Store;
+use crate::store::{Store, folders_at};
 use crate::sync;
 use crate::usage;
 use crate::web::{self, Browser, WebState};
@@ -169,6 +170,8 @@ fn live(
         eprintln!("Could not install status reporting: {e}");
     }
     let memory = Memory::new(&paths.home);
+    let shelf = Shelf::new(&paths.home);
+    std::thread::spawn(move || shelf.tidy());
     // Nhận từ bản cũ thì mọi terminal đều đang sống. Tự khởi động thì chúng đã chết theo lần trước.
     let remembered = if saved.is_none() { memory.load() } else { Vec::new() };
     let newest = remembered.last().map_or(0, |(note, _)| note.id);
@@ -185,6 +188,7 @@ fn live(
             chats,
             later: Mutex::default(),
             disks: Disks::new(paths.home.clone()),
+            shelf: Shelf::new(&paths.home),
             browser: Browser::new(paths.clone(), Arc::new(WebHost(own.clone()))),
             memory,
             meter: Meter::default(),
@@ -306,6 +310,8 @@ struct Daemon {
     awake: Mutex<Awake>,
     /// Đang tự dọn ổ đĩa.
     tidying: AtomicBool,
+    /// Ảnh của mọi terminal.
+    shelf: Shelf,
 }
 
 /// Shell khởi động sẵn, chưa ai thấy.
@@ -351,6 +357,7 @@ struct Noted {
 struct Inner {
     agent: Option<AgentInfo>,
     screen: Screen,
+    album: Album,
     title: String,
     exited: Option<Instant>,
     viewers: Vec<Viewer>,
@@ -420,6 +427,15 @@ impl Terminal {
         }
     }
 
+    /// Báo cho chương trình bên trong biết cỡ màn hình đang có.
+    fn fit(&self, inner: &Inner) -> Result<(), String> {
+        let Some(session) = self.session.get().filter(|_| inner.exited.is_none()) else { return Ok(()) };
+        let Size { cols, rows } = inner.screen.size();
+        let (wide, tall) = inner.screen.cell;
+        let pixels = [cols.saturating_mul(wide), rows.saturating_mul(tall)];
+        session.resize(cols, rows, Some(pixels))
+    }
+
     fn info(&self, inner: &Inner) -> TermInfo {
         let size = inner.screen.size();
         TermInfo {
@@ -452,10 +468,11 @@ impl Terminal {
     }
 
     /// Gửi toàn bộ màn hình hiện tại. Gọi khi đang giữ khoá, nên không chữ nào chen vào giữa.
-    fn send_screen(&self, screen: &Screen, viewer: &mut Viewer) {
+    fn send_screen(&self, screen: &Screen, album: &Album, viewer: &mut Viewer) {
         use alacritty_terminal::term::TermMode;
         let Size { cols, rows } = screen.size();
         viewer.client.send(&Message::Event { event: Event::TermReset { term: self.id, cols, rows } });
+        self.send_pictures(&album.seen(screen), viewer);
         // Cả ảnh chụp phải nằm lọt trong chỗ chờ, không thì vừa gửi đã bị bỏ rồi lại gửi, mãi không xong.
         // Nhiều chữ quá thì bớt phần đã cuộn qua từ lâu.
         let most = viewer.client.backlog() / 2;
@@ -471,9 +488,16 @@ impl Terminal {
         viewer.lacks_main = screen.term().mode().contains(TermMode::ALT_SCREEN);
     }
 
+    fn send_pictures(&self, pictures: &[Picture], viewer: &Viewer) {
+        if !pictures.is_empty() {
+            let event = Event::TermPictures { term: self.id, pictures: pictures.to_vec() };
+            viewer.client.send(&Message::Event { event });
+        }
+    }
+
     fn send_all(&self, inner: &mut Inner) {
         for viewer in &mut inner.viewers {
-            self.send_screen(&inner.screen, viewer);
+            self.send_screen(&inner.screen, &inner.album, viewer);
         }
     }
 
@@ -485,7 +509,7 @@ impl Terminal {
     fn resend(&self, client: &Arc<Client>) {
         let inner = &mut *lock(&self.inner);
         if let Some(viewer) = inner.viewers.iter_mut().find(|v| v.client.id == client.id) {
-            self.send_screen(&inner.screen, viewer);
+            self.send_screen(&inner.screen, &inner.album, viewer);
         }
     }
 }
@@ -1011,7 +1035,7 @@ impl Daemon {
                 let inner = &mut *lock(&term.inner);
                 inner.viewers.retain(|v| v.client.id != client.id);
                 let mut viewer = Viewer { client: client.clone(), lacks_main: false };
-                term.send_screen(&inner.screen, &mut viewer);
+                term.send_screen(&inner.screen, &inner.album, &mut viewer);
                 inner.viewers.push(viewer);
                 self.wake(&term);
                 Ok(Reply::Done)
@@ -1020,17 +1044,18 @@ impl Daemon {
                 lock(&self.term(term)?.inner).viewers.retain(|v| v.client.id != client.id);
                 Ok(Reply::Done)
             }
-            Request::TermResize { term, cols, rows } => {
+            Request::TermResize { term, cols, rows, cell } => {
                 let term = self.term(term)?;
                 let size = Size::new(cols, rows);
                 let mut inner = lock(&term.inner);
-                if inner.screen.size() != size {
-                    inner.screen.resize(size);
-                    if inner.exited.is_none()
-                        && let Some(session) = term.session.get()
-                    {
-                        session.resize(size.cols, size.rows, None)?;
-                    }
+                let cell = cell.filter(|(w, h)| *w > 0 && *h > 0).unwrap_or(inner.screen.cell);
+                let sharper = std::mem::replace(&mut inner.screen.cell, cell) != cell;
+                let resized = inner.screen.size() != size;
+                inner.screen.resize(size);
+                if resized || sharper {
+                    term.fit(&inner)?;
+                }
+                if resized {
                     // Đi cùng hàng với chữ, nên mọi app đổi kích thước đúng thời điểm.
                     self.broadcast(&Event::TermChanged { term: term.info(&inner) });
                 }
@@ -1122,18 +1147,38 @@ impl Daemon {
             Request::Undiscard { place, kept } => {
                 sync::restore(&place, &kept, &self.paths.discarded()).map(|_| Reply::Done)
             }
-            Request::FileRead { path, from, unless } => {
+            Request::FileRead { path, from, unless, most } => {
                 let (stamp, size) = files::stamp(&path)?;
                 let data =
-                    if unless == Some(stamp) { None } else { Some(base64(&files::read(&path, from)?)) };
+                    if unless == Some(stamp) { None } else { Some(base64(&files::read(&path, from, most)?)) };
                 Ok(Reply::File { data, stamp, size })
             }
-            Request::FileFind { place, query } => Ok(Reply::Files { files: files::find(&place, &query, 8) }),
+            Request::PictureWhole { term, file } => {
+                let agent = lock(&self.term(term)?.inner).agent.clone();
+                let log = agent.and_then(|a| {
+                    let (id, user) = (a.session?, os::home()?);
+                    // Tài khoản để ở thư mục riêng thì tìm ở đó trước.
+                    let own = a.home.and_then(|home| crate::chat::import::inside(&home, &id));
+                    own.or_else(|| crate::chat::import::find(&user, &id))
+                });
+                let path = log.and_then(|log| pictures::whole::find(&self.shelf, &log, &file));
+                Ok(Reply::Spot { spot: path.map(|path| files::Spot { path, folder: false, which: 0 }) })
+            }
+            Request::FileSpot { term, place, names } => {
+                Ok(Reply::Spot { spot: files::spot(&self.stands(term), &place, &names) })
+            }
+            Request::FileFind { place, query } => {
+                let folders = folders_at(&self.paths, &place);
+                Ok(Reply::Files { files: files::find_with(&place, &folders, &query, 8) })
+            }
             Request::TextFind { place, query, asker } => {
-                let (found, more) = grep::grep(&place, &query, asker)?;
+                let (found, more) = grep::grep_with(&place, &folders_at(&self.paths, &place), &query, asker)?;
                 Ok(Reply::Texts { found, more })
             }
             Request::FileMake { place, path, dir } => edit::make(&place, &path, dir).map(|()| Reply::Done),
+            Request::FileBring { place, dir, from, take } => {
+                edit::bring(&place, &dir, &from, take).map(|()| Reply::Done)
+            }
             Request::FileRename { place, path, to } => edit::rename(&place, &path, &to).map(|()| Reply::Done),
             Request::FileTrash { place, path } => {
                 Ok(Reply::Kept { kept: Some(edit::trash(&place, &path, &self.paths.discarded())?) })
@@ -1258,6 +1303,16 @@ impl Daemon {
                 self.broadcast(&Event::ProjectsChanged);
                 Ok(Reply::Done)
             }
+            Request::ProjectLink { project, path } => {
+                self.store.link(&project, &from_home(path))?;
+                self.broadcast(&Event::ProjectsChanged);
+                Ok(Reply::Done)
+            }
+            Request::ProjectUnlink { project, path } => {
+                self.store.unlink(&project, &path)?;
+                self.broadcast(&Event::ProjectsChanged);
+                Ok(Reply::Done)
+            }
             Request::BranchList { project } => {
                 let repo = self.store.repo(&project)?;
                 let branches = git::branches(&repo)?;
@@ -1366,6 +1421,14 @@ impl Daemon {
             return Err(t!("{} is not a folder", cwd.display()));
         }
         self.forget_old_terminals();
+        // Dự án có thư mục ngoài thì agent mở trong đó cũng được vào.
+        let command = command.map(|line| {
+            let folders = folders_at(&self.paths, &cwd);
+            match self.agent_kind(&line).filter(|_| !folders.is_empty()) {
+                Some(kind) => crate::agents::with_folders(kind, &line, &folders),
+                None => line,
+            }
+        });
         let shell = self.shell()?;
         let term = match self.take_spare(&cwd, &shell, command.as_deref(), size) {
             Some(term) => {
@@ -1380,6 +1443,13 @@ impl Daemon {
         let info = term.info(&lock(&term.inner));
         self.broadcast(&Event::TermOpened { term: info.clone() });
         Ok(info)
+    }
+
+    /// Dòng lệnh này mở agent nào.
+    fn agent_kind(&self, line: &str) -> Option<Kind> {
+        let known = self.accounts();
+        let set = Commands::load(&self.paths.agents());
+        crate::agents::KINDS.into_iter().find(|&kind| launches(line, &known, &set, kind))
     }
 
     /// Shell theo cài đặt của máy.
@@ -1434,11 +1504,9 @@ impl Daemon {
         {
             let mut inner = lock(&term.inner);
             term.hidden.store(false, Ordering::SeqCst);
-            if inner.screen.size() != size
-                && let Some(session) = term.session.get()
-            {
+            if inner.screen.size() != size {
                 inner.screen.resize(size);
-                let _ = session.resize(size.cols, size.rows, None);
+                let _ = term.fit(&inner);
             }
         }
         if let Some(command) = command {
@@ -1466,6 +1534,7 @@ impl Daemon {
         let inner = Inner {
             agent: command.as_deref().and_then(agent_of),
             screen: Screen::new(size, HISTORY),
+            album: Album::new(self.shelf.clone(), Vec::new()),
             title: String::new(),
             exited: None,
             viewers: Vec::new(),
@@ -1498,8 +1567,8 @@ impl Daemon {
             #[cfg(unix)]
             pixels: None,
             active_process_limit: None,
-            conpty_dll_path: None,
-            prefer_system_conpty: false,
+            conpty_dll_path: os::console_host(&self.paths.home),
+            prefer_system_conpty: std::env::var_os("X_AGENTS_SYSTEM_CONSOLE").is_some(),
             meta: None,
         };
         let (on_data, on_event) = self.callbacks(term);
@@ -1507,6 +1576,8 @@ impl Daemon {
             .map_err(|e| t!("Could not open the terminal: {e}"))?;
         term.born.store(status::now(), Ordering::Relaxed);
         term.give(session.clone());
+        // App có thể đã đổi cỡ trong lúc shell đang mở. Bỏ sót là chương trình in rộng hơn màn hình, chữ vỡ hết.
+        let _ = term.fit(&lock(&term.inner));
         session.start_io(io);
         Ok(())
     }
@@ -1586,6 +1657,7 @@ impl Daemon {
                 agent: inner.agent.as_ref().map(who),
                 size: inner.screen.size(),
                 born: term.born.load(Ordering::Relaxed),
+                pictures: inner.album.seen(&inner.screen),
             };
             // Đang mở vim hay less thì màn hình chính vẫn như lần ghi trước.
             let main = !inner.screen.term().mode().contains(TermMode::ALT_SCREEN);
@@ -1626,7 +1698,9 @@ impl Daemon {
                 (who.session.clone(), who.home.clone(), who.task.clone());
             agent
         });
-        let inner = Inner { agent, screen, title: note.title.clone(), exited: None, viewers: Vec::new() };
+        let album = Album::new(self.shelf.clone(), note.pictures.clone());
+        let inner =
+            Inner { agent, screen, album, title: note.title.clone(), exited: None, viewers: Vec::new() };
         let term = Terminal::new(note.id, note.cwd.clone(), note.command.clone(), false, inner);
         *lock(&term.noted) = Noted { note: Some(note.clone()), screen: status::now() };
         *lock(&term.resting) = Some(note);
@@ -1726,12 +1800,15 @@ impl Daemon {
         let reply = {
             term.touched.store(status::now(), Ordering::Relaxed);
             let inner = &mut *lock(&term.inner);
-            let fx = inner.screen.feed(bytes);
+            let Taken { text, effects: fx, fresh } = inner.album.take(bytes, &mut inner.screen);
             for viewer in &mut inner.viewers {
                 if fx.left_alt && viewer.lacks_main {
-                    term.send_screen(&inner.screen, viewer);
+                    term.send_screen(&inner.screen, &inner.album, viewer);
                 } else {
-                    viewer.client.push(Frame::Data(term.id, bytes.to_vec()));
+                    term.send_pictures(&fresh, viewer);
+                    if !text.is_empty() {
+                        viewer.client.push(Frame::Data(term.id, text.to_vec()));
+                    }
                 }
                 if let Some(text) = &fx.copy {
                     let event = Event::TermCopy { term: term.id, text: text.clone() };
@@ -1997,6 +2074,7 @@ impl Daemon {
                 kept,
                 resting: lock(&term.resting).clone(),
                 born: term.born.load(Ordering::Relaxed),
+                pictures: inner.album.all(),
             });
         }
         Ok(Saved { next_term: self.next_term.load(Ordering::SeqCst), terms: saved, listener: 0, lock: 0 })
@@ -2014,6 +2092,16 @@ impl Daemon {
             .iter()
             .flat_map(|p| std::iter::once(p.path.clone()).chain(p.worktrees.iter().map(|w| w.path.clone())));
         Held { terms: self.busy_dirs(), places: places.collect() }
+    }
+
+    /// Những thư mục mà chữ in trong terminal này có thể tính từ đó: nơi chương trình đang đứng, rồi nơi mở ra nó.
+    fn stands(&self, id: TermId) -> Vec<PathBuf> {
+        if let Some(chat) = self.chats.list().into_iter().find(|c| c.id == id) {
+            return vec![chat.cwd];
+        }
+        let Ok(term) = self.term(id) else { return Vec::new() };
+        let live = term.session.get().and_then(|s| os::foreground(s)).and_then(|f| os::cwd_of(f.id as u32));
+        live.into_iter().chain([term.cwd.clone()]).collect()
     }
 
     fn busy_dirs(&self) -> Vec<PathBuf> {
@@ -2093,10 +2181,12 @@ impl Daemon {
     /// Nhận một terminal từ bản cũ.
     fn adopt(self: &Arc<Self>, mut saved: SavedTerm) -> Result<(), String> {
         let screen = handover::unpack(&saved, HISTORY);
+        let album = Album::new(self.shelf.clone(), std::mem::take(&mut saved.pictures));
         let gone = saved.kept.is_none() && saved.resting.is_none();
         let inner = Inner {
             agent: saved.agent,
             screen,
+            album,
             title: saved.title,
             exited: gone.then(Instant::now),
             viewers: Vec::new(),
@@ -2208,8 +2298,11 @@ fn is_slow(request: &Request) -> bool {
             | Undiscard { .. }
             | FileRead { .. }
             | FileFind { .. }
+            | FileSpot { .. }
+            | PictureWhole { .. }
             | TextFind { .. }
             | FileMake { .. }
+            | FileBring { .. }
             | FileRename { .. }
             | FileTrash { .. }
             | FileUntrash { .. }
@@ -2227,6 +2320,8 @@ fn is_slow(request: &Request) -> bool {
             | Loads
             | ProgramsStop { .. }
             | ProjectForget { .. }
+            | ProjectLink { .. }
+            | ProjectUnlink { .. }
             | BranchList { .. }
             | WorktreeCreate { .. }
             | WorktreeCheck { .. }
@@ -2298,14 +2393,41 @@ fn child_env(id: TermId, paths: &Paths) -> Vec<(String, String)> {
     env.push(("COLORTERM".into(), "truecolor".into()));
     env.push(("TERM_PROGRAM".into(), "x-agents".into()));
     env.push(("X_AGENTS_TERM".into(), id.to_string()));
+    // Terminal này vẽ được ảnh. Mỗi chương trình chỉ tin danh sách terminal nó biết sẵn, nên phải nói riêng với
+    // từng cái; người dùng đã tự đặt thì để nguyên.
+    for (name, value) in PICTURES {
+        let own = std::env::var(name).unwrap_or_else(|_| (*value).to_owned());
+        env.retain(|(k, _)| k != name);
+        env.push(((*name).to_owned(), own));
+    }
+    if cfg!(windows) {
+        // Biến nào không có trong danh sách này thì không sang tới WSL.
+        let names = PICTURES.iter().map(|(n, _)| *n).chain(["COLORTERM", "TERM_PROGRAM"]);
+        let ours = names.map(|n| format!("{n}/u")).collect::<Vec<_>>().join(":");
+        let old = env.iter().position(|(k, _)| k == "WSLENV").map(|i| env.remove(i).1);
+        env.push((
+            "WSLENV".into(),
+            old.filter(|o| !o.is_empty()).map_or(ours.clone(), |o| format!("{o}:{ours}")),
+        ));
+    }
     env
 }
+
+/// Claude Code; Pi và các bản dựa trên nó; OpenCode.
+const PICTURES: &[(&str, &str)] = &[
+    ("CLAUDE_CODE_FORCE_TERMINAL_IMAGES", "1"),
+    ("CLAUDE_CODE_IMAGE_THUMBNAILS", "1"),
+    ("PI_IMAGE_PROTOCOL", "kitty"),
+    ("PI_FORCE_IMAGE_PROTOCOL", "kitty"),
+    ("OPENTUI_IMAGE_PROTOCOL", "kitty"),
+];
 
 /// Cho agent chạy trong chat: không phải terminal nào, nên hook không có ai để báo.
 pub(crate) fn plain_env() -> Vec<(String, String)> {
     let paths = Paths::at("");
     let own = ["X_AGENTS_TERM", "X_AGENTS_HOME", "CLAUDE_CODE_PLUGIN_DIRS", "TERM_PROGRAM"];
-    child_env(0, &paths).into_iter().filter(|(k, _)| !own.contains(&k.as_str())).collect()
+    let ours = |k: &str| own.contains(&k) || PICTURES.iter().any(|(n, _)| *n == k);
+    child_env(0, &paths).into_iter().filter(|(k, _)| !ours(k)).collect()
 }
 
 #[cfg(test)]

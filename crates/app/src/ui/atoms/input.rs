@@ -47,6 +47,10 @@ pub struct TextInput {
     placeholder: SharedString,
     drawn: Option<(ShapedLine, Bounds<Pixels>)>,
     dragging: bool,
+    /// Chữ dài hơn ô thì đã trôi sang trái chừng này.
+    slide: Pixels,
+    /// Con trỏ vừa đổi chỗ: ô phải trôi theo cho thấy nó.
+    follow: bool,
     /// Không viền không nền, để đặt vào khung có sẵn.
     bare: bool,
     /// Mật khẩu: hiện chấm, không cho chép ra.
@@ -107,6 +111,8 @@ impl TextInput {
             placeholder: placeholder.into(),
             drawn: None,
             dragging: false,
+            slide: Pixels::ZERO,
+            follow: false,
             bare: false,
             hidden: false,
         }
@@ -133,6 +139,8 @@ impl TextInput {
 
     pub fn set(&mut self, text: &str, cx: &mut Context<Self>) {
         self.edit.set(text);
+        // Chữ mới từ bên ngoài: cho xem từ đầu, trừ khi đang gõ ở đây.
+        (self.slide, self.follow) = (Pixels::ZERO, false);
         cx.notify();
         cx.emit(Changed);
     }
@@ -140,16 +148,20 @@ impl TextInput {
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
         self.edit.anchor = 0;
         self.put_cursor(self.edit.text.len(), true, cx);
+        // Bôi hết thì vẫn để nhìn thấy phần đầu.
+        self.follow = false;
     }
 
     fn put_cursor(&mut self, at: usize, keep_anchor: bool, cx: &mut Context<Self>) {
         self.edit.put(at, keep_anchor);
+        self.follow = true;
         cx.notify();
     }
 
     fn replace(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
         // Một dòng thôi: chữ dán nhiều dòng thành một dòng.
         self.edit.replace(range, &text.replace(['\n', '\r', '\t'], " "));
+        self.follow = true;
         cx.notify();
         cx.emit(Changed);
     }
@@ -161,10 +173,16 @@ impl TextInput {
         }
     }
 
+    /// Trôi tối đa tới khi chữ cuối cùng sát mép phải.
+    fn in_reach(&self, slide: Pixels) -> Pixels {
+        let most = self.drawn.as_ref().map_or(Pixels::ZERO, |(line, b)| line.width + px(2.) - b.size.width);
+        slide.min(most).max(Pixels::ZERO)
+    }
+
     fn index_at(&self, at: Point<Pixels>) -> usize {
         match &self.drawn {
             Some((line, bounds)) if !self.edit.text.is_empty() => {
-                let at = line.closest_index_for_x(at.x - bounds.left());
+                let at = line.closest_index_for_x(at.x - bounds.left() + self.slide);
                 match self.hidden {
                     true => {
                         let mut ends = self.edit.text.char_indices().map(|(i, _)| i);
@@ -243,7 +261,8 @@ impl EntityInputHandler for TextInput {
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let (line, _) = self.drawn.as_ref()?;
-        let x = |at: usize| bounds.left() + line.x_for_index(self.shown_at(self.edit.byte_at(at)));
+        let x =
+            |at: usize| bounds.left() - self.slide + line.x_for_index(self.shown_at(self.edit.byte_at(at)));
         Some(Bounds::from_corners(point(x(range.start), bounds.top()), point(x(range.end), bounds.bottom())))
     }
 
@@ -335,6 +354,17 @@ impl Render for TextInput {
                     this.put_cursor(this.index_at(e.position), true, cx);
                 }
             }))
+            .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
+                // Chuột chỉ có bánh lăn dọc thì lăn dọc cũng là đi ngang.
+                let by = e.delta.pixel_delta(px(20.));
+                let by = if by.x.abs() > by.y.abs() { by.x } else { by.y };
+                let was = this.slide;
+                this.slide = this.in_reach(was - by);
+                if this.slide != was {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.dragging = false))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.dragging = false))
             .w_full()
@@ -424,8 +454,19 @@ impl Element for InputLine {
             (input.focus.clone(), sel, input.shown_at(input.edit.head))
         };
         let empty = self.0.read(cx).edit.text.is_empty();
+        let caret = line.x_for_index(if empty { 0 } else { head });
+        let slide = self.0.update(cx, |input, _| {
+            input.drawn = Some((line.clone(), bounds));
+            let mut slide = input.slide;
+            if std::mem::take(&mut input.follow) {
+                slide = slide.min(caret).max(caret + px(2.) - bounds.size.width);
+            }
+            input.slide = if empty { Pixels::ZERO } else { input.in_reach(slide) };
+            input.slide
+        });
+        let from = bounds.left() - slide;
         window.handle_input(&focus, ElementInputHandler::new(bounds, self.0.clone()), cx);
-        let x = |at| if empty { bounds.left() } else { bounds.left() + line.x_for_index(at) };
+        let x = |at| if empty { bounds.left() } else { from + line.x_for_index(at) };
         if !selection.is_empty() {
             let area = Bounds::from_corners(
                 point(x(selection.start), bounds.top()),
@@ -433,12 +474,11 @@ impl Element for InputLine {
             );
             window.paint_quad(fill(area, tokens::selection()));
         }
-        let _ = line.paint(bounds.origin, window.line_height(), TextAlign::Left, None, window, cx);
+        let _ =
+            line.paint(point(from, bounds.top()), window.line_height(), TextAlign::Left, None, window, cx);
         if focus.is_focused(window) {
             let caret = Bounds::new(point(x(head), bounds.top()), size(px(1.5), bounds.size.height));
             window.paint_quad(fill(caret, tokens::accent()));
         }
-        let line = line.clone();
-        self.0.update(cx, |input, _| input.drawn = Some((line, bounds)));
     }
 }

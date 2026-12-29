@@ -3,9 +3,11 @@
 use super::extras::Source;
 use super::*;
 use crate::layout::Side;
+use crate::links::Target;
 use crate::shortcuts::{hint, show};
 use crate::ui::atoms::icon;
 use crate::ui::organisms::code_view::CodeMenu;
+use crate::ui::organisms::tree_pane::TreePane;
 use crate::ui::organisms::web_pane::{Menu, WebPane};
 use x_agents_core::history::Entry;
 use x_agents_core::scope::plain;
@@ -17,7 +19,7 @@ fn fixed(mac: &str, other: &str) -> Option<String> {
     Some(show(if cfg!(target_os = "macos") { mac } else { other }))
 }
 
-fn reveal_label() -> &'static str {
+pub(super) fn reveal_label() -> &'static str {
     if cfg!(target_os = "macos") {
         t!("Show in Finder")
     } else if cfg!(windows) {
@@ -27,7 +29,7 @@ fn reveal_label() -> &'static str {
     }
 }
 
-fn copy(text: String) -> impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static {
+pub(super) fn copy(text: String) -> impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static {
     move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
 }
 
@@ -199,8 +201,7 @@ impl Root {
         &mut self,
         id: TermId,
         at: Point<Pixels>,
-        link: Option<String>,
-        path: Option<String>,
+        link: Option<Target>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -214,23 +215,17 @@ impl Root {
         let zoomed = tab.is_some_and(|t| t.zoomed);
 
         let mut menu = ContextMenu::new(at, cx);
-        if let Some(link) = link {
-            let open = link.clone();
-            menu = menu
-                .item(icon::EXTERNAL, t!("Open link"), move |this, w, cx| {
-                    this.open_link(machine_of_term(id), &open, w, cx);
-                })
-                .item(icon::LINK, t!("Copy link"), copy(link))
-                .line();
-        }
-        if let Some(path) = path {
-            let open = path.clone();
-            menu = menu
-                .item(icon::NOTE, t!("View {path}"), move |this, w, cx| {
-                    this.open_path_from(id, &open, w, cx);
-                })
-                .item(icon::COPY, t!("Copy this path"), copy(path))
-                .line();
+        if let Some(target) = link {
+            let (what, text) = match &target {
+                Target::File(_) | Target::Picture(_) => {
+                    (t!("Copy this path"), super::links::shown(&target).0)
+                }
+                Target::Web(url) | Target::App(url) => (t!("Copy link"), url.clone()),
+            };
+            for way in self.ways(id, &target).into_iter().take(3) {
+                menu = menu.item(way.sign, way.text, move |this, w, cx| (way.run)(this, w, cx));
+            }
+            menu = menu.item(icon::COPY, what, copy(text)).line();
         }
         menu = menu
             .item(icon::COPY, t!("Copy"), move |this, _, cx| this.with_view(id, cx, |v, cx| v.copy(cx)))
@@ -639,6 +634,7 @@ impl Root {
         let Some(p) = self.projects.iter().find(|p| p.id == id) else { return };
         let (make, pin, weigh) = (p.id.clone(), p.id.clone(), p.id.clone());
         let (project, name, path) = (p.id.clone(), p.name.clone(), p.path.clone());
+        let link = p.id.clone();
         let pinned = self.layout.pinned.contains(&p.id);
         let menu = ContextMenu::new(at, cx)
             .when(p.git, |m| {
@@ -647,6 +643,9 @@ impl Root {
                     .item(icon::DISK, t!("Clean up worktrees…"), |this, w, cx| {
                         this.open_clean(disk::Tab::Trees, w, cx)
                     })
+            })
+            .item(icon::LINK, t!("Folders outside the project…"), move |this, w, cx| {
+                this.link_folders(Some(&link), w, cx)
             })
             .item(icon::FOLDER, t!("Project disk usage…"), move |this, w, cx| {
                 this.open_project_use(&weigh, w, cx)
@@ -773,6 +772,43 @@ impl Root {
         self.show_context(menu, window, cx);
     }
 
+    /// Menu của một thư mục ngoài dự án: chỉ bỏ nó khỏi cây được, không xoá và không đổi tên.
+    pub(crate) fn linked_menu(
+        &mut self,
+        place: PathBuf,
+        folder: PathBuf,
+        tree: WeakEntity<TreePane>,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let here = |p: &&Project| p.path == place || p.worktrees.iter().any(|w| w.path == place);
+        let Some(project) = self.projects.iter().find(here).map(|p| p.id.clone()) else { return };
+        let (key, gone) = (folder.display().to_string(), folder.clone());
+        let insert = key.clone();
+        let new = |dir: bool| {
+            let (tree, key) = (tree.clone(), key.clone());
+            move |_: &mut Root, w: &mut Window, cx: &mut Context<Root>| {
+                let _ = tree.update(cx, |t, cx| t.start_new(key.clone(), dir, w, cx));
+            }
+        };
+        let menu = ContextMenu::new(at, cx)
+            .item(icon::PENCIL, t!("Type the path into the terminal"), move |this, w, cx| {
+                this.insert_path(&insert, w, cx);
+            })
+            .line();
+        let menu = self
+            .outside_items(menu, &folder, true)
+            .line()
+            .item(icon::NOTE, t!("New file…"), new(false))
+            .item(icon::FOLDER_NEW, t!("New folder…"), new(true))
+            .line()
+            .item(icon::CLOSE, t!("Unlink from this project"), move |this, _, _| {
+                this.send(Request::ProjectUnlink { project: project.clone(), path: gone.clone() });
+            });
+        self.show_context(menu, window, cx);
+    }
+
     /// Một mục trong cây thư mục hoặc danh sách thay đổi. `path` tính từ `place`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn file_menu(
@@ -808,12 +844,16 @@ impl Root {
                 this.insert_path(&insert, w, cx);
             })
             .line();
-        let mut menu = self.outside_items(menu, &full, exists).item(
-            icon::COPY,
-            t!("Copy relative path"),
-            copy(path.clone()),
-        );
-        let git = self.projects.iter().any(|p| p.worktrees.iter().any(|w| w.path == place));
+        let menu = menu.when(exists && !dir && machine_of_path(&full) != 0, |m| {
+            let far = full.clone();
+            m.item(icon::DISK, t!("Download"), move |this, _, cx| this.download(far.clone(), false, cx))
+        });
+        // Nằm ở thư mục ngoài thì không có đường dẫn tính từ dự án, cũng không có trong lịch sử git của dự án.
+        let inside = full.starts_with(&place);
+        let mut menu = self
+            .outside_items(menu, &full, exists)
+            .when(inside, |m| m.item(icon::COPY, t!("Copy relative path"), copy(path.clone())));
+        let git = inside && self.projects.iter().any(|p| p.worktrees.iter().any(|w| w.path == place));
         if git {
             let file = path.clone();
             menu = menu.line().item(icon::CLOCK, t!("File history"), move |this, w, cx| {

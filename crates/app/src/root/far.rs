@@ -130,7 +130,54 @@ impl Root {
     }
 
     fn send_over(&mut self, term: TermId, loads: Vec<Load>, cx: &mut Context<Self>) {
-        let machine = machine_of_term(term);
+        self.send_files(
+            machine_of_term(term),
+            loads,
+            move |this, paths, cx| this.type_paths(term, paths, cx),
+            cx,
+        );
+    }
+
+    /// Thả file từ ngoài vào cây thư mục: chép vào `dir` của `place`.
+    pub(crate) fn bring_files(
+        &mut self,
+        place: PathBuf,
+        dir: String,
+        files: Vec<PathBuf>,
+        done: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let machine = machine_of_path(&place);
+        let bring = move |this: &mut Self, from: Vec<PathBuf>, take, cx: &mut Context<Self>| {
+            let Some(client) = this.client_on(machine).cloned() else { return };
+            cx.spawn(async move |this, cx| {
+                let result = crate::ask::ask(&client, Request::FileBring { place, dir, from, take }).await;
+                let _ = this.update(cx, |this, cx| match result {
+                    Ok(_) => done(this, cx),
+                    Err(e) => this.say(e, cx),
+                });
+            })
+            .detach();
+        };
+        if machine == 0 {
+            return bring(self, files, false, cx);
+        }
+        let loads = files.into_iter().map(Load::File).collect();
+        self.send_files(
+            machine,
+            loads,
+            move |this, paths, cx| bring(this, paths.into_iter().map(PathBuf::from).collect(), true, cx),
+            cx,
+        );
+    }
+
+    fn send_files(
+        &mut self,
+        machine: u16,
+        loads: Vec<Load>,
+        then: impl FnOnce(&mut Self, Vec<String>, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let Some(client) = self.client_on(machine).cloned() else { return };
         let name = self.host(machine).map_or_else(String::new, |h| h.name.clone());
         let (tx, rx) = async_channel::unbounded();
@@ -146,6 +193,7 @@ impl Root {
         let here = machine == 0;
         cx.spawn(async move |this, cx| {
             let mut said = false;
+            let mut then = Some(then);
             while let Ok(told) = rx.recv().await {
                 let going = this.update(cx, |this, cx| match told {
                     // Ảnh nhỏ qua mạng nhanh thì xong trước khi kịp đọc chữ: đừng nháy.
@@ -159,7 +207,9 @@ impl Root {
                             this.notice = None;
                             cx.notify();
                         }
-                        this.type_paths(term, paths, cx);
+                        if let Some(then) = then.take() {
+                            then(this, paths, cx);
+                        }
                     }
                     Told::Done(Err(e)) => this.say(e, cx),
                 });

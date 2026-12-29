@@ -959,3 +959,57 @@ fn greet(stream: &mut TcpStream, secret: &[u8; SECRET]) -> io::Result<()> {
     stream.set_read_timeout(None)?;
     stream.write_all(b"x")
 }
+
+/// Bộ cửa sổ lệnh của Microsoft (microsoft/terminal, MIT), bung ra khi cần lần đầu. Bản nằm sẵn trong Windows cũ
+/// nuốt mất mã vẽ ảnh của agent. Không bung được thì dùng bản của Windows.
+pub fn console_host(home: &Path) -> Option<String> {
+    const VERSION: &str = "1.23.251008001";
+    const FILES: [(&str, &[u8]); 2] = [
+        ("OpenConsole.exe", include_bytes!("../../../../vendor/conpty/OpenConsole.exe.gz")),
+        // Đứng sau: có nó nghĩa là đã bung đủ.
+        ("conpty.dll", include_bytes!("../../../../vendor/conpty/conpty.dll.gz")),
+    ];
+    static READY: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let unpack = || {
+        let dir = home.join("conpty").join(VERSION);
+        for (name, packed) in FILES {
+            let to = dir.join(name);
+            if to.is_file() {
+                continue;
+            }
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(packed), &mut bytes).ok()?;
+            std::fs::create_dir_all(&dir).ok()?;
+            crate::paths::write_atomic(&to, &bytes).ok()?;
+        }
+        Some(std::path::absolute(dir.join("conpty.dll")).ok()?.display().to_string())
+    };
+    READY.get_or_init(unpack).clone()
+}
+
+/// Chrome nào đang giữ thư mục hồ sơ này. Chính Chrome cũng tìm nhau bằng cửa sổ ẩn mang tên thư mục đó.
+pub fn holder_of(profile: &Path) -> Option<u32> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowExW, GetWindowTextW, GetWindowThreadProcessId, HWND_MESSAGE,
+    };
+    let plain = |s: &str| s.replace('\\', "/").trim_end_matches('/').to_lowercase();
+    let wanted = plain(&std::path::absolute(profile).ok()?.display().to_string());
+    let class: Vec<u16> = "Chrome_MessageWindow\0".encode_utf16().collect();
+    let mut last = std::ptr::null_mut();
+    // SAFETY: tên lớp kết thúc bằng 0; vùng chữ khai đúng cỡ; cửa sổ mất giữa chừng thì các hàm báo lỗi.
+    unsafe {
+        loop {
+            last = FindWindowExW(HWND_MESSAGE, last, class.as_ptr(), std::ptr::null());
+            if last.is_null() {
+                return None;
+            }
+            let mut name = [0u16; 1024];
+            let size = GetWindowTextW(last, name.as_mut_ptr(), name.len() as i32);
+            if plain(&String::from_utf16_lossy(&name[..size.max(0) as usize])) == wanted {
+                let mut id = 0;
+                GetWindowThreadProcessId(last, &mut id);
+                return (id != 0).then_some(id);
+            }
+        }
+    }
+}

@@ -28,6 +28,7 @@ pub mod memory;
 pub mod os;
 pub mod pace;
 pub mod paths;
+pub mod pictures;
 pub mod plugin;
 pub mod ports;
 pub mod proto;

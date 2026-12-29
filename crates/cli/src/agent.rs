@@ -2,7 +2,7 @@
 
 use crate::{Res, connect, connect_with, odd, there};
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 use x_agents_core::agents::{Commands, KINDS};
@@ -10,6 +10,7 @@ use x_agents_core::client::{Client, Incoming};
 use x_agents_core::paths::Paths;
 use x_agents_core::proto::{Event, Reply, Request, TermId, TermInfo};
 use x_agents_core::status::{State, claude_hook};
+use x_agents_core::store;
 use x_agents_lang::t;
 
 /// Chạy bên trong agent nên không bao giờ được làm phiền nó: lỗi gì cũng im lặng bỏ qua.
@@ -31,7 +32,16 @@ pub fn hook(paths: &Paths, kind: &str) {
         return;
     }
     let home = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()).map(PathBuf::from);
-    let Some(report) = serde_json::from_str(&input).ok().and_then(|v| claude_hook(&v, home)) else { return };
+    let Ok(input) = serde_json::from_str::<serde_json::Value>(&input) else { return };
+    // Mở bằng cách nào, tài khoản nào thì Claude cũng biết dự án có thêm những thư mục nào.
+    if input["hook_event_name"] == "SessionStart"
+        && let Some(place) = input["cwd"].as_str()
+        && let Some(note) = store::about_folders(&store::folders_at(paths, Path::new(place)))
+    {
+        let more = serde_json::json!({ "hookEventName": "SessionStart", "additionalContext": note });
+        println!("{}", serde_json::json!({ "hookSpecificOutput": more }));
+    }
+    let Some(report) = claude_hook(&input, home) else { return };
     if let Ok(client) = Client::connect(paths, |_| {}) {
         let _ = client.call(Request::AgentReport { term, report });
     }

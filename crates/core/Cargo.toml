@@ -18,6 +18,8 @@ base64 = "0.22"
 # Gemini đặt tên thư mục theo mã băm của đường dẫn; Codex nén các phiên cũ.
 sha2 = { version = "0.11", default-features = false }
 flate2 = "1.1"
+# So ảnh thu nhỏ trong terminal với bản gốc.
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 # Chạy kịch bản của agent cạnh trình duyệt, không có file hay mạng.
 rquickjs = { version = "0.9", default-features = false }
 ruzstd = { version = "0.8", default-features = false, features = ["std"] }

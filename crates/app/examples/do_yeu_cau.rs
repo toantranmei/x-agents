@@ -64,7 +64,12 @@ fn main() {
         dirs: ["", "src", "src/main", "src/shared"].map(String::from).into(),
         unless: None,
     });
-    time("đọc một file", &|_| Request::FileRead { path: place.join(&file), from: 0, unless: None });
+    time("đọc một file", &|_| Request::FileRead {
+        path: place.join(&file),
+        from: 0,
+        unless: None,
+        most: None,
+    });
     time("phiên agent cũ", &|_| Request::AgentSessions {
         cwd: at(),
         claude: "claude".into(),

@@ -6,6 +6,7 @@ mod list;
 
 use crate::ask::{ask, unpack};
 use crate::code::Code;
+use crate::links::{self, Click, How, Target};
 use crate::markdown::{self, Block, Rich};
 use crate::root::{Copy, SelectAll};
 use crate::syntax;
@@ -29,9 +30,11 @@ use x_agents_lang::t;
 
 pub enum ChatEvent {
     Say(String),
-    /// Bấm vào một đường dẫn agent nhắc tới.
-    OpenPath(String),
-    OpenLink(String),
+    /// Bấm vào một liên kết hoặc đường dẫn agent nhắc tới.
+    Link {
+        target: Target,
+        how: How,
+    },
     /// Mở tiếp cuộc này trong terminal.
     ToTerminal,
     SignIn,
@@ -393,10 +396,18 @@ impl ChatPane {
                     return;
                 }
             }
-            Touch::Link(url) if url.contains("://") || url.starts_with("mailto:") => {
-                return cx.emit(ChatEvent::OpenLink(url));
+            Touch::Link(text) => {
+                let m = window.modifiers();
+                let held = if cfg!(target_os = "macos") { m.platform } else { m.control };
+                let how = match links::click() {
+                    _ if held && m.shift => How::Other,
+                    _ if held => How::Open,
+                    Click::Open => How::Open,
+                    _ => How::Ask,
+                };
+                let target = links::declared(&text).unwrap_or_else(|| Target::File(links::Place::of(&text)));
+                return cx.emit(ChatEvent::Link { target, how });
             }
-            Touch::Link(path) => return cx.emit(ChatEvent::OpenPath(path)),
             Touch::Copy(code) => return cx.write_to_clipboard(ClipboardItem::new_string(code)),
         }
         cx.notify();

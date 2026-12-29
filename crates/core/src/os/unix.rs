@@ -653,3 +653,31 @@ impl Drop for Asleep {
         let _ = self.0.wait();
     }
 }
+
+/// Chỉ Windows cần kèm bộ cửa sổ lệnh riêng.
+pub fn console_host(_: &Path) -> Option<String> {
+    None
+}
+
+/// Chrome nào đang giữ thư mục hồ sơ này. Nó tự ghi tên máy và số tiến trình vào một liên kết.
+pub fn holder_of(profile: &Path) -> Option<u32> {
+    let mark = std::fs::read_link(profile.join("SingletonLock")).ok()?;
+    let id = mark.to_str()?.rsplit('-').next()?.parse::<i32>().ok()?;
+    // Số có thể đã về tay chương trình khác sau khi Chrome cũ chết ngang.
+    let line = command_line(id)?.to_lowercase();
+    let browser = ["chrom", "electron", "brave", "edge", "x-agents"].iter().any(|n| line.contains(n));
+    (browser && is_alive(id)).then_some(id as u32)
+}
+
+#[cfg(target_os = "linux")]
+fn command_line(id: i32) -> Option<String> {
+    let bytes = std::fs::read(format!("/proc/{id}/cmdline")).ok()?;
+    Some(String::from_utf8_lossy(&bytes).replace('\0', " "))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn command_line(id: i32) -> Option<String> {
+    let id = id.to_string();
+    let out = Command::new("/bin/ps").args(["-ww", "-o", "command=", "-p", &id]).output().ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}

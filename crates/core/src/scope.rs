@@ -100,6 +100,12 @@ impl Scope {
     }
 }
 
+/// Kể cả đường dẫn Windows khi máy này không phải Windows.
+fn is_whole(path: &Path) -> bool {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    matches!(bytes, [b'/' | b'\\', ..]) || matches!(bytes, [c, b':', ..] if c.is_ascii_alphabetic())
+}
+
 pub fn strip_term(id: TermId) -> TermId {
     id & ((1 << SHIFT) - 1)
 }
@@ -157,6 +163,10 @@ impl Request {
             DiskScan { root: p } | DiskLook { path: p } => p.iter_mut().for_each(path),
             DiskRemove { paths, .. } => paths.iter_mut().for_each(path),
             AppsRemove { apps } => apps.iter_mut().flat_map(|(_, p)| p).for_each(path),
+            ProjectLink { project: id, path: p } | ProjectUnlink { project: id, path: p } => {
+                project(id);
+                path(p);
+            }
             ProjectForget { project: id } | ProjectSetup { project: id, .. } | BranchList { project: id } => {
                 project(id);
             }
@@ -179,6 +189,7 @@ impl Request {
             | Abort { place }
             | Discard { place, .. }
             | Undiscard { place, .. }
+            | FileBring { place, .. }
             | FileFind { place, .. }
             | TextFind { place, .. }
             | FileMake { place, .. }
@@ -190,6 +201,14 @@ impl Request {
             | CommitDiff { place, .. }
             | BranchSwitch { place, .. } => path(place),
             FileRead { path: p, .. } => path(p),
+            PictureWhole { term: id, file } => {
+                term(id);
+                path(file);
+            }
+            FileSpot { term: id, place, .. } => {
+                term(id);
+                path(place);
+            }
         }
     }
 }
@@ -215,13 +234,20 @@ impl Reply {
             | Remote { .. }
             | Kept { .. }
             | File { .. }
-            | Files { .. }
-            | Texts { .. }
             | Log { .. }
             | CommitInfo { .. }
             | CommitDiff { .. }
             | ChatItems { .. }
             | Bytes { .. } => {}
+            // Đường dẫn đầy đủ là file ở thư mục ngoài đi kèm dự án; còn lại tính từ chỗ làm việc.
+            Files { files } => files.iter_mut().filter(|f| is_whole(f)).for_each(path),
+            Texts { found, .. } => {
+                for f in found.iter_mut().filter(|f| is_whole(Path::new(&f.path))) {
+                    let mut whole = PathBuf::from(&f.path);
+                    path(&mut whole);
+                    f.path = whole.display().to_string();
+                }
+            }
             Web { state } => state.visit(path),
             Term { term: t } => {
                 term(&mut t.id);
@@ -236,6 +262,7 @@ impl Reply {
             Project { project: p } => p.visit(path, project),
             Projects { projects } => projects.iter_mut().for_each(|p| p.visit(path, project)),
             Worktree { worktree } => path(&mut worktree.path),
+            Spot { spot } => spot.iter_mut().for_each(|s| path(&mut s.path)),
             Loads { load } => load.places.iter_mut().for_each(|p| {
                 path(&mut p.path);
                 p.programs.iter_mut().filter_map(|p| p.term.as_mut()).for_each(&mut *term);
@@ -295,6 +322,7 @@ impl crate::proto::Project {
     fn visit(&mut self, path: OnPath, project: OnProject) {
         project(&mut self.id);
         path(&mut self.path);
+        self.folders.iter_mut().for_each(&mut *path);
         for tree in &mut self.worktrees {
             path(&mut tree.path);
         }
@@ -310,6 +338,13 @@ impl Event {
                 path(&mut t.cwd);
             }
             Chat { term: id, .. } => term(id),
+            TermPictures { term: id, pictures } => {
+                term(id);
+                for picture in pictures {
+                    path(&mut picture.file);
+                    picture.source.iter_mut().for_each(&mut *path);
+                }
+            }
             TermExited { term: id, .. }
             | TermClosed { term: id }
             | TermBell { term: id }
@@ -350,6 +385,12 @@ mod tests {
 
     #[test]
     fn this_machine_is_untouched() {
+        // File trong dự án tính từ chỗ làm việc; file ở thư mục ngoài mang đường dẫn đầy đủ, kể cả của Windows.
+        let mut files = Reply::Files { files: vec!["src/a".into(), "/ngoai/b".into(), "C:/ngoai/c".into()] };
+        Scope { machine: 3 }.reply(&mut files);
+        let Reply::Files { files } = files else { unreachable!() };
+        assert_eq!(files, ["src/a", "/ssh:3/ngoai/b", "/ssh:3/C:/ngoai/c"].map(PathBuf::from));
+
         let near = Scope::default();
         assert_eq!(near.term(7), 7);
         assert_eq!(near.path(Path::new("/a")), Path::new("/a"));

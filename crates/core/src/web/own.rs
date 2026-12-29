@@ -184,6 +184,11 @@ pub(super) fn size(running: &Running, tab: &str, width: u32, height: u32, scale:
     running.pipe.send(Some(tab), "XAgents.view", size);
 }
 
+/// Nơi plugin giữ đăng nhập; `main.js` cũng ghép đường dẫn này.
+pub(super) fn profile(paths: &Paths) -> std::path::PathBuf {
+    paths.plugin_data(crate::plugin::BROWSER).join("du-lieu")
+}
+
 pub(super) fn command(paths: &Paths, plugin: &crate::plugin::Installed) -> Command {
     let mut command = plugin.command(paths);
     command.env("X_AGENTS_WEB", paths.plugin_data(crate::plugin::BROWSER));

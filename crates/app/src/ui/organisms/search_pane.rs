@@ -16,6 +16,7 @@ use std::time::Duration;
 use x_agents_core::client::Client;
 use x_agents_core::grep::{Found, Query};
 use x_agents_core::proto::{Reply, Request};
+use x_agents_core::scope::plain;
 use x_agents_lang::t;
 
 pub enum SearchEvent {
@@ -192,7 +193,8 @@ impl SearchPane {
                 }),
             );
         let Some(spot) = row.spot.map(|s| &found.spots[s]) else {
-            let (dir, name) = found.path.rsplit_once('/').unwrap_or(("", &found.path));
+            let shown = plain(std::path::Path::new(&found.path)).to_string_lossy();
+            let (dir, name) = shown.rsplit_once('/').unwrap_or(("", &shown));
             let sign = if self.folded.contains(&found.path) { icon::CHEVRON } else { icon::DOWN };
             return base
                 .child(glyph(sign, tokens::dim()).size(px(12.)))

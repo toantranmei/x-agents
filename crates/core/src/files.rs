@@ -20,12 +20,12 @@ pub fn stamp(path: &Path) -> Result<(u64, u64), String> {
     Ok((time.map_or(0, |d| d.as_nanos() as u64) ^ meta.len(), meta.len()))
 }
 
-pub fn read(path: &Path, from: u64) -> Result<Vec<u8>, String> {
+pub fn read(path: &Path, from: u64, most: Option<u64>) -> Result<Vec<u8>, String> {
     let fail = |e: std::io::Error| t!("Could not read {}: {e}", path.display());
     let mut file = std::fs::File::open(path).map_err(fail)?;
     file.seek(SeekFrom::Start(from)).map_err(fail)?;
     let mut out = Vec::new();
-    file.take(CHUNK).read_to_end(&mut out).map_err(fail)?;
+    file.take(most.unwrap_or(CHUNK).clamp(1, CHUNK)).read_to_end(&mut out).map_err(fail)?;
     Ok(out)
 }
 
@@ -48,6 +48,110 @@ pub fn find(place: &Path, query: &str, limit: usize) -> Vec<PathBuf> {
     found.into_iter().take(limit).map(|(.., p)| PathBuf::from(p)).collect()
 }
 
+/// Như `find`, rồi tìm tiếp trong các thư mục ngoài đi kèm. File ở ngoài thì trả về đường dẫn đầy đủ.
+pub fn find_with(place: &Path, folders: &[PathBuf], query: &str, limit: usize) -> Vec<PathBuf> {
+    let mut out = find(place, query, limit);
+    for folder in folders {
+        let room = (limit - out.len()).max(3);
+        out.extend(find(folder, query, room).into_iter().map(|p| folder.join(p)));
+    }
+    out
+}
+
+/// Một chữ in trong terminal, đã biết là file nào.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Spot {
+    pub path: PathBuf,
+    pub folder: bool,
+    /// Cách đọc nào trong số đã hỏi.
+    pub which: usize,
+}
+
+/// Cách đọc đầu tiên trỏ tới thứ có thật. Tên không bắt đầu từ gốc thì tính từ `stands`, rồi từng thư mục cha
+/// tới `place`: `git pull` ở thư mục con vẫn in đường dẫn tính từ gốc. Vẫn không có thì tìm trong cả `place`,
+/// nếu chỉ một file có đuôi đường dẫn như thế.
+pub fn spot(stands: &[PathBuf], place: &Path, names: &[String]) -> Option<Spot> {
+    let mut bases: Vec<&Path> = Vec::new();
+    for stand in stands {
+        let up = stand.ancestors().take_while(|a| a.starts_with(place));
+        bases.extend(std::iter::once(stand.as_path()).chain(up));
+    }
+    bases.push(place);
+    let mut seen = std::collections::HashSet::new();
+    bases.retain(|b| seen.insert(*b));
+    let real = |path: PathBuf, which| {
+        let folder = path.metadata().ok()?.is_dir();
+        Some(Spot { path: tidy(&path), folder, which })
+    };
+    for (which, name) in names.iter().enumerate() {
+        let Some(name) = local(name) else { continue };
+        let found = match rooted(&name) {
+            Some(path) => real(path, which),
+            None => {
+                // `git diff` thêm `a/` và `b/` trước tên.
+                let bare = name.strip_prefix("a/").or(name.strip_prefix("b/"));
+                let all = std::iter::once(name.as_str()).chain(bare);
+                all.flat_map(|n| bases.iter().map(move |b| b.join(n))).find_map(|p| real(p, which))
+            }
+        };
+        if found.is_some() {
+            return found;
+        }
+    }
+    names.iter().enumerate().find_map(|(which, name)| {
+        let name = local(name).filter(|n| rooted(n).is_none())?;
+        // `.../ui/a.rs`, `../ui/a.rs`: phần đầu đã bị cắt hoặc tính từ chỗ khác.
+        let tail = name.trim_start_matches(['.', '/']);
+        if !tail.rsplit('/').next()?.trim_start_matches('.').contains('.') {
+            return None;
+        }
+        let end = format!("/{tail}");
+        let all = self::names(place, false);
+        let mut same = all.iter().filter(|(path, _)| path == tail || path.ends_with(&end));
+        let (only, None) = (same.next()?, same.next()) else { return None };
+        real(place.join(&only.0), which)
+    })
+}
+
+/// Viết lại theo cách của máy này. `None` với đường dẫn mạng: chỉ xem thử thôi cũng gửi tên người dùng đi.
+fn local(name: &str) -> Option<String> {
+    let name = if cfg!(windows) { name.replace('\\', "/") } else { name.to_owned() };
+    (!name.is_empty() && !name.starts_with("//") && !name.starts_with("\\\\")).then_some(name)
+}
+
+fn rooted(name: &str) -> Option<PathBuf> {
+    if let Some(rest) = name.strip_prefix('~') {
+        let home = crate::os::home()?;
+        return (rest.is_empty() || rest.starts_with('/')).then(|| home.join(rest.trim_start_matches('/')));
+    }
+    if cfg!(windows) {
+        let bytes = name.as_bytes();
+        if bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'/' {
+            return Some(PathBuf::from(name));
+        }
+        // WSL viết `/mnt/c/…`, Git Bash viết `/c/…`.
+        let rest = name.strip_prefix("/mnt/").or(name.strip_prefix('/'))?;
+        let (drive, rest) = rest.split_once('/')?;
+        let letter = drive.len() == 1 && drive.as_bytes()[0].is_ascii_alphabetic();
+        return letter.then(|| PathBuf::from(format!("{}:/{rest}", drive.to_uppercase())));
+    }
+    name.starts_with('/').then(|| PathBuf::from(name))
+}
+
+/// Bỏ `.` và `..` mà không đi theo liên kết, để so được với chỗ làm việc đang mở.
+fn tidy(path: &Path) -> PathBuf {
+    use std::path::Component::*;
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            CurDir => {}
+            ParentDir => drop(out.pop()),
+            part => out.push(part),
+        }
+    }
+    crate::os::slashed(&out)
+}
+
 /// Đường dẫn, và bản bỏ dấu viết thường của nó.
 pub(crate) type Names = Arc<Vec<(String, String)>>;
 
@@ -65,7 +169,9 @@ struct Kept {
 pub(crate) fn names(place: &Path, strict: bool) -> Names {
     const FRESH: Duration = Duration::from_secs(3);
     const IDLE: Duration = Duration::from_secs(20);
-    static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+    /// Dự án và vài thư mục ngoài đi kèm nó.
+    const MOST: usize = 6;
+    static KEPT: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
     let lock = || KEPT.lock().unwrap_or_else(|e| e.into_inner());
     let read = |place: &Path| -> Names {
         let all = crate::git::files(place).unwrap_or_else(|_| walk(place));
@@ -80,7 +186,7 @@ pub(crate) fn names(place: &Path, strict: bool) -> Names {
     };
     let now = Instant::now();
     if let Some(kept) =
-        lock().as_mut().filter(|k| k.place == place && !(strict && now.duration_since(k.read) > FRESH))
+        lock().iter_mut().find(|k| k.place == place && !(strict && now.duration_since(k.read) > FRESH))
     {
         kept.used = now;
         if now.duration_since(kept.read) > FRESH {
@@ -90,7 +196,7 @@ pub(crate) fn names(place: &Path, strict: bool) -> Names {
             std::thread::spawn(move || {
                 let names = read(&place);
                 let mut kept = lock();
-                if let Some(k) = kept.as_mut().filter(|k| k.place == place) {
+                if let Some(k) = kept.iter_mut().find(|k| k.place == place) {
                     (k.names, k.read) = (names, Instant::now());
                 }
             });
@@ -98,23 +204,27 @@ pub(crate) fn names(place: &Path, strict: bool) -> Names {
         return kept.names.clone();
     }
     let names = read(place);
-    *lock() = Some(Kept { place: place.to_owned(), names: names.clone(), read: now, used: Instant::now() });
-    let place = place.to_owned();
-    std::thread::spawn(move || {
-        loop {
-            std::thread::sleep(IDLE);
-            let mut kept = lock();
-            match kept.as_ref() {
-                Some(k) if k.place == place && k.used.elapsed() < IDLE => {}
-                Some(k) if k.place == place => {
-                    *kept = None;
+    let mut kept = lock();
+    let watched = !kept.is_empty();
+    kept.retain(|k| k.place != place);
+    if kept.len() >= MOST {
+        kept.remove(0);
+    }
+    kept.push(Kept { place: place.to_owned(), names: names.clone(), read: now, used: Instant::now() });
+    drop(kept);
+    // Một luồng canh cho cả danh sách, hết việc thì nghỉ.
+    if !watched {
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(IDLE);
+                let mut kept = lock();
+                kept.retain(|k| k.used.elapsed() < IDLE);
+                if kept.is_empty() {
                     return;
                 }
-                // Chỗ khác đã thế vào, và có luồng riêng canh nó.
-                _ => return,
             }
-        }
-    });
+        });
+    }
     names
 }
 
@@ -163,7 +273,7 @@ pub fn list(place: &Path, dirs: &[String], unless: Option<u64>) -> Result<(Optio
                 ignored: false,
             })
             .collect();
-        entries.sort_by_cached_key(|e| (!e.dir, crate::fold::fold(&e.name), e.name.clone()));
+        entries.sort_by_cached_key(|e| (!e.dir, natural(&crate::fold::fold(&e.name)), e.name.clone()));
         out.push(Dir { path: path.clone(), entries });
     }
     let mut hash = std::hash::DefaultHasher::new();
@@ -186,6 +296,22 @@ pub fn list(place: &Path, dirs: &[String], unless: Option<u64>) -> Result<(Optio
         }
     }
     Ok((Some(out), stamp))
+}
+
+/// Số trong tên xếp theo giá trị: `9` đứng trước `10`.
+fn natural(name: &str) -> Vec<(String, u64)> {
+    let mut out = Vec::new();
+    let mut rest = name;
+    while !rest.is_empty() {
+        let word = rest.find(|c: char| c.is_ascii_digit()).unwrap_or(rest.len());
+        let (text, tail) = rest.split_at(word);
+        let digits = tail.find(|c: char| !c.is_ascii_digit()).unwrap_or(tail.len());
+        // Dãy số quá dài thì mọi số như nhau, phần tên gốc sẽ phân định.
+        let number = if digits == 0 { 0 } else { tail[..digits].parse().unwrap_or(u64::MAX) };
+        out.push((text.to_owned(), number));
+        rest = &tail[digits..];
+    }
+    out
 }
 
 /// Thư mục không dùng git: tự đi tìm, bỏ thư mục ẩn và thứ do máy sinh ra.
@@ -299,6 +425,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn numbers_sort_by_value() {
+        let mut all = ["b", "a10", "a9.txt", "a", "2", "10", "a9", "1.5"].map(str::to_owned);
+        all.sort_by_cached_key(|n| natural(n));
+        assert_eq!(all, ["1.5", "2", "10", "a", "a9", "a9.txt", "a10", "b"]);
+    }
+
+    #[test]
     fn lists_only_what_is_open_and_notices_changes() {
         let dir = std::env::temp_dir().join(format!("x-agents-cay-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("src/sau")).unwrap();
@@ -329,12 +462,48 @@ mod tests {
         std::fs::write(dir.join("gio-hang/node_modules/gio.md"), "x").unwrap();
         assert_eq!(find(&dir, "gio md", 9), ["Gio.md", "gio-hang/a.md"].map(PathBuf::from));
         assert!(find(&dir, " ", 9).is_empty());
-        assert_eq!(read(&dir.join("Gio.md"), 2).unwrap(), "ào".as_bytes());
+        assert_eq!(read(&dir.join("Gio.md"), 2, None).unwrap(), "ào".as_bytes());
         let before = stamp(&dir.join("Gio.md")).unwrap();
         std::fs::write(dir.join("Gio.md"), "khác").unwrap();
         assert_ne!(stamp(&dir.join("Gio.md")).unwrap(), before);
         assert!(stamp(&dir).is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reads_names_printed_in_a_terminal() {
+        let dir = std::env::temp_dir().join(format!("x-agents-spot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for file in ["web/src/trang chủ.tsx", "web/app/[id]/page.tsx", "web/a.rs", "lib/a.rs", "lib/b.rs"] {
+            let file = dir.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "x").unwrap();
+        }
+        let dir = crate::os::slashed(&dir);
+        let stand = [dir.join("web/src")];
+        let find = |names: &[&str]| {
+            let names: Vec<_> = names.iter().map(|n| n.to_string()).collect();
+            let at = spot(&stand, &dir, &names)?;
+            Some((
+                at.path.strip_prefix(&dir).unwrap().to_str().unwrap().replace('\\', "/"),
+                at.folder,
+                at.which,
+            ))
+        };
+        let file = |name: &str, which| Some((name.to_owned(), false, which));
+        assert_eq!(find(&["trang chủ.tsx"]), file("web/src/trang chủ.tsx", 0));
+        // Tính từ gốc của chỗ làm việc dù đang đứng ở thư mục con.
+        assert_eq!(find(&["web/app/[id]/page.tsx"]), file("web/app/[id]/page.tsx", 0));
+        assert_eq!(find(&["Update(b/lib/b.rs)", "b/lib/b.rs"]), file("lib/b.rs", 1));
+        assert_eq!(find(&["../a.rs"]), file("web/a.rs", 0));
+        assert_eq!(find(&[".../[id]/page.tsx"]), file("web/app/[id]/page.tsx", 0));
+        assert_eq!(find(&["lib"]), Some(("lib".into(), true, 0)));
+        assert_eq!(find(&["khong-co.rs"]), None);
+        // Hai file cùng tên thì không đoán.
+        std::fs::write(dir.join("web/b.rs"), "x").unwrap();
+        assert_eq!(find(&["x/b.rs"]), None);
+        assert_eq!(find(&["//may/chia-se/a.rs"]), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

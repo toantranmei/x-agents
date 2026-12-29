@@ -59,7 +59,8 @@ pub fn pair_row(name: impl IntoElement, value: impl IntoElement, end: impl IntoE
 }
 
 /// Tên và lời giải thích bên trái, lựa chọn bên phải; hẹp quá thì xuống hàng.
-pub fn setting_line(name: &'static str, about: &'static str, control: impl IntoElement) -> Div {
+pub fn setting_line(name: &'static str, about: impl Into<SharedString>, control: impl IntoElement) -> Div {
+    let about = about.into();
     div()
         .flex()
         .flex_wrap()

@@ -2,7 +2,10 @@
 
 use crate::guess::Guess;
 use crate::keys;
+use crate::links::{self, Click, How, Link, Row, Strip, Target};
+use crate::pictures::{self, Look};
 use crate::theme;
+use crate::ui::atoms::Hint;
 use crate::ui::tokens;
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Boundary, Column, Direction, Line, Point as Spot, Side};
@@ -12,6 +15,7 @@ use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::search::{Match, RegexIter, RegexSearch};
 use alacritty_terminal::term::{TermMode, point_to_viewport, viewport_to_point};
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor};
+use gpui::prelude::FluentBuilder;
 use gpui::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -20,24 +24,23 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use x_agents_core::client::Client;
+use x_agents_core::files::Spot as FileSpot;
+use x_agents_core::pictures::Picture;
+use x_agents_core::pictures::marks::{self, MARK, Mark};
 use x_agents_core::proto::{Request, TermId};
 use x_agents_core::scope::machine_of_term;
 use x_agents_core::screen::{HISTORY, Screen, Size as GridSize, palette};
+use x_agents_lang::t;
 
 const PAD: Pixels = px(6.);
 
 pub enum TermEvent {
     /// Người dùng bấm phím trong một terminal đã kết thúc.
     Dismiss,
-    /// Bấm vào một từ trông như đường dẫn.
-    OpenPath(String),
-    /// Bấm chuột phải: chỗ bấm, liên kết và đường dẫn dưới con trỏ.
-    Menu {
-        at: Point<Pixels>,
-        link: Option<String>,
-        path: Option<String>,
-    },
-    OpenLink(String),
+    /// Bấm vào một liên kết hoặc đường dẫn.
+    Link { at: Point<Pixels>, target: Target, how: How },
+    /// Bấm chuột phải: chỗ bấm, và liên kết dưới con trỏ.
+    Menu { at: Point<Pixels>, link: Option<Target> },
     /// Thả file vào đây.
     Files(Vec<PathBuf>),
     /// Dán ảnh mà chương trình bên trong không tự đọc được từ clipboard.
@@ -51,7 +54,7 @@ pub struct TermView {
     screen: Screen,
     font_size: f32,
     /// Kích thước vừa xin daemon, để không xin lặp lại mỗi lần vẽ.
-    asked: Option<GridSize>,
+    asked: Option<(GridSize, (u16, u16))>,
     /// Chữ bộ gõ đang ghép, chưa gửi đi.
     marked: String,
     exited: bool,
@@ -60,13 +63,47 @@ pub struct TermView {
     pressed: Option<u8>,
     last_cell: (usize, usize),
     wheel: f32,
+    spin: Spin,
     metrics: Metrics,
     find: Option<Finding>,
     /// Chữ vừa gõ mà máy ở xa chưa kịp dội lại.
     guess: Guess,
     /// Đang hẹn giờ bỏ phần đoán đã quá lâu.
     checking: Option<Task<()>>,
+    /// Chỗ làm việc của terminal này, để tìm file mà chữ trong đó nhắc tới.
+    place: PathBuf,
+    /// Ô chuột đang đứng, và liên kết ở đó.
+    pointer: Option<(usize, usize, bool)>,
+    hover: Option<Link>,
+    /// Chữ vừa đổi, nên liên kết dưới chuột phải tìm lại.
+    stale: bool,
+    held: Option<Held>,
+    /// Đường dẫn nào có thật, theo câu trả lời gần đây.
+    known: HashMap<Vec<String>, (Instant, Known)>,
+    /// Ảnh của những ô đánh dấu, theo số ảnh và chỗ đặt.
+    pictures: HashMap<(u32, u32), Picture>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// Đã bấm xuống một liên kết. Thả ra tại chỗ là mở nó; kéo đi thì là bôi chữ, hoặc là việc của chương trình bên trong.
+struct Held {
+    event: MouseDownEvent,
+    link: Link,
+    how: How,
+    /// Đã thả, đang chờ biết đường dẫn có thật không.
+    released: bool,
+}
+
+/// Kéo quá mức này thì không còn là bấm.
+const SLIP: f32 = 4.;
+
+#[derive(Clone)]
+enum Known {
+    Asking,
+    Yes(FileSpot),
+    No,
+    /// Máy ở xa còn dùng bản cũ, không trả lời được.
+    Unsure,
 }
 
 struct Finding {
@@ -89,7 +126,7 @@ fn mods(m: &Modifiers) -> keys::Mods {
 
 impl TermView {
     pub fn new(
-        id: TermId,
+        (id, place): (TermId, PathBuf),
         grid: (u16, u16),
         exited: bool,
         font_size: f32,
@@ -121,10 +158,18 @@ impl TermView {
             pressed: None,
             last_cell: (0, 0),
             wheel: 0.,
+            spin: Spin::default(),
             metrics: Metrics { bounds: Bounds::default(), cell: size(px(8.), px(16.)) },
             find: None,
             guess: Guess::default(),
             checking: None,
+            place,
+            pointer: None,
+            hover: None,
+            stale: false,
+            held: None,
+            known: HashMap::new(),
+            pictures: HashMap::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -132,12 +177,39 @@ impl TermView {
     pub fn feed(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
         // Câu trả lời cho chương trình do daemon lo, ở đây chỉ cần hình.
         self.screen.feed(bytes);
+        self.stale = true;
         self.guess.seen(&self.screen, Instant::now());
         cx.notify();
     }
 
+    pub fn add_pictures(&mut self, new: Vec<Picture>, cx: &mut Context<Self>) {
+        self.pictures.extend(new.into_iter().map(|p| ((p.id, p.placement), p)));
+        cx.notify();
+    }
+
+    fn picture(&self, id: u32, placement: u32) -> Option<&Picture> {
+        // Chương trình không nói chỗ đặt nào thì chỗ nào của ảnh đó cũng được.
+        let any = || self.pictures.values().find(|p| p.id == id);
+        self.pictures.get(&(id, placement)).or_else(any)
+    }
+
+    /// Mảnh ảnh trong một ô: ảnh nào, hàng và cột nào của nó.
+    fn mark_at(&self, at: Spot) -> Option<(Mark, u32, u16, u16)> {
+        let row = &self.screen.term().grid()[at.line];
+        let mut left = None;
+        // Ô không ghi đủ hàng, cột thì phải đếm từ ô gần nhất bên trái có ghi.
+        let from = (0..=at.column.0).rev().take_while(|&c| row[Column(c)].c == MARK).last()?;
+        for col in from..=at.column.0 {
+            let mark = marks::read(&row[Column(col)])?;
+            let (id, r, c) = mark.after(left);
+            left = Some((Mark { id, ..mark }, r, c));
+        }
+        left.map(|(mark, r, c)| (mark, mark.id, r, c))
+    }
+
     pub fn reset(&mut self, cols: u16, rows: u16, cx: &mut Context<Self>) {
         self.screen = Screen::new(GridSize::new(cols, rows), HISTORY);
+        self.stale = true;
         self.guess.clear();
         cx.notify();
     }
@@ -145,6 +217,7 @@ impl TermView {
     pub fn resized(&mut self, cols: u16, rows: u16, cx: &mut Context<Self>) {
         if self.screen.size() != GridSize::new(cols, rows) {
             self.screen.resize(GridSize::new(cols, rows));
+            self.stale = true;
             self.guess.clear();
         }
         cx.notify();
@@ -260,7 +333,7 @@ impl TermView {
 
     pub fn copy(&self, cx: &mut Context<Self>) {
         if let Some(text) = self.screen.term().selection_to_string().filter(|t| !t.is_empty()) {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            cx.write_to_clipboard(ClipboardItem::new_string(marks::strip(&text)));
         }
     }
 
@@ -375,34 +448,63 @@ impl TermView {
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
-        let (col, row, side) = self.cell_at(event.position);
+        let (col, row, _) = self.cell_at(event.position);
         let m = mods(&event.modifiers);
+        // Lần bấm trước còn chờ câu trả lời thì thôi, người dùng đã làm việc khác.
+        self.held = None;
         let button = match event.button {
             MouseButton::Left => 0,
             MouseButton::Middle => 1,
             MouseButton::Right => 2,
             _ => return,
         };
-        let open_link = if cfg!(target_os = "macos") { m.cmd } else { m.ctrl };
-        if button == 0
-            && open_link
-            && let Some(link) = self.link_at(self.spot(col, row))
-        {
-            return cx.emit(TermEvent::OpenLink(link));
-        }
-        if button == 0
-            && open_link
-            && let Some(path) = self.path_at(self.spot(col, row))
-        {
-            return cx.emit(TermEvent::OpenPath(path));
-        }
         // Chuột phải là menu của app; giữ Alt thì mới đưa cho chương trình (vim, htop…).
         if button == 2 && !m.alt {
-            let spot = self.spot(col, row);
-            let link = self.link_at(spot);
-            let path = if link.is_none() { self.path_at(spot) } else { None };
-            return cx.emit(TermEvent::Menu { at: event.position, link, path });
+            let link = self.link_at(self.spot(col, row)).and_then(|link| match self.sure(link, cx) {
+                Sure::Yes(link) => Some(link.target),
+                Sure::Wait(link) => Some(link.target).filter(likely),
+                Sure::No => None,
+            });
+            return cx.emit(TermEvent::Menu { at: event.position, link });
         }
+        if let Some(how) = self.how(event)
+            && let Some(link) = self.link_at(self.spot(col, row))
+            && let Sure::Yes(link) | Sure::Wait(link) = self.sure(link, cx)
+        {
+            self.held = Some(Held { event: event.clone(), link, how, released: false });
+            return;
+        }
+        self.press(event, cx);
+    }
+
+    /// Cú bấm này muốn làm gì nếu trúng một liên kết. `None` là không liên quan tới liên kết.
+    fn how(&self, event: &MouseDownEvent) -> Option<How> {
+        let m = &event.modifiers;
+        let held = if cfg!(target_os = "macos") { m.platform } else { m.control };
+        match event.button {
+            MouseButton::Left if held => Some(if m.shift { How::Other } else { How::Open }),
+            MouseButton::Middle if !m.modified() => Some(How::Open),
+            // Đang bôi chữ thì bấm là để bỏ bôi.
+            MouseButton::Left if !m.modified() && event.click_count == 1 && !self.has_selection() => {
+                match links::click() {
+                    Click::Ask => Some(How::Ask),
+                    Click::Open => Some(How::Open),
+                    Click::Held => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Cú bấm không dành cho liên kết: đưa cho chương trình, hoặc bắt đầu bôi chữ.
+    fn press(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        let (col, row, side) = self.cell_at(event.position);
+        let m = mods(&event.modifiers);
+        let button = match event.button {
+            MouseButton::Left => 0,
+            MouseButton::Middle => 1,
+            _ => 2,
+        };
         // Giữ Shift để chọn chữ ngay cả khi chương trình đang nhận chuột.
         if !m.shift
             && !self.exited
@@ -434,7 +536,20 @@ impl TermView {
     }
 
     fn mouse_move(&mut self, event: &MouseMoveEvent, inside: bool, cx: &mut Context<Self>) {
+        if let Some(held) = self.held.take_if(|h| !h.released && slipped(h.event.position, event.position)) {
+            self.press(&held.event, cx);
+        }
         let (col, row, side) = self.cell_at(event.position);
+        let free = inside && self.held.is_none() && self.pressed.is_none() && !self.selecting;
+        let open = if cfg!(target_os = "macos") { event.modifiers.platform } else { event.modifiers.control };
+        let pointer = free.then_some((col, row, open));
+        if pointer != self.pointer && self.held.is_none() {
+            self.pointer = pointer;
+            self.look_under(true, cx);
+        }
+        if self.held.is_some() {
+            return;
+        }
         if self.selecting {
             // Kéo ra ngoài mép thì cuộn theo.
             let top = self.metrics.bounds.top();
@@ -463,6 +578,10 @@ impl TermView {
     }
 
     fn mouse_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
+        if let Some(mut held) = self.held.take_if(|h| !h.released) {
+            held.released = true;
+            return self.let_go(held, cx);
+        }
         if std::mem::take(&mut self.selecting) {
             let term = self.screen.term_mut();
             if term.selection.as_ref().is_some_and(Selection::is_empty) {
@@ -480,11 +599,46 @@ impl TermView {
         }
     }
 
+    /// Đã bấm rồi thả tại chỗ trên một liên kết.
+    fn let_go(&mut self, held: Held, cx: &mut Context<Self>) {
+        match self.sure(held.link.clone(), cx) {
+            Sure::Yes(link) => {
+                let at = held.event.position;
+                // Bảng chọn sắp hiện: cất lời nhắc đi, tới khi chuột sang chỗ khác.
+                self.hover = None;
+                cx.emit(TermEvent::Link { at, target: link.target, how: held.how });
+            }
+            Sure::Wait(_) => self.held = Some(held),
+            // Không phải file thật: cú bấm này vẫn là của chương trình bên trong.
+            Sure::No => {
+                self.press(&held.event, cx);
+                let Held { event, .. } = held;
+                let up = MouseUpEvent {
+                    button: event.button,
+                    position: event.position,
+                    modifiers: event.modifiers,
+                    click_count: event.click_count,
+                };
+                self.mouse_up(&up, cx);
+            }
+        }
+    }
+
     fn scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
-        self.wheel += match event.delta {
-            ScrollDelta::Lines(d) => d.y * 3.,
-            ScrollDelta::Pixels(d) => f32::from(d.y) / f32::from(self.metrics.cell.height),
-        };
+        let program = self.mode().intersects(TermMode::MOUSE_MODE | TermMode::ALT_SCREEN);
+        let taken = program && !event.modifiers.shift && !self.exited;
+        let line = f32::from(self.metrics.cell.height);
+        let rows = match (event.delta, taken) {
+            (ScrollDelta::Pixels(d), true) => f32::from(d.y) / line,
+            (ScrollDelta::Pixels(d), false) => f32::from(d.y) * SWIPE / line,
+            (ScrollDelta::Lines(d), true) => self.spin.rows(d.y / NOTCH * NOTCH_LONG / line, Instant::now()),
+            (ScrollDelta::Lines(d), false) => d.y / NOTCH * NOTCH_SHORT / line,
+        } * links::pace();
+        // Đổi chiều thì phần lẻ của chiều cũ không còn nghĩa gì.
+        if rows * self.wheel < 0. {
+            self.wheel = 0.;
+        }
+        self.wheel += rows;
         let lines = self.wheel.trunc();
         if lines == 0. {
             return;
@@ -509,76 +663,209 @@ impl TermView {
             }
         }
         self.screen.term_mut().scroll_display(Scroll::Delta(lines as i32));
+        self.stale = true;
         cx.notify();
     }
 
-    fn link_at(&self, at: Spot) -> Option<String> {
-        let term = self.screen.term();
-        let web = |url: &str| url.starts_with("https://") || url.starts_with("http://");
-        if let Some(link) = term.grid()[at].hyperlink() {
-            return web(link.uri()).then(|| link.uri().to_owned());
+    /// Tìm lại liên kết dưới chuột. `ask`: được hỏi xem file có thật không.
+    fn look_under(&mut self, ask: bool, cx: &mut Context<Self>) {
+        self.stale = false;
+        let link = self.pointer.filter(|&(.., open)| open || links::click() != Click::Held);
+        let link = link.and_then(|(col, row, _)| self.link_at(self.spot(col, row)));
+        let link = link.and_then(|link| match if ask { self.sure(link, cx) } else { self.recall(link) } {
+            Sure::Yes(link) => Some(link),
+            _ => None,
+        });
+        if link != self.hover {
+            self.hover = link;
+            cx.notify();
         }
-        let (text, hit) = self.line_text(at);
-        find_link(&text, hit)
     }
 
-    fn path_at(&self, at: Spot) -> Option<String> {
-        let (text, hit) = self.line_text(at);
-        find_path(&text, hit)
-    }
-
-    /// Cả dòng logic (chữ dài có thể xuống hàng) và vị trí của `at` trong đó.
-    fn line_text(&self, at: Spot) -> (Vec<char>, usize) {
-        let term = self.screen.term();
-        let (start, end) = (term.line_search_left(at), term.line_search_right(at));
-        let mut text = Vec::new();
-        let mut hit = 0;
-        for line in start.line.0..=end.line.0 {
-            for col in 0..term.columns() {
-                let spot = Spot::new(Line(line), Column(col));
-                if spot == at {
-                    hit = text.len();
-                }
-                text.push(term.grid()[spot].c);
+    /// Đường dẫn này có thật không, theo những gì đã biết.
+    fn recall(&self, mut link: Link) -> Sure {
+        const FRESH: Duration = Duration::from_secs(10);
+        let Target::File(place) = &mut link.target else { return Sure::Yes(link) };
+        match self.known.get(&place.names()).filter(|(when, _)| when.elapsed() < FRESH) {
+            Some((_, Known::Yes(spot))) => {
+                place.spot = Some(spot.clone());
+                Sure::Yes(link)
             }
+            // Chương trình đã tự khai đây là liên kết thì bấm vào phải có gì đó xảy ra, dù chỉ là báo không thấy.
+            Some((_, Known::No)) if !link.declared => Sure::No,
+            Some((_, Known::Unsure)) if !likely(&link.target) => Sure::No,
+            Some((_, Known::No | Known::Unsure)) => Sure::Yes(link),
+            _ => Sure::Wait(link),
         }
-        (text, hit)
+    }
+
+    /// Như `recall`, chưa biết thì hỏi.
+    fn sure(&mut self, link: Link, cx: &mut Context<Self>) -> Sure {
+        let answer = self.recall(link);
+        let Sure::Wait(Link { target: Target::File(place), .. }) = &answer else { return answer };
+        let names = place.names();
+        let asking = |(when, known): &(Instant, Known)| {
+            matches!(known, Known::Asking) && when.elapsed() < Duration::from_secs(5)
+        };
+        if self.known.get(&names).is_some_and(asking) {
+            return answer;
+        }
+        if self.known.len() > 300 {
+            self.known.clear();
+        }
+        self.known.insert(names.clone(), (Instant::now(), Known::Asking));
+        let (client, id, home) = (self.client.clone(), self.id, self.place.clone());
+        cx.spawn(async move |this, cx| {
+            let known = match links::look(&client, id, home, names.clone()).await {
+                Ok(Some(spot)) => Known::Yes(spot),
+                Ok(None) => Known::No,
+                Err(_) => Known::Unsure,
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.known.insert(names, (Instant::now(), known));
+                this.look_under(false, cx);
+                if let Some(held) = this.held.take_if(|h| h.released) {
+                    this.let_go(held, cx);
+                }
+            });
+        })
+        .detach();
+        answer
+    }
+
+    fn link_at(&self, at: Spot) -> Option<Link> {
+        if let Some((mark, id, ..)) = self.mark_at(at) {
+            let picture = self.picture(id, mark.placement)?.clone();
+            return Some(Link {
+                target: Target::Picture(Box::new(picture)),
+                cells: Vec::new(),
+                declared: true,
+            });
+        }
+        let grid = self.screen.term().grid();
+        let from = (at.line - links::FAR).max(grid.topmost_line());
+        let to = (at.line + links::FAR).min(grid.bottommost_line());
+        let row = (at.line.0 - from.0) as usize;
+        let mut link = match grid[at].hyperlink().and_then(|h| Some((links::declared(h.uri())?, h))) {
+            Some((target, own)) => {
+                let lines = |all: &mut dyn Iterator<Item = i32>| -> Vec<Strip> {
+                    let strips = all.map_while(|line| {
+                        let same = |c: usize| grid[Line(line)][Column(c)].hyperlink().as_ref() == Some(&own);
+                        let mut strips: Vec<Strip> = Vec::new();
+                        for col in (0..grid.columns()).filter(|&c| same(c)) {
+                            match strips.last_mut() {
+                                Some((_, _, end)) if *end == col => *end += 1,
+                                _ => strips.push(((line - from.0) as usize, col, col + 1)),
+                            }
+                        }
+                        // Claude đóng liên kết sau dấu cách, gạch chân cả dấu cách thì thừa một ô.
+                        for (_, start, end) in &mut strips {
+                            while *end > *start + 1 && grid[Line(line)][Column(*end - 1)].c == ' ' {
+                                *end -= 1;
+                            }
+                        }
+                        (!strips.is_empty()).then_some(strips)
+                    });
+                    strips.flatten().collect()
+                };
+                let mut cells = lines(&mut (from.0..at.line.0).rev());
+                cells.extend(lines(&mut (at.line.0..=to.0)));
+                Link { target, cells, declared: true }
+            }
+            None => {
+                let rows: Vec<Row> = (from.0..=to.0).map(|line| self.row(Line(line))).collect();
+                links::at(&rows, row, at.column.0)?
+            }
+        };
+        // Từ đây tính theo hàng đang nhìn thấy, phần đã cuộn khuất thì bỏ.
+        let shift = from.0 + grid.display_offset() as i32;
+        let seen = 0..grid.screen_lines() as i32;
+        link.move_rows(|row| {
+            usize::try_from(row as i32 + shift).ok().filter(|r| seen.contains(&(*r as i32)))
+        });
+        Some(link)
+    }
+
+    fn row(&self, line: Line) -> Row {
+        let row = &self.screen.term().grid()[line];
+        let cells = (0..row.len()).map(|c| &row[Column(c)]);
+        let chars = cells.map(|c| {
+            let filler = c.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER);
+            match c.c {
+                _ if filler => links::FILLER,
+                MARK => ' ',
+                c => c,
+            }
+        });
+        Row { chars: chars.collect(), flows: row[Column(row.len() - 1)].flags.contains(Flags::WRAPLINE) }
+    }
+
+    fn hint(&self) -> Option<SharedString> {
+        self.hover.as_ref()?;
+        let key = links::keys(false);
+        Some(match links::click() {
+            Click::Ask => t!("Click for choices, {key} to open").into(),
+            Click::Open => t!("Click to open").into(),
+            Click::Held => return None,
+        })
     }
 }
 
-/// Từ dưới con trỏ nếu nó giống đường dẫn: có `/`, hoặc có đuôi file.
-fn find_path(text: &[char], hit: usize) -> Option<String> {
-    let part = |c: &char| !c.is_whitespace() && !c.is_control() && !"\"'<>`|│()[]{}*⏺⎿".contains(*c);
-    if !part(text.get(hit)?) {
-        return None;
-    }
-    let from = text[..hit].iter().rposition(|c| !part(c)).map_or(0, |i| i + 1);
-    let to = text[hit..].iter().position(|c| !part(c)).map_or(text.len(), |i| hit + i);
-    let word: String = text[from..to].iter().collect();
-    let name = word.split(':').next().unwrap_or(&word);
-    let tail = name.trim_end_matches('.').rsplit_once('.').is_some_and(|(stem, end)| {
-        !stem.is_empty() && (1..=8).contains(&end.len()) && end.chars().all(|c| c.is_ascii_alphanumeric())
-    });
-    (tail || (name.contains('/') && name.len() > 1)).then_some(word)
+/// Liên kết đã chắc, chắc là không, hoặc còn chờ trả lời.
+enum Sure {
+    Yes(Link),
+    No,
+    Wait(Link),
 }
 
-fn find_link(text: &[char], hit: usize) -> Option<String> {
-    let part_of_link = |c: &char| !c.is_whitespace() && !c.is_control() && !"\"'<>`|│".contains(*c);
-    if !part_of_link(text.get(hit)?) {
-        return None;
+/// Một nấc bánh lăn hệ điều hành báo là mấy dòng.
+const NOTCH: f32 = if cfg!(target_os = "macos") { 1. } else { 3. };
+
+// Các số dưới đây theo cách Orca cuộn (xterm.js trên Chromium), để chuyển qua lại giữa hai app không thấy lạ tay.
+/// Một nấc dài bao nhiêu điểm khi đưa cho chương trình.
+const NOTCH_LONG: f32 = if cfg!(target_os = "macos") { 40. } else { 100. };
+/// Và khi cuộn phần đã trôi qua.
+const NOTCH_SHORT: f32 = 57.5;
+/// Hai ngón đi một điểm thì phần đã trôi qua đi chừng này điểm.
+const SWIPE: f32 = 1.44;
+
+/// Bánh lăn đang quay nhanh hay chậm.
+#[derive(Default)]
+struct Spin {
+    last: Option<Instant>,
+    before: f32,
+    streak: f32,
+}
+
+impl Spin {
+    /// Số hàng chương trình nên cuộn cho lần lăn này. Lăn dồn dập thì hệ điều hành gộp thành con số rất lớn; đi hết
+    /// chừng đó là mất dấu chỗ đang đọc, nên càng xa thì mỗi phần càng ngắn lại.
+    fn rows(&mut self, rows: f32, now: Instant) -> f32 {
+        let far = rows.abs().max(1.);
+        let gap = self.last.replace(now).map_or(f32::MAX, |l| (now - l).as_secs_f32() * 1000.);
+        let slowing = far < self.before * 0.85;
+        self.before = far;
+        let bonus = if slowing || gap > 45. {
+            self.streak = 0.;
+            0.
+        } else {
+            self.streak = (self.streak + 1.).min(4.);
+            3. * ((45. - gap) / 29.).min(1.) * self.streak / 4.
+        };
+        ((1. + far.log2() * 1.6).min(6.) + bonus).min(9.).copysign(rows)
     }
-    let from = text[..hit].iter().rposition(|c| !part_of_link(c)).map_or(0, |i| i + 1);
-    let to = text[hit..].iter().position(|c| !part_of_link(c)).map_or(text.len(), |i| hit + i);
-    let word: String = text[from..to].iter().collect();
-    let at = word.rfind("https://").or_else(|| word.rfind("http://"))?;
-    let mut url = word[at..].trim_end_matches(['.', ',', ';', ':', '!', '?']);
-    // "(xem https://a.b)" không lấy dấu ngoặc đóng, nhưng "/Rust_(lang)" thì giữ.
-    for (open, close) in [('(', ')'), ('[', ']')] {
-        while url.ends_with(close) && url.matches(close).count() > url.matches(open).count() {
-            url = &url[..url.len() - 1];
-        }
-    }
-    (hit - from >= word[..at].chars().count()).then(|| url.to_owned())
+}
+
+fn slipped(a: Point<Pixels>, b: Point<Pixels>) -> bool {
+    f32::from((a.x - b.x).abs()).max(f32::from((a.y - b.y).abs())) > SLIP
+}
+
+/// Chưa hỏi được thì chỉ tin thứ rất giống đường dẫn.
+fn likely(target: &Target) -> bool {
+    let Target::File(place) = target else { return true };
+    let read = place.reading();
+    let tail = read.name.rsplit(['/', '\\']).next().is_some_and(|n| n.contains('.'));
+    place.spot.is_some() || read.line.is_some() || tail && read.name.contains(['/', '\\'])
 }
 
 impl EntityInputHandler for TermView {
@@ -679,7 +966,10 @@ impl Focusable for TermView {
 
 impl Render for TermView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let hint = self.hint();
         div()
+            .id("terminal")
+            .when_some(hint, |d, hint| d.tooltip(move |_, cx| cx.new(|_| Hint(hint.clone())).into()))
             .size_full()
             .key_context("Terminal")
             .track_focus(&self.focus)
@@ -807,6 +1097,32 @@ struct Drawn {
     marked: Option<(usize, usize, ShapedLine)>,
     /// Vị trí thanh cuộn: phần trên và chiều cao, theo tỉ lệ khung.
     thumb: Option<(f32, f32)>,
+    /// Liên kết dưới chuột, để gạch chân.
+    link: Vec<Strip>,
+    linked: bool,
+    pictures: Vec<Shot>,
+}
+
+/// Một mảnh ảnh liền nhau trên màn hình.
+#[derive(Clone, Copy)]
+struct Piece {
+    id: u32,
+    placement: u32,
+    row: usize,
+    col: usize,
+    rows: usize,
+    cols: usize,
+    /// Mảnh này bắt đầu từ hàng và cột nào của ảnh.
+    top: u16,
+    left: u16,
+}
+
+/// Ảnh đã tính xong chỗ vẽ. Không có hình thì vẽ khung kèm lời giải thích.
+struct Shot {
+    clip: Bounds<Pixels>,
+    whole: Bounds<Pixels>,
+    image: Option<Arc<RenderImage>>,
+    said: Option<ShapedLine>,
 }
 
 impl Element for TermElement {
@@ -862,14 +1178,21 @@ impl Element for TermElement {
             view.focus.is_focused(window) && window.is_window_active()
         };
         let dragging = cx.has_active_drag();
-        self.0.update(cx, |view, _| {
+        self.0.update(cx, |view, cx| {
             view.metrics = Metrics { bounds, cell };
+            if view.stale && view.pointer.is_some() {
+                view.look_under(false, cx);
+            }
             // So với lần xin trước chứ không với màn hình: nếu máy khác vừa đổi cỡ thì không giành lại.
             // Đang kéo vạch chia thì đợi thả tay: đổi cỡ liên tục làm chương trình bên trong vẽ lại không kịp.
-            if view.asked != Some(fit) && !dragging {
-                view.asked = Some(fit);
-                if view.screen.size() != fit {
-                    let request = Request::TermResize { term: view.id, cols: fit.cols, rows: fit.rows };
+            let dots = |v: Pixels| (f32::from(v) * window.scale_factor()).round() as u16;
+            let sharp = (dots(cell.width), dots(cell.height));
+            if view.asked != Some((fit, sharp)) && !dragging {
+                let same = view.asked.is_some_and(|(_, was)| was == sharp);
+                view.asked = Some((fit, sharp));
+                if view.screen.size() != fit || !same {
+                    let (cols, rows) = (fit.cols, fit.rows);
+                    let request = Request::TermResize { term: view.id, cols, rows, cell: Some(sharp) };
                     view.client.call_then(request, |_| {});
                 }
             }
@@ -911,11 +1234,13 @@ impl Element for TermElement {
             font
         });
         let mut cursor = None;
+        let mut pieces: Vec<Piece> = Vec::new();
         // Ô liền nhau thường cùng kiểu, nên nhớ màu của ô vừa rồi.
         let mut last: Option<(&Cell, (Hsla, Hsla, bool))> = None;
         for row in 0..rows {
             let line = Line(row as i32 - offset as i32);
             let mut open = false;
+            let mut left = None;
             for col in 0..cols {
                 let at = Spot::new(line, Column(col));
                 let c = guess.as_ref().and_then(|g| g.cell(line.0, col)).unwrap_or(&grid[at]);
@@ -959,6 +1284,26 @@ impl Element for TermElement {
                         _ => fills.push((row, col, wide, bg)),
                     }
                 }
+                if let Some(mark) = marks::read(c) {
+                    let (id, top, from) = mark.after(left);
+                    left = Some((Mark { id, ..mark }, top, from));
+                    open = false;
+                    match pieces.last_mut() {
+                        Some(p)
+                            if (p.row, p.id, p.placement, p.top) == (row, id, mark.placement, top)
+                                && p.col + p.cols == col
+                                && usize::from(p.left) + p.cols == usize::from(from) =>
+                        {
+                            p.cols += 1;
+                        }
+                        _ => {
+                            let placement = mark.placement;
+                            pieces.push(Piece { id, placement, row, col, rows: 1, cols: 1, top, left: from });
+                        }
+                    }
+                    continue;
+                }
+                left = None;
                 let lined = c.flags.intersects(Flags::ALL_UNDERLINES | Flags::STRIKEOUT);
                 if c.flags.contains(Flags::HIDDEN) || matches!(c.c, ' ' | '\t' | '\0') && !lined {
                     // Khoảng trắng nằm giữa chữ cùng kiểu thì gộp luôn cho đỡ vụn.
@@ -1051,7 +1396,64 @@ impl Element for TermElement {
         let (up, down) =
             (text_system.ascent(font_id, font_size), text_system.descent(font_id, font_size).abs());
         let base = (cell.height - up - down) / 2. + up;
-        Drawn { hitbox, cell, fills, glyphs, font_size, base, lines, cursor, marked, thumb }
+        let linked = view.hover.is_some();
+        let link = view.hover.as_ref().map(|l| l.cells().to_vec()).unwrap_or_default();
+        let (client, all) = (view.client.clone(), stack(pieces));
+        let known: Vec<_> = all.iter().map(|p| view.picture(p.id, p.placement).cloned()).collect();
+        let place = |col: usize, row: usize| {
+            bounds.origin + point(PAD, PAD) + point(cell.width * col as f32, cell.height * row as f32)
+        };
+        let small = TextRun {
+            len: 0,
+            font: font.clone(),
+            color: tokens::dim(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let say = |text: &'static str| {
+            let run = TextRun { len: text.len(), ..small.clone() };
+            text_system.shape_line(text.into(), font_size, &[run], None)
+        };
+        let pictures = all
+            .iter()
+            .zip(known)
+            .map(|(p, picture)| {
+                let clip = Bounds::new(
+                    place(p.col, p.row),
+                    size(cell.width * p.cols as f32, cell.height * p.rows as f32),
+                );
+                let Some(picture) = picture else {
+                    return Shot { clip, whole: clip, image: None, said: None };
+                };
+                let whole = fit_picture(p, &picture, clip.origin, cell, window.scale_factor());
+                let dots = |v: Pixels| (f32::from(v) * window.scale_factor()).round().max(1.) as u32;
+                let want = (dots(whole.size.width), dots(whole.size.height));
+                let said = match pictures::get(&picture.file, want, &client, cx) {
+                    Look::Ready(image) => {
+                        return Shot { clip, whole, image: Some(image), said: None };
+                    }
+                    Look::Loading => t!("Loading the picture…"),
+                    Look::Failed => t!("The picture did not load. Click to try again."),
+                };
+                Shot { clip, whole, image: None, said: (p.top == 0).then(|| say(said)) }
+            })
+            .collect();
+        Drawn {
+            hitbox,
+            cell,
+            fills,
+            glyphs,
+            font_size,
+            base,
+            lines,
+            cursor,
+            marked,
+            thumb,
+            link,
+            linked,
+            pictures,
+        }
     }
 
     fn paint(
@@ -1066,7 +1468,8 @@ impl Element for TermElement {
     ) {
         let focus = self.0.read(cx).focus.clone();
         window.handle_input(&focus, ElementInputHandler::new(bounds, self.0.clone()), cx);
-        window.set_cursor_style(CursorStyle::IBeam, &drawn.hitbox);
+        let shape = if drawn.linked { CursorStyle::PointingHand } else { CursorStyle::IBeam };
+        window.set_cursor_style(shape, &drawn.hitbox);
 
         let cell = drawn.cell;
         let origin = bounds.origin + point(PAD, PAD);
@@ -1096,6 +1499,9 @@ impl Element for TermElement {
                     }
                 }
             });
+            for shot in &drawn.pictures {
+                shot.paint(cell.height, window, cx);
+            }
             window.paint_layer(|window| {
                 for g in &drawn.glyphs {
                     let at = place(g.col, g.row) + point(px(0.), drawn.base);
@@ -1109,6 +1515,11 @@ impl Element for TermElement {
             });
             for (col, row, line) in &drawn.lines {
                 let _ = line.paint(place(*col, *row), cell.height, TextAlign::Left, None, window, cx);
+            }
+            for &(row, from, to) in &drawn.link {
+                let low = place(from, row) + point(px(0.), drawn.base + px(2.));
+                let wide = cell.width * (to - from) as f32;
+                window.paint_quad(fill(Bounds::new(low, size(wide, px(1.))), tokens::text()));
             }
             if let Some((col, row, line)) = &drawn.marked {
                 let at = place(*col, *row);
@@ -1155,19 +1566,119 @@ impl Element for TermElement {
     }
 }
 
+/// Gộp những hàng liền nhau của cùng một ảnh, để mỗi ảnh chỉ vẽ một lần.
+fn stack(pieces: Vec<Piece>) -> Vec<Piece> {
+    let mut out: Vec<Piece> = Vec::new();
+    for p in pieces {
+        let above = out.iter_mut().find(|o| {
+            (o.id, o.placement, o.col, o.cols, o.left) == (p.id, p.placement, p.col, p.cols, p.left)
+                && o.row + o.rows == p.row
+                && usize::from(o.top) + o.rows == usize::from(p.top)
+        });
+        match above {
+            Some(o) => o.rows += 1,
+            None => out.push(p),
+        }
+    }
+    out
+}
+
+/// Cả tấm ảnh nằm ở đâu, tính từ mảnh `p` có góc ở `corner`. Phần bị cắt đi thì thò ra ngoài khung.
+fn fit_picture(
+    p: &Piece,
+    picture: &Picture,
+    corner: Point<Pixels>,
+    cell: Size<Pixels>,
+    sharp: f32,
+) -> Bounds<Pixels> {
+    let origin = corner - point(cell.width * f32::from(p.left), cell.height * f32::from(p.top));
+    let (wide, tall) = (picture.width as f32, picture.height as f32);
+    let [x, y, w, h] = picture.cut.map_or([0., 0., wide, tall], |[x, y, w, h]| {
+        let (x, y) = (x as f32, y as f32);
+        let rest = |asked: u32, left: f32| if asked == 0 { left } else { (asked as f32).min(left) }.max(1.);
+        [x, y, rest(w, wide - x), rest(h, tall - y)]
+    });
+    let room =
+        (f32::from(cell.width) * f32::from(picture.cols), f32::from(cell.height) * f32::from(picture.rows));
+    let own = 1. / sharp;
+    // Khung chỉ rộng hơn ảnh chưa tới một ô là khung tính theo cỡ thật: vẽ đúng cỡ thật cho nét.
+    let near =
+        |room: f32, side: f32, cell: Pixels| (0. ..f32::from(cell)).contains(&(room - side * own + 0.01));
+    let scale = if near(room.0, w, cell.width) && near(room.1, h, cell.height) {
+        own
+    } else {
+        (room.0 / w).min(room.1 / h)
+    };
+    let spare =
+        if picture.middle { ((room.0 - w * scale) / 2., (room.1 - h * scale) / 2.) } else { (0., 0.) };
+    let at = point(px(spare.0 - x * scale), px(spare.1 - y * scale));
+    Bounds::new(origin + at, size(px(wide * scale), px(tall * scale)))
+}
+
+impl Shot {
+    fn paint(&self, line: Pixels, window: &mut Window, cx: &mut App) {
+        if let Some(image) = &self.image {
+            let _ = window.paint_image(self.clip, self.whole, Corners::default(), image.clone(), 0, false);
+            return;
+        }
+        window.paint_quad(fill(self.clip, tokens::hover()).corner_radii(px(3.)));
+        if let Some(said) = &self.said {
+            window.with_content_mask(Some(ContentMask { bounds: self.clip }), |window| {
+                let _ = said.paint(
+                    self.clip.origin + point(px(6.), px(2.)),
+                    line,
+                    TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::find_link;
+    use super::{Piece, Spin, fit_picture, stack};
+    use gpui::{Bounds, point, px, size};
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant};
+    use x_agents_core::pictures::Picture;
 
     #[test]
-    fn finds_the_link_under_the_mouse() {
-        let find = |text: &str, near: &str| {
-            let hit = text[..text.find(near).unwrap()].chars().count();
-            find_link(&text.chars().collect::<Vec<_>>(), hit)
+    fn a_fast_wheel_does_not_run_away() {
+        let (mut spin, start) = (Spin::default(), Instant::now());
+        let at = |ms| start + Duration::from_millis(ms);
+        assert_eq!([spin.rows(0.2, at(0)), spin.rows(-2., at(500))], [1., -2.6]);
+        // Một nấc trên Windows với chữ cỡ thường.
+        assert!((4.5..5.1).contains(&spin.rows(100. / 18., at(1000))));
+        let fast: Vec<f32> = (0..9).map(|i| spin.rows(40., at(2000 + i * 10))).collect();
+        assert!(fast.iter().all(|r| (6. ..=9.).contains(r)) && fast[8] == 9., "{fast:?}");
+    }
+
+    #[test]
+    fn draws_each_picture_once_and_in_the_right_place() {
+        let row = |row, top| Piece { id: 7, placement: 0, row, col: 4, rows: 1, cols: 3, top, left: 1 };
+        let all = stack(vec![row(2, 5), row(3, 6), row(4, 7), row(6, 9)]);
+        assert_eq!(all.iter().map(|p| (p.row, p.rows, p.top)).collect::<Vec<_>>(), [(2, 3, 5), (6, 1, 9)]);
+        let picture = Picture {
+            id: 7,
+            placement: 0,
+            file: PathBuf::new(),
+            width: 100,
+            height: 100,
+            cols: 10,
+            rows: 10,
+            cut: None,
+            middle: true,
+            source: None,
         };
-        let text = "Mở (http://localhost:5173/a), hoặc https://vi.wikipedia.org/wiki/Rust_(ngôn_ngữ).";
-        assert_eq!(find(text, "5173").as_deref(), Some("http://localhost:5173/a"));
-        assert_eq!(find(text, "wiki/").as_deref(), Some("https://vi.wikipedia.org/wiki/Rust_(ngôn_ngữ)"));
-        assert_eq!(find(text, "hoặc"), None);
+        let cell = size(px(10.), px(20.));
+        let whole = fit_picture(&all[0], &picture, point(px(40.), px(40.)), cell, 1.);
+        // Khung 100 × 200, ảnh vuông nằm giữa theo chiều dọc; mảnh này bắt đầu từ cột 1, hàng 5.
+        assert_eq!(whole, Bounds::new(point(px(30.), px(-10.)), size(px(100.), px(100.))));
+        let cut = Picture { cut: Some([50, 0, 50, 100]), middle: false, ..picture };
+        let whole = fit_picture(&all[0], &cut, point(px(40.), px(40.)), cell, 1.);
+        assert_eq!(whole, Bounds::new(point(px(-70.), px(-60.)), size(px(200.), px(200.))));
     }
 }

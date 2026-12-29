@@ -659,10 +659,7 @@ mod win32 {
         job: Option<HANDLE>,
     ) -> Result<Vec<u64>, String> {
         use std::os::windows::io::AsRawHandle;
-        if !matches!(master.backend, ConptyBackend::System) {
-            return Err("only the system pseudoconsole can be handed over".into());
-        }
-        // SAFETY: a live system HPCON points to this structure.
+        // SAFETY: a live HPCON, from Windows or from conpty.dll, points to this structure.
         let console = unsafe { *master.hpc.cast::<PseudoConsole>() };
         // The layout is not a public promise, so check that it is what we think before relying on it.
         // SAFETY: the calls accept any value and only report whether it is usable.
@@ -670,7 +667,8 @@ mod win32 {
             let mut flags = 0;
             GetProcessId(console.host) != 0
                 && GetHandleInformation(console.signal, &mut flags) != 0
-                && GetHandleInformation(console.reference, &mut flags) != 0
+                // conpty.dll has let go of this one: see `release_after_process_start`.
+                && (console.reference.is_null() || GetHandleInformation(console.reference, &mut flags) != 0)
         };
         if !sane {
             return Err("this version of Windows keeps pseudoconsoles differently".into());

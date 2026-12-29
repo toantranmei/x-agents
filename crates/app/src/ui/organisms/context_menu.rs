@@ -38,7 +38,19 @@ pub enum Entry {
     },
 }
 
+/// Phần đầu của bảng chọn cho một liên kết: nó trỏ tới đâu.
+struct About {
+    shown: SharedString,
+    copied: String,
+    copy: &'static str,
+    set: &'static str,
+    gear: Run,
+    /// Vừa chép xong.
+    done: bool,
+}
+
 pub struct ContextMenu {
+    about: Option<About>,
     at: Point<Pixels>,
     pub focus: FocusHandle,
     entries: Vec<Entry>,
@@ -47,7 +59,20 @@ pub struct ContextMenu {
 
 impl ContextMenu {
     pub fn new(at: Point<Pixels>, cx: &App) -> Self {
-        Self { at, focus: cx.focus_handle(), entries: Vec::new(), index: None }
+        Self { about: None, at, focus: cx.focus_handle(), entries: Vec::new(), index: None }
+    }
+
+    /// Hiện `shown` ở đầu, kèm nút chép `copied` và nút mở cài đặt.
+    pub fn about(
+        mut self,
+        shown: String,
+        copied: String,
+        copy: &'static str,
+        set: &'static str,
+        gear: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static,
+    ) -> Self {
+        self.about = Some(About { shown: shown.into(), copied, copy, set, gear: Rc::new(gear), done: false });
+        self
     }
 
     pub fn item(
@@ -136,11 +161,12 @@ impl ContextMenu {
         let room = window.viewport_size();
         let lines = self.entries.iter().filter(|e| matches!(e, Entry::Line)).count();
         let height = row() * (self.entries.len() - lines) as f32 + gap() * lines as f32 + px(10.);
+        let wide = if self.about.is_some() { px(340.) } else { width() };
         // Hết chỗ bên dưới thì mở ngược lên từ con trỏ, như menu của hệ điều hành.
         let below = self.at.y + height <= room.height - px(6.);
         let top = if below { self.at.y } else { (self.at.y - height).max(px(6.)) };
-        let right = self.at.x + width() <= room.width - px(6.);
-        let left = if right { self.at.x } else { (self.at.x - width()).max(px(6.)) };
+        let right = self.at.x + wide <= room.width - px(6.);
+        let left = if right { self.at.x } else { (self.at.x - wide).max(px(6.)) };
         let away = |this: &mut Root, _: &MouseDownEvent, w: &mut Window, cx: &mut Context<Root>| {
             this.close_context(w, cx);
         };
@@ -152,7 +178,7 @@ impl ContextMenu {
             .on_mouse_down(MouseButton::Left, cx.listener(away))
             .on_mouse_down(MouseButton::Right, cx.listener(away))
             .child(
-                sheet("chuot-phai", width())
+                sheet("chuot-phai", wide)
                     .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                     .key_context("ContextMenu")
                     .track_focus(&self.focus)
@@ -165,14 +191,59 @@ impl ContextMenu {
                     .on_action(cx.listener(|this, _: &MenuUp, _, cx| this.step_context(-1, cx)))
                     .on_action(cx.listener(|this, _: &MenuDown, _, cx| this.step_context(1, cx)))
                     .left(left)
-                    .top(top)
+                    .map(|d| match &self.about {
+                        // Mở lên trên để không che dòng chữ vừa bấm.
+                        Some(_) if self.at.y > height + px(80.) => d.bottom(room.height - self.at.y + px(8.)),
+                        Some(_) => d.top(self.at.y + px(12.)),
+                        None => d.top(top),
+                    })
                     .max_h(room.height - px(12.))
                     .overflow_y_scroll()
                     .p_1()
                     .flex()
                     .flex_col()
+                    .children(self.about.as_ref().map(|about| self.about_row(about, cx)))
                     .children(rows),
             )
+    }
+
+    fn about_row(&self, about: &About, cx: &mut Context<Root>) -> AnyElement {
+        let gear = about.gear.clone();
+        let sign = if about.done { icon::CHECK } else { icon::COPY };
+        div()
+            .flex_none()
+            .flex()
+            .items_start()
+            .gap_1()
+            .px_2()
+            .pt_1()
+            .pb_1p5()
+            .mb_1()
+            .border_b_1()
+            .border_color(tokens::soft_line())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .pt_0p5()
+                    .font_family(tokens::mono())
+                    .text_xs()
+                    .text_color(tokens::dim())
+                    .line_clamp(3)
+                    .child(about.shown.clone()),
+            )
+            .child(icon_button("chep-lien-ket", sign, about.copy).on_click(cx.listener(|this, _, _, cx| {
+                if let Some(about) = this.context.as_mut().and_then(|m| m.about.as_mut()) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(about.copied.clone()));
+                    about.done = true;
+                    cx.notify();
+                }
+            })))
+            .child(
+                icon_button("cai-dat-lien-ket", icon::GEAR, about.set)
+                    .on_click(cx.listener(move |this, _, w, cx| this.run_context(&gear, w, cx))),
+            )
+            .into_any_element()
     }
 
     fn tints_row(&self, chosen: Option<Tint>, run: &Paint, cx: &mut Context<Root>) -> AnyElement {

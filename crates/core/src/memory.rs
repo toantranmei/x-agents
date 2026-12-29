@@ -46,6 +46,9 @@ pub struct Note {
     pub size: Size,
     /// Giây Unix lúc terminal được mở.
     pub born: u64,
+    /// Ảnh mà chữ đã chép còn nhắc tới.
+    #[serde(default)]
+    pub pictures: Vec<crate::pictures::Picture>,
 }
 
 pub struct Memory {

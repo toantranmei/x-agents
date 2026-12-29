@@ -21,7 +21,8 @@ pub enum Item {
     /// Phiên agent cũ, mở lại được.
     Session(Session),
     /// Web đang chạy, ở máy của chỗ đang xem.
-    Port(u16, String),
+    /// Trang web đang chạy ở máy này: cổng, tên trang, chương trình.
+    Port(Port),
     /// Đường dẫn tính từ chỗ đang xem.
     File(PathBuf),
     Url(String),
@@ -78,6 +79,8 @@ pub fn web_of(url: &str) -> Option<Web> {
 }
 
 pub const SEARCH: &str = "https://www.google.com/search?q=";
+/// Google bắt Chrome trong khung giải captcha mãi, vì nó tự khai là do chương trình điều khiển. Nơi này thì không.
+pub const CALM_SEARCH: &str = "https://duckduckgo.com/?q=";
 
 /// Chữ gõ trong ô địa chỉ của trình duyệt: là địa chỉ thì mở, còn lại thì tìm trên Google.
 pub fn address(text: &str) -> String {
@@ -127,7 +130,7 @@ pub fn items(
             .iter()
             .flat_map(|&k| own(k))
             .chain(quick.take(6).cloned().map(Item::Quick))
-            .chain(ports.iter().filter(|p| p.here).take(4).map(|p| Item::Port(p.port, p.program.clone())))
+            .chain(ports.iter().filter(|p| p.here).take(4).cloned().map(Item::Port))
             .chain(sessions.iter().take(4).cloned().map(Item::Session))
             .chain([Item::Settings])
             .collect();
@@ -144,10 +147,12 @@ pub fn items(
             .iter()
             .filter(|p| {
                 fold(&p.program).contains(&low)
+                    || fold(&p.title).contains(&low)
                     || (!wanted.is_empty() && p.port.to_string().starts_with(wanted))
             })
             .take(5)
-            .map(|p| Item::Port(p.port, p.program.clone())),
+            .cloned()
+            .map(Item::Port),
     );
     let url = as_url(typed);
     if let Some((url, true)) = &url {
@@ -378,7 +383,7 @@ mod tests {
         let shown = [Claude, Codex];
         let deploy = Quick { name: "Push".into(), line: "make deploy".into() };
         let quick = [deploy.clone(), Quick::default()];
-        let port = |port, here| Port { port, program: "node".into(), here };
+        let port = |port, here| Port { port, program: "node".into(), here, title: String::new() };
         let ports = [port(3000, true), port(5432, false)];
         let tabs = [(4, "npm run dev".to_owned(), "main".to_owned())];
         let i = |typed: &str| items(typed, (&shown, &[]), &quick, &[], &ports, &[], &tabs);
@@ -388,7 +393,7 @@ mod tests {
                 Item::Agent(Claude),
                 Item::Agent(Codex),
                 Item::Quick(deploy.clone()),
-                Item::Port(3000, "node".into()),
+                Item::Port(port(3000, true)),
                 Item::Settings
             ]
         );

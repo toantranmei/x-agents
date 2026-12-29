@@ -93,7 +93,25 @@ sizes! {
     radius_large 12.
 }
 
+/// Phông người dùng chọn; trống là phông của máy.
+static CHOSEN: std::sync::RwLock<&'static str> = std::sync::RwLock::new("");
+
+pub fn set_mono(name: &str) {
+    let mut chosen = CHOSEN.write().unwrap_or_else(|e| e.into_inner());
+    if *chosen != name {
+        // Chỉ đổi khi người dùng bấm, nên mỗi lần giữ lại một cái tên là không đáng kể.
+        *chosen = String::leak(name.to_owned());
+    }
+}
+
 pub fn mono() -> &'static str {
+    match *CHOSEN.read().unwrap_or_else(|e| e.into_inner()) {
+        "" => own_mono(),
+        name => name,
+    }
+}
+
+fn own_mono() -> &'static str {
     // Windows 11 có sẵn Cascadia, bản trước thì chỉ có Consolas.
     static WINDOWS: std::sync::LazyLock<&str> = std::sync::LazyLock::new(|| {
         let folder = std::env::var_os("WINDIR").unwrap_or_else(|| "C:/Windows".into());

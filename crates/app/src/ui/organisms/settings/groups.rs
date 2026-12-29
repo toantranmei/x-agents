@@ -1,6 +1,8 @@
 //! Từng nhóm cài đặt và các dòng bên trong.
 
 use super::{Group, List, PairRow, Section, SettingsPage};
+use crate::layout::Pace;
+use crate::links::Click;
 use crate::root::meet::{table, verdict};
 use crate::root::*;
 use crate::shortcuts;
@@ -149,6 +151,57 @@ impl Root {
         self.stepper(t!("Text size"), "chu", format!("{size:.0}"), [size - 1., size + 1.], Self::zoom, cx)
     }
 
+    /// Những phông chữ đều nét đang có trong máy. Dấu nhắc nhiều biểu tượng cần một phông Nerd Font.
+    fn family_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        const MOST: usize = 18;
+        let fixed = |name: &String| {
+            let low = name.to_lowercase();
+            let known = [
+                "menlo",
+                "monaco",
+                "consolas",
+                "hack",
+                "iosevka",
+                "courier new",
+                "fira code",
+                "cascadia code",
+            ];
+            (known.contains(&low.as_str()) || low.contains(" mono") || low.contains("mono ") || low.ends_with("code"))
+                && !low.starts_with('.')
+                // Phông Nerd Font nào cũng kèm bản chữ thưa và bản không ghép nét, chọn vào là lệch cột.
+                && !["propo", "prop", "caps", "slanted", " nl", "nfp", "emoji", "math", "light", "medium", "thin", "semibold", "extra"]
+                    .iter()
+                    .any(|skip| low.contains(skip))
+        };
+        static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+        let names = NAMES.get_or_init(|| {
+            let mut all: Vec<String> = cx.text_system().all_font_names().into_iter().filter(fixed).collect();
+            all.sort_by_key(|n| (!n.contains("Nerd"), n.to_lowercase()));
+            all.dedup();
+            all.truncate(MOST);
+            all
+        });
+        let now = &self.layout.font;
+        let pick = |id: SharedString, label: SharedString, name: String, cx: &mut Context<Self>| {
+            let family =
+                if name.is_empty() { tokens::mono().into() } else { SharedString::from(name.clone()) };
+            chip(id, label, *now == name).font_family(family).on_click(cx.listener(move |this, _, w, cx| {
+                this.layout.font = name.clone();
+                this.changed(w, cx);
+                cx.refresh_windows();
+            }))
+        };
+        let mut all = vec![pick("phong-may".into(), t!("Default").into(), String::new(), cx)];
+        all.extend(names.iter().map(|n| pick(format!("phong-{n}").into(), n.clone().into(), n.clone(), cx)));
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(t!("Terminal and code font"))
+            .child(div().flex().flex_wrap().gap_1p5().children(all))
+            .into_any_element()
+    }
+
     fn language_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let chosen = x_agents_lang::chosen(&self.paths.home);
         let pick =
@@ -284,6 +337,55 @@ impl Root {
         ));
         let by = setting_line(t!("Open agents in"), t!("The chat icon in the menu always opens a chat."), by);
         let agents = agents.chain([by.into_any_element()]);
+        let click = |id: &'static str, label: &'static str, click: Click, cx: &mut Context<Self>| {
+            chip(id, label, self.layout.link_click == click).px_2p5().on_click(cx.listener(
+                move |this, _, w, cx| {
+                    this.layout.link_click = click;
+                    this.changed(w, cx);
+                },
+            ))
+        };
+        let by_click = segmented()
+            .child(click("bam-hoi", t!("Show choices"), Click::Ask, cx))
+            .child(click("bam-mo", t!("Open it"), Click::Open, cx))
+            .child(click("bam-giu", t!("Nothing"), Click::Held, cx));
+        let inside = |id: &'static str, label: &'static str, inside: bool, cx: &mut Context<Self>| {
+            chip(id, label, self.layout.links_inside == inside).px_2p5().on_click(cx.listener(
+                move |this, _, w, cx| {
+                    this.layout.links_inside = inside;
+                    this.changed(w, cx);
+                },
+            ))
+        };
+        let by_browser = segmented()
+            .child(inside("mo-ngoai", t!("System browser"), false, cx))
+            .child(inside("mo-trong", t!("x-agents browser"), true, cx));
+        let pace = |id: &'static str, label: &'static str, pace: Pace, cx: &mut Context<Self>| {
+            chip(id, label, self.layout.scroll == pace).px_2p5().on_click(cx.listener(
+                move |this, _, w, cx| {
+                    this.layout.scroll = pace;
+                    this.changed(w, cx);
+                },
+            ))
+        };
+        let by_pace = segmented()
+            .child(pace("cuon-cham", t!("Slow"), Pace::Slow, cx))
+            .child(pace("cuon-vua", t!("Normal"), Pace::Normal, cx))
+            .child(pace("cuon-nhanh", t!("Fast"), Pace::Fast, cx));
+        let link_rows = vec![
+            setting_line(
+                t!("Clicking a link"),
+                t!("{} always opens it. Add Shift for the second choice.", crate::links::keys(false)),
+                by_click,
+            )
+            .into_any_element(),
+            setting_line(
+                t!("Open web pages in"),
+                t!("Without the browser plugin, the x-agents browser is a live picture of Chrome."),
+                by_browser,
+            )
+            .into_any_element(),
+        ];
         let keys = t!("Shortcuts");
         let whole = fold(keys).contains(wanted);
         let group = |section, title, about, words, rows| Group { section, title, about, words, rows };
@@ -309,7 +411,7 @@ impl Root {
                 t!("Text size applies to terminals, files and changes. Interface size \
                  scales everything."),
                 t!("font cỡ chữ terminal phóng to thu nhỏ zoom scale"),
-                vec![self.font_row(cx), self.scale_row(cx)],
+                vec![self.font_row(cx), self.scale_row(cx), self.family_row(cx)],
             ),
             group(
                 Section::Terminal,
@@ -317,6 +419,20 @@ impl Root {
                 t!("The program that takes commands in each new terminal."),
                 "zsh bash fish powershell pwsh cmd wsl",
                 vec![shell.into_any_element()],
+            ),
+            group(
+                Section::Terminal,
+                t!("Scrolling"),
+                t!("How far a turn of the wheel or a swipe moves the terminal."),
+                "scroll wheel trackpad speed cuộn lăn chuột tốc độ",
+                vec![setting_line(t!("Scroll speed"), "", by_pace).into_any_element()],
+            ),
+            group(
+                Section::Terminal,
+                t!("Links and file paths"),
+                t!("Web addresses and files that programs print, in terminals and chats."),
+                "link url path click browser liên kết đường dẫn bấm trình duyệt",
+                link_rows,
             ),
             group(
                 Section::Terminal,

@@ -15,6 +15,8 @@ struct Entry {
     path: PathBuf,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     setup: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    folders: Vec<PathBuf>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -93,7 +95,7 @@ impl Store {
                 .map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") })
                 .find(|id| saved.projects.iter().all(|p| p.id != *id))
                 .expect("there is always a free id");
-            let entry = Entry { id, name, path: root, setup: String::new() };
+            let entry = Entry { id, name, path: root, setup: String::new(), folders: Vec::new() };
             saved.projects.push(entry.clone());
             Ok(entry)
         })?;
@@ -118,6 +120,33 @@ impl Store {
         })
     }
 
+    pub fn link(&self, id: &str, folder: &Path) -> Result<(), String> {
+        let entry = self.entry(id)?;
+        let real = crate::os::real(folder).map_err(|e| t!("Could not open {}: {e}", folder.display()))?;
+        if !real.is_dir() {
+            return Err(t!("{} is not a folder", folder.display()));
+        }
+        if real.starts_with(&entry.path) {
+            return Err(t!("{} is already inside this project", real.display()));
+        }
+        self.change(|saved| {
+            for p in saved.projects.iter_mut().filter(|p| p.id == entry.id) {
+                if !p.folders.contains(&real) {
+                    p.folders.push(real.clone());
+                }
+            }
+            Ok(())
+        })
+    }
+
+    pub fn unlink(&self, id: &str, folder: &Path) -> Result<(), String> {
+        let id = self.entry(id)?.id;
+        self.change(|saved| {
+            saved.projects.iter_mut().filter(|p| p.id == id).for_each(|p| p.folders.retain(|f| f != folder));
+            Ok(())
+        })
+    }
+
     pub fn repo(&self, id: &str) -> Result<PathBuf, String> {
         Ok(self.entry(id)?.path)
     }
@@ -126,6 +155,37 @@ impl Store {
     pub fn worktree_parent(&self, id: &str) -> Result<PathBuf, String> {
         Ok(self.paths.worktrees().join(self.entry(id)?.id))
     }
+}
+
+/// Thư mục ngoài đi kèm dự án đang mở ở `place`. Đọc thẳng từ đĩa: hook của agent cũng gọi mà không qua daemon.
+pub fn folders_at(paths: &Paths, place: &Path) -> Vec<PathBuf> {
+    let saved = std::fs::read(paths.projects()).ok();
+    let saved: Saved = saved.and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    if saved.projects.iter().all(|p| p.folders.is_empty()) {
+        return Vec::new();
+    }
+    let own = paths.worktrees();
+    let within = |p: &&Entry| place.starts_with(&p.path) || place.starts_with(own.join(&p.id));
+    // Dự án lồng nhau thì lấy cái sâu nhất.
+    let found =
+        saved.projects.iter().filter(within).max_by_key(|p| p.path.components().count()).or_else(|| {
+            // Worktree tạo bằng tay ở chỗ khác.
+            let main = git::main_checkout(place).ok()??;
+            saved.projects.iter().find(|p| p.path == main)
+        });
+    found.map(|p| p.folders.iter().filter(|f| f.is_dir()).cloned().collect()).unwrap_or_default()
+}
+
+/// Lời kể cho agent về các thư mục ngoài. Viết bằng tiếng Anh vì đây là lời cho agent, không phải cho người.
+pub fn about_folders(folders: &[PathBuf]) -> Option<String> {
+    let all: Vec<_> = folders.iter().map(|f| format!("- {}", f.display())).collect();
+    (!all.is_empty()).then(|| {
+        format!(
+            "The user linked these folders to this project as extra context. They live outside the working \
+             directory; read them when the task touches them:\n{}",
+            all.join("\n")
+        )
+    })
 }
 
 fn describe(entry: Entry) -> Project {
@@ -138,5 +198,14 @@ fn describe(entry: Entry) -> Project {
             Err(e) => (false, Vec::new(), Some(e)),
         }
     };
-    Project { id: entry.id, name: entry.name, path: entry.path, git, worktrees, problem, setup: entry.setup }
+    Project {
+        id: entry.id,
+        name: entry.name,
+        path: entry.path,
+        git,
+        worktrees,
+        problem,
+        setup: entry.setup,
+        folders: entry.folders,
+    }
 }

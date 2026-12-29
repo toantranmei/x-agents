@@ -8,6 +8,7 @@ use crate::ui::molecules::{
     project_header, search_box, signal_mark, state_mark, state_word,
 };
 use crate::ui::organisms::dialog::Kind;
+use crate::ui::organisms::tab_strip::extra_icon;
 use crate::ui::organisms::window_frame::lights;
 use crate::ui::tokens;
 use crate::ui::tokens::px;
@@ -323,6 +324,9 @@ impl Root {
         let rows: Vec<AnyElement> = agents.iter().flat_map(|&t| self.agent_rows(t, cx)).collect();
         let inside: Vec<String> =
             terms.iter().map(|&t| self.extra_name(t, cx).unwrap_or_else(|| self.term_name(t))).collect();
+        // Dòng nhỏ mang dấu của ô đầu tiên trong đó.
+        let first = terms.first().and_then(|t| self.layout.extras.get(t));
+        let sign = first.map_or(icon::TERMINAL, |(_, extra)| extra_icon(extra));
         let group = SharedString::from(format!("cho-{key}"));
         let trailing = div()
             .flex_none()
@@ -351,7 +355,7 @@ impl Root {
             true => Look::Chosen,
         };
         let about = path.clone();
-        place_card(SharedString::from(key), name, look, missing, trailing, &inside)
+        place_card(SharedString::from(key), name, look, missing, trailing, sign, &inside)
             .group(group)
             .on_mouse_down(
                 MouseButton::Right,

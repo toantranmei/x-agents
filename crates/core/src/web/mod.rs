@@ -18,7 +18,7 @@ use pipe::Pipe;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -281,6 +281,8 @@ pub struct Browser {
 struct State {
     running: Option<Running>,
     watch: Option<Watch>,
+    /// Độ nét của màn hình người xem gần nhất.
+    scale: Option<f32>,
     /// Tăng mỗi lần mở, để tin "đã tắt" của Chrome cũ không xoá nhầm cái mới.
     round: u64,
 }
@@ -293,6 +295,8 @@ struct Running {
     hidden: bool,
     /// Đang giả lập cỡ do người dùng chọn.
     sized: bool,
+    /// Độ nét mà Chrome không cửa sổ được mở lên với.
+    scale: Option<f32>,
     /// Là plugin Trình duyệt.
     own: Option<own::Own>,
 }
@@ -325,6 +329,14 @@ struct Watch {
     behind: bool,
     /// Trang đang chuyển động mà đường truyền không theo kịp: gửi hình nhỏ và thô hơn.
     low: bool,
+    /// Đã xin mà chưa có hình nào từ Chrome.
+    empty: bool,
+    /// Đang có luồng xin lại hình.
+    chased: bool,
+    /// Hình thô gần nhất, để không gửi hai lần và không chụp lại mãi một trang đứng yên.
+    rough: Option<u64>,
+    /// Đang chờ trang đứng yên để chụp một hình đủ nét.
+    polishing: bool,
     /// Tab đang xem, khi dùng plugin.
     tab: Option<String>,
 }
@@ -343,7 +355,23 @@ impl Watch {
             last: Instant::now(),
             behind: false,
             low: false,
+            empty: false,
+            chased: false,
+            rough: None,
+            polishing: false,
         }
+    }
+
+    /// Hình này (JPEG, viết bằng base64) ít điểm hơn khung đang xem, hoặc được co từ một độ nét khác.
+    fn is_coarse(&self, data: &str, scale: Option<f32>) -> bool {
+        if scale.is_some_and(|s| (s - self.scale).abs() > 0.01) {
+            return true;
+        }
+        // Cỡ nằm ngay đầu hình, không cần đọc cả hình.
+        let head = &data.as_bytes()[..data.len().min(4096) / 4 * 4];
+        let Ok(head) = base64::engine::general_purpose::STANDARD.decode(head) else { return false };
+        let size = image::ImageReader::with_format(std::io::Cursor::new(head), image::ImageFormat::Jpeg);
+        size.into_dimensions().is_ok_and(|(w, h)| w + 2 < self.width && h + 2 < self.height)
     }
 
     /// Hình lâu nhất chưa báo nhận đã đi được bao lâu.
@@ -409,6 +437,26 @@ pub fn find_chrome() -> Result<PathBuf, String> {
         .chain(windows)
         .find(|p| p.is_file())
         .ok_or_else(|| t!("Google Chrome is not installed on this machine").into())
+}
+
+/// Đóng trình duyệt còn sót lại trên hồ sơ của ta, từ lần daemon tắt ngang hay bản cũ. Để nó sống thì trình duyệt
+/// mới chỉ đưa trang sang cửa sổ cũ rồi tự thoát: app báo Chrome đã đóng, còn trang hiện ra ở một cửa sổ ngoài.
+fn clear(profile: &Path) {
+    let mut force = false;
+    while let Some(id) = crate::os::holder_of(profile) {
+        match force {
+            true => crate::os::end(id, true),
+            false => crate::os::ask_to_quit(&[id]),
+        }
+        // Đóng tử tế trước, để nó kịp ghi đăng nhập xuống đĩa.
+        let (start, most) = (Instant::now(), Duration::from_millis(if force { 1500 } else { 2000 }));
+        while crate::os::is_alive(id as i32) && start.elapsed() < most {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        if std::mem::replace(&mut force, true) {
+            return;
+        }
+    }
 }
 
 fn has_screen() -> bool {
@@ -482,6 +530,7 @@ impl Browser {
     fn launch(self: &Arc<Self>, hidden: bool) -> Result<(), String> {
         let profile = self.paths.home.join("chrome");
         std::fs::create_dir_all(&profile).map_err(|e| e.to_string())?;
+        clear(&profile);
         let mut command = Command::new(find_chrome()?);
         command.arg(format!("--user-data-dir={}", profile.display())).args([
             "--remote-debugging-pipe",
@@ -493,8 +542,11 @@ impl Browser {
             "--disable-background-timer-throttling",
             "--window-size=1280,860",
         ]);
-        if hidden {
-            command.arg("--headless=new");
+        // Hình Chrome gửi ra không theo độ nét được giả lập, chỉ theo độ nét lúc mở. Màn hình 2x mà mở ở 1x thì
+        // chữ nào cũng nhoè.
+        let scale = hidden.then(|| lock(&self.state).scale.unwrap_or(1.));
+        if let Some(scale) = scale {
+            command.arg("--headless=new").arg(format!("--force-device-scale-factor={scale}"));
         }
         // Chrome từ chối chạy bằng root khi còn hộp cát; chỉ gặp trong container.
         // SAFETY: chỉ đọc số người dùng.
@@ -503,15 +555,22 @@ impl Browser {
             command.arg("--no-sandbox");
         }
         command.arg("about:blank");
-        self.talk(command, hidden, false)
+        self.talk(command, hidden, scale, false)
     }
 
     fn launch_own(self: &Arc<Self>, plugin: &crate::plugin::Installed) -> Result<(), String> {
         std::fs::create_dir_all(self.paths.plugin_data(crate::plugin::BROWSER)).map_err(|e| e.to_string())?;
-        self.talk(own::command(&self.paths, plugin), true, true)
+        clear(&own::profile(&self.paths));
+        self.talk(own::command(&self.paths, plugin), true, None, true)
     }
 
-    fn talk(self: &Arc<Self>, mut command: Command, hidden: bool, own: bool) -> Result<(), String> {
+    fn talk(
+        self: &Arc<Self>,
+        mut command: Command,
+        hidden: bool,
+        scale: Option<f32>,
+        own: bool,
+    ) -> Result<(), String> {
         command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         let round = {
             let mut state = lock(&self.state);
@@ -547,6 +606,7 @@ impl Browser {
             active: 0,
             hidden,
             sized: false,
+            scale,
             own: mark,
         });
         let ready = pipe
@@ -626,11 +686,17 @@ impl Browser {
             }
         };
         let Ok(found) = page.eval("[document.title, location.href]", None) else { return };
+        let past = page.call("Page.getNavigationHistory", json!({})).unwrap_or_default();
+        let at = past["currentIndex"].as_u64().unwrap_or(0) as usize;
+        let count = past["entries"].as_array().map_or(0, Vec::len);
+        // Trang trống lúc Chrome vừa mở không phải chỗ để quay về.
+        let start = usize::from(past["entries"][0]["url"] == "about:blank");
         if let Some(tab) =
             lock(&self.state).running.as_mut().and_then(|r| r.tabs.iter_mut().find(|t| t.target == target))
         {
             (tab.title, tab.url) =
                 (found[0].as_str().unwrap_or_default().into(), found[1].as_str().unwrap_or_default().into());
+            (tab.more.back, tab.more.forward) = (at > start, at + 1 < count);
         }
         self.tell();
     }
@@ -639,6 +705,7 @@ impl Browser {
         let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
         let mut tell = false;
         let mut settle = false;
+        let mut polish = false;
         let mut picture = None;
         {
             let state = &mut *lock(&self.state);
@@ -744,6 +811,14 @@ impl Browser {
                         }
                     }
                 }
+                // Trang tự đổi địa chỉ mà không tải lại, như phần lớn trang viết bằng React.
+                "Page.navigatedWithinDocument" => {
+                    let Some(at) = index.filter(|&at| params["frameId"] == *running.tabs[at].target) else {
+                        return;
+                    };
+                    let (this, target) = (self.clone(), running.tabs[at].target.clone());
+                    std::thread::spawn(move || this.refresh(&target));
+                }
                 "Page.frameNavigated" if params["frame"]["parentId"].is_null() => {
                     if let Some(at) = index {
                         running.tabs[at].logs.clear();
@@ -798,11 +873,21 @@ impl Browser {
                         running.tabs[at].view = (w, h - meta["offsetTop"].as_f64().unwrap_or(0.));
                     }
                     let frame = params["sessionId"].as_u64().unwrap_or(0);
+                    let data = params["data"].as_str().unwrap_or_default();
+                    let coarse = running.own.is_none() && !watch.low && watch.is_coarse(data, running.scale);
+                    let print = coarse.then(|| print(data));
+                    if coarse && watch.rough == print {
+                        // Chụp hình cũng làm Chrome gửi lại đúng hình thô vừa rồi: gửi đi thì hình nét bị thay mất.
+                        return pipe.send(session, "Page.screencastFrameAck", json!({ "sessionId": frame }));
+                    }
+                    watch.rough = print;
                     let moving = watch.last.elapsed() < MOVING;
                     watch.last = Instant::now();
+                    watch.empty = false;
                     watch.in_flight += 1;
                     watch.sent.push_back(watch.last);
-                    picture = Some((watch.watcher, text(&params["data"])));
+                    polish = coarse && !std::mem::replace(&mut watch.polishing, true);
+                    picture = Some((watch.watcher, data.to_owned()));
                     if watch.in_flight < MAX_IN_FLIGHT {
                         pipe.send(session, "Page.screencastFrameAck", json!({ "sessionId": frame }));
                     } else {
@@ -826,6 +911,11 @@ impl Browser {
             let browser = self.clone();
             std::thread::spawn(move || browser.settle_picture());
         }
+        if polish {
+            let browser = self.clone();
+            std::thread::spawn(move || browser.polish_picture());
+        }
+        self.chase();
         if tell {
             self.tell();
         }
@@ -833,11 +923,15 @@ impl Browser {
 
     /// Bắt đầu gửi hình cho `watcher`; người xem mới thay người cũ.
     pub fn watch(self: &Arc<Self>, watcher: u64, width: u32, height: u32, scale: f32, tab: Option<String>) {
-        let state = &mut *lock(&self.state);
-        state.watch = Some(Watch::new(watcher, width, height, scale, tab));
-        if let Some(running) = &state.running {
-            cast(running, state.watch.as_mut());
+        {
+            let state = &mut *lock(&self.state);
+            state.scale = Some(scale.clamp(1., 4.));
+            state.watch = Some(Watch::new(watcher, width, height, scale, tab));
+            if let Some(running) = &state.running {
+                cast(running, state.watch.as_mut());
+            }
         }
+        self.chase();
     }
 
     /// Cỡ của khung đang xem thẳng một tab ở máy này.
@@ -859,6 +953,10 @@ impl Browser {
                 }
                 for session in running.tabs.iter().filter_map(|t| t.session.as_deref()) {
                     running.pipe.send(Some(session), "Page.stopScreencast", json!({}));
+                    if !running.hidden && !running.sized {
+                        // Không ai xem trong app nữa: trả trang về đúng cỡ cửa sổ thật của nó.
+                        running.pipe.send(Some(session), "Emulation.clearDeviceMetricsOverride", json!({}));
+                    }
                 }
             }
         }
@@ -873,6 +971,63 @@ impl Browser {
         if let (Some((session, frame)), Some(running)) = (watch.held.pop_front(), &state.running) {
             running.pipe.send(Some(&session), "Page.screencastFrameAck", json!({ "sessionId": frame }));
         }
+    }
+
+    /// Chrome không gửi được hình đủ nét thì chờ trang đứng yên rồi chụp một hình thay vào.
+    fn polish_picture(&self) {
+        loop {
+            std::thread::sleep(STILL / 4);
+            let (pipe, session, last) = {
+                let state = &mut *lock(&self.state);
+                let (Some(watch), Some(running)) = (&mut state.watch, &state.running) else { return };
+                if watch.last.elapsed() < STILL / 2 {
+                    continue;
+                }
+                // Từ đây hình nào tới nữa là trang lại chuyển động, lần đó sẽ tự chụp lại.
+                watch.polishing = false;
+                let Some(session) = running.tabs.get(running.active).and_then(|t| t.session.clone()) else {
+                    return;
+                };
+                (running.pipe.clone(), session, watch.last)
+            };
+            let params = json!({ "format": "jpeg", "quality": 88, "optimizeForSpeed": true });
+            let Ok(shot) = pipe.call_for(Some(&session), "Page.captureScreenshot", params, 10) else {
+                return;
+            };
+            let data = shot["data"].as_str().unwrap_or_default();
+            let Ok(jpeg) = base64::engine::general_purpose::STANDARD.decode(data) else { return };
+            let watcher = {
+                let state = &mut *lock(&self.state);
+                let Some(watch) = state.watch.as_mut().filter(|w| w.last == last) else { return };
+                watch.in_flight += 1;
+                watch.sent.push_back(Instant::now());
+                watch.watcher
+            };
+            return self.host.picture(watcher, jpeg);
+        }
+    }
+
+    /// Có lúc Chrome nhận lời xin mà không gửi hình nào, thường là khi trang đang chuyển từ trống sang trang
+    /// thật. Trang đứng yên thì không có hình thứ hai, nên phải xin lại tới khi có.
+    fn chase(self: &Arc<Self>) {
+        match &mut lock(&self.state).watch {
+            Some(watch) if watch.empty && !watch.chased => watch.chased = true,
+            _ => return,
+        }
+        let browser = self.clone();
+        std::thread::spawn(move || {
+            for wait in [400, 800, 1600, 3000, 3000] {
+                std::thread::sleep(Duration::from_millis(wait));
+                let state = &mut *lock(&browser.state);
+                match (&mut state.watch, &state.running) {
+                    (Some(watch), Some(running)) if watch.empty => cast(running, Some(watch)),
+                    _ => break,
+                }
+            }
+            if let Some(watch) = &mut lock(&browser.state).watch {
+                watch.chased = false;
+            }
+        });
     }
 
     /// Chờ trang đứng yên rồi xin lại một hình, đủ nét. Chrome bỏ qua những hình tới lúc nó đang phải chờ,
@@ -1416,6 +1571,14 @@ impl Browser {
     }
 }
 
+/// Dấu của một hình, để biết hai hình có giống hệt nhau không.
+fn print(data: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::hash::DefaultHasher::new();
+    data.hash(&mut hash);
+    hash.finish()
+}
+
 /// Chỉ trang đang xem được gửi hình.
 fn cast(running: &Running, watch: Option<&mut Watch>) {
     let Some(watch) = watch else { return };
@@ -1425,12 +1588,14 @@ fn cast(running: &Running, watch: Option<&mut Watch>) {
     }
     // Bắt đầu lại thì Chrome quên những hình cũ; bên xem thì vẫn sẽ báo nhận chúng.
     watch.held.clear();
+    watch.empty = true;
     for (i, tab) in running.tabs.iter().enumerate() {
         let Some(session) = tab.session.as_deref() else { continue };
         running.pipe.send(Some(session), "Page.stopScreencast", json!({}));
         if i == running.active {
-            // Không có cửa sổ thì trang lấy luôn cỡ của khung xem, vừa khít và nét.
-            if running.hidden && !running.sized {
+            // Trang lấy luôn cỡ của khung xem, từng điểm ảnh khớp nhau thì chữ mới nét. Kể cả khi Chrome có cửa
+            // sổ thật: hình co từ cửa sổ đó về khung thì chữ nào cũng nhoè.
+            if !running.sized {
                 let side = |px: u32| (px as f32 / watch.scale).round();
                 let size = json!({
                     "width": side(watch.width), "height": side(watch.height),
@@ -1438,7 +1603,7 @@ fn cast(running: &Running, watch: Option<&mut Watch>) {
                 });
                 running.pipe.send(Some(session), "Emulation.setDeviceMetricsOverride", size);
             }
-            let (quality, part) = if watch.low { (50, 2) } else { (72, 1) };
+            let (quality, part) = if watch.low { (50, 2) } else { (88, 1) };
             let params = json!({
                 "format": "jpeg", "quality": quality, "everyNthFrame": 1,
                 "maxWidth": watch.width / part, "maxHeight": watch.height / part,

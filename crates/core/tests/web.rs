@@ -243,3 +243,35 @@ fn each_place_has_its_own_page() {
     browser.quit();
     let _ = std::fs::remove_dir_all(home);
 }
+
+/// Còn sót một Chrome trên cùng hồ sơ thì Chrome mới từng đưa trang sang cửa sổ cũ rồi tự thoát.
+#[test]
+fn a_leftover_browser_does_not_steal_the_page() {
+    let Ok(chrome) = x_agents_core::web::find_chrome() else {
+        return eprintln!("bỏ qua: không có Chrome");
+    };
+    let home = std::env::temp_dir().join(format!("xg-web-sot-{}", std::process::id()));
+    let profile = home.join("chrome");
+    std::fs::create_dir_all(&profile).unwrap();
+    let mut old = std::process::Command::new(chrome);
+    old.arg(format!("--user-data-dir={}", profile.display())).args(["--no-first-run", "about:blank"]);
+    if !cfg!(windows) {
+        old.args(["--headless=new", "--no-sandbox", "--remote-debugging-port=0"]);
+    }
+    let mut old =
+        old.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(matches!(old.try_wait(), Ok(None)), "Chrome thử không đứng lại");
+    let browser = Browser::new(Paths::at(&home), Arc::new(Seen::default()));
+    let start = Instant::now();
+    let action = Action::Open { url: PAGE.into(), new_tab: false, hidden: Some(true) };
+    match browser.run(action, &Aim::default()) {
+        Ok(Answer::Text(text)) => assert!(text.starts_with("Thử"), "{text}"),
+        Ok(Answer::Picture(_)) => panic!("không phải chữ"),
+        Err(e) => panic!("{e}"),
+    }
+    println!("mở được sau {:?}", start.elapsed());
+    let _ = old.wait();
+    browser.quit();
+    let _ = std::fs::remove_dir_all(&home);
+}

@@ -192,7 +192,7 @@ impl Root {
         all.extend(jump.files.iter().map(|path| Target {
             goal: Goal::File(path.clone()),
             name: folder_name(path),
-            side: path.parent().map(|d| d.display().to_string()).unwrap_or_default(),
+            side: path.parent().map(|d| plain(d).display().to_string()).unwrap_or_default(),
         }));
         all.truncate(MOST);
         all

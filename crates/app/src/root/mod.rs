@@ -29,7 +29,7 @@ use x_agents_core::paths::{Paths, write_atomic};
 use x_agents_core::proto::{Event, Project, Reply, Request, TermId, TermInfo, Worktree, place_of};
 use x_agents_core::quick::Quick;
 use x_agents_core::remote::Machine;
-use x_agents_core::scope::{machine_of, machine_of_path, machine_of_project, machine_of_term};
+use x_agents_core::scope::{machine_of, machine_of_path, machine_of_project, machine_of_term, plain};
 use x_agents_lang::t;
 
 mod actions;
@@ -46,6 +46,7 @@ pub(crate) mod far;
 pub(crate) mod home;
 pub(crate) mod jump;
 mod layout;
+mod links;
 pub(crate) mod loads;
 mod machines;
 pub(crate) mod meet;
@@ -489,6 +490,9 @@ impl Root {
                         self.calling.insert(term);
                         cx.notify();
                     }
+                }
+                Event::TermPictures { term, pictures } => {
+                    self.with_view(term, cx, |v, cx| v.add_pictures(pictures, cx));
                 }
                 Event::TermCopy { term, text } => {
                     // Chỉ terminal đang dùng mới được ghi clipboard.

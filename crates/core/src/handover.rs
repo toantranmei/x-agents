@@ -5,6 +5,7 @@
 //! các shell. Trên Windows, bản cũ mở bản mới, chép tay nắm sang, chờ nó nhận xong rồi mới đi.
 
 use crate::paths::{Paths, write_atomic};
+use crate::pictures::Picture;
 use crate::proto::TermId;
 use crate::screen::{Screen, Size};
 use crate::status::AgentInfo;
@@ -47,6 +48,8 @@ pub struct SavedTerm {
     /// Giây Unix lúc chương trình bên trong được mở.
     #[serde(default)]
     pub born: u64,
+    #[serde(default)]
+    pub pictures: Vec<Picture>,
 }
 
 impl Saved {
@@ -125,6 +128,7 @@ mod tests {
             size,
             main,
             alt,
+            pictures: Vec::new(),
             kept: None,
             resting: None,
             born: 0,
