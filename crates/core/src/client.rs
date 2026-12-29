@@ -113,6 +113,7 @@ pub struct Client {
     pending: Arc<Mutex<Pending>>,
     next: AtomicU64,
     build: OnceLock<String>,
+    release: OnceLock<String>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -150,6 +151,7 @@ impl Client {
             pending: Arc::default(),
             next: AtomicU64::new(1),
             build: OnceLock::new(),
+            release: OnceLock::new(),
         });
         let pending = client.pending.clone();
         let me = Arc::downgrade(&client);
@@ -217,8 +219,9 @@ impl Client {
             on_message(Incoming::Closed);
         })?;
         let hello = client.call(Request::Hello { version: proto::VERSION, far }).map_err(io::Error::other)?;
-        if let Reply::Hello { build, .. } = hello {
+        if let Reply::Hello { build, release, .. } = hello {
             let _ = client.build.set(build);
+            let _ = client.release.set(release);
         }
         Ok(client)
     }
@@ -226,6 +229,11 @@ impl Client {
     /// Daemon có cùng bản build với chương trình này không.
     pub fn is_current(&self) -> bool {
         self.build.get().is_some_and(|b| b == crate::BUILD)
+    }
+
+    /// Số phiên bản daemon tự báo. Trống là bản 0.1.6 trở về trước.
+    pub fn release(&self) -> &str {
+        self.release.get().map_or("", String::as_str)
     }
 
     /// Bảo daemon đổi sang bản ở `exe`, rồi chờ tới khi bản đó trả lời. Terminal vẫn sống.

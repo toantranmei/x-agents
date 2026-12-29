@@ -138,10 +138,11 @@ pub fn attach(paths: &Paths, term: TermId) -> Result<(), String> {
         }
     });
     let resize = |(cols, rows)| {
-        client.call_then(Request::TermResize { term, cols, rows, cell: None }, |_| {});
+        client.call_then(Request::TermResize { term, cols, rows, cell: None, claim: true }, |_| {});
     };
-    resize(tty::size());
     client.call(Request::TermAttach { term })?;
+    // Xem trước rồi mới xin cỡ, để lúc thoát ra terminal trở về vừa khung của app.
+    resize(tty::size());
     let end = pump(&rx, term, resize, |keys| client.input(term, keys).is_ok());
     drop(raw);
     println!("{end}");

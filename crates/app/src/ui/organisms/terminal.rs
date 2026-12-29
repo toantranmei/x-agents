@@ -6,6 +6,7 @@ use crate::links::{self, Click, How, Link, Row, Strip, Target};
 use crate::pictures::{self, Look};
 use crate::theme;
 use crate::ui::atoms::Hint;
+use crate::ui::atoms::{button, floating};
 use crate::ui::tokens;
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Boundary, Column, Direction, Line, Point as Spot, Side};
@@ -18,7 +19,7 @@ use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -33,6 +34,8 @@ use x_agents_core::screen::{HISTORY, Screen, Size as GridSize, palette};
 use x_agents_lang::t;
 
 const PAD: Pixels = px(6.);
+/// Thu nhỏ hơn nữa thì không đọc được.
+const SMALLEST: Pixels = px(5.);
 
 pub enum TermEvent {
     /// Người dùng bấm phím trong một terminal đã kết thúc.
@@ -45,6 +48,21 @@ pub enum TermEvent {
     Files(Vec<PathBuf>),
     /// Dán ảnh mà chương trình bên trong không tự đọc được từ clipboard.
     Picture(Image),
+    /// Đưa mọi terminal về vừa khung trên máy này.
+    FitAll,
+}
+
+/// Số cột và hàng vừa khung, và cỡ một ô tính bằng điểm ảnh thật.
+type Fit = (GridSize, (u16, u16));
+
+/// Đổi cỡ liên tục thì chương trình bên trong vẽ lại không kịp, và để lại nhiều bản cũ trong phần đã cuộn.
+const STILL: Duration = Duration::from_millis(120);
+/// Quá chừng này mà cỡ chưa đổi thì coi như không giành được.
+const CLAIM_WITHIN: Duration = Duration::from_millis(1500);
+
+thread_local! {
+    /// Các terminal đang theo cỡ của một cửa sổ khác.
+    static ELSEWHERE: RefCell<HashSet<TermId>> = RefCell::default();
 }
 
 pub struct TermView {
@@ -53,8 +71,14 @@ pub struct TermView {
     client: Arc<Client>,
     screen: Screen,
     font_size: f32,
-    /// Kích thước vừa xin daemon, để không xin lặp lại mỗi lần vẽ.
-    asked: Option<(GridSize, (u16, u16))>,
+    /// Cỡ vừa khung vừa xin daemon, để không xin lặp lại mỗi lần vẽ.
+    asked: Option<Fit>,
+    /// Khung còn đang đổi cỡ: đợi nó đứng yên rồi mới xin.
+    settling: Option<Fit>,
+    /// Vừa giành cỡ, đang đợi daemon đổi.
+    claiming: Option<Instant>,
+    /// Mở lại sau khi rớt mạng: không giành cỡ của người đang dùng ở máy khác.
+    resumed: bool,
     /// Chữ bộ gõ đang ghép, chưa gửi đi.
     marked: String,
     exited: bool,
@@ -126,7 +150,7 @@ fn mods(m: &Modifiers) -> keys::Mods {
 
 impl TermView {
     pub fn new(
-        (id, place): (TermId, PathBuf),
+        (id, place, resumed): (TermId, PathBuf, bool),
         grid: (u16, u16),
         exited: bool,
         font_size: f32,
@@ -151,6 +175,9 @@ impl TermView {
             screen: Screen::new(GridSize::new(grid.0, grid.1), HISTORY),
             font_size,
             asked: None,
+            settling: None,
+            claiming: None,
+            resumed,
             marked: String::new(),
             exited,
             reported_focus: false,
@@ -220,7 +247,86 @@ impl TermView {
             self.stale = true;
             self.guess.clear();
         }
+        if self.asked.is_some_and(|(fit, _)| fit == self.screen.size()) {
+            self.claiming = None;
+        }
+        self.note_elsewhere(cx);
         cx.notify();
+    }
+
+    /// Terminal đang theo cỡ của một cửa sổ khác chứ không vừa khung này.
+    fn is_elsewhere(&self) -> bool {
+        !self.exited
+            && self.settling.is_none()
+            && self.claiming.is_none()
+            && self.asked.is_some_and(|(fit, _)| fit != self.screen.size())
+    }
+
+    fn note_elsewhere(&self, cx: &mut Context<Self>) {
+        let there = self.is_elsewhere();
+        let changed =
+            ELSEWHERE.with_borrow_mut(|e| if there { e.insert(self.id) } else { e.remove(&self.id) });
+        if changed {
+            // Nút "Vừa khung tất cả" ở các ô khác hiện hay ẩn theo số này.
+            cx.refresh_windows();
+        }
+    }
+
+    /// Xin cỡ vừa khung. `claim`: người dùng đang ở đây, nên giành cỡ dù cửa sổ khác đang giữ.
+    fn ask(&mut self, (fit, cell): Fit, claim: bool, cx: &mut Context<Self>) {
+        (self.asked, self.settling) = (Some((fit, cell)), None);
+        let (cols, rows) = (fit.cols, fit.rows);
+        let request = Request::TermResize { term: self.id, cols, rows, cell: Some(cell), claim };
+        self.client.call_then(request, |_| {});
+        if claim && self.screen.size() != fit {
+            self.claiming = Some(Instant::now());
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(CLAIM_WITHIN).await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.claiming.take_if(|at| at.elapsed() >= CLAIM_WITHIN).is_some() {
+                        this.note_elsewhere(cx);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+        self.note_elsewhere(cx);
+    }
+
+    /// Đưa terminal về vừa khung này, nếu nó đang theo cỡ của cửa sổ khác.
+    pub fn fit_here(&mut self, cx: &mut Context<Self>) {
+        if let Some(fit) = self.asked.filter(|_| self.is_elsewhere()) {
+            self.ask(fit, true, cx);
+            cx.notify();
+        }
+    }
+
+    /// Khung vừa đo được một cỡ khác lần xin trước.
+    fn measured(&mut self, fit: Fit, active: bool, cx: &mut Context<Self>) {
+        if self.asked == Some(fit) {
+            self.settling = None;
+            return;
+        }
+        if self.asked.is_none() {
+            let claim = active && !self.resumed;
+            return self.ask(fit, claim, cx);
+        }
+        // Đang bôi chọn mà chữ chạy sang dòng khác thì hỏng vùng chọn.
+        if self.settling == Some(fit) || self.selecting {
+            return;
+        }
+        self.settling = Some(fit);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(STILL).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.settling == Some(fit) {
+                    this.ask(fit, active, cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn set_exited(&mut self, cx: &mut Context<Self>) {
@@ -285,6 +391,8 @@ impl TermView {
         if self.exited {
             return cx.emit(TermEvent::Dismiss);
         }
+        // Gõ ở máy nào thì terminal vừa khung máy đó.
+        self.fit_here(cx);
         self.screen.term_mut().selection = None;
         self.screen.term_mut().scroll_display(Scroll::Bottom);
         if machine_of_term(self.id) != 0 {
@@ -964,6 +1072,40 @@ impl Focusable for TermView {
     }
 }
 
+impl TermView {
+    /// Báo terminal đang theo cỡ của cửa sổ khác, kèm nút lấy lại.
+    fn fit_chip(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let many = ELSEWHERE.with_borrow(|e| e.len()) > 1;
+        floating(div())
+            .absolute()
+            .top_2()
+            .right_2()
+            .flex()
+            .items_center()
+            .gap_2()
+            .pl_3()
+            .pr_1()
+            .py_1()
+            .text_xs()
+            .text_color(tokens::dim())
+            .child(t!("Sized for another window"))
+            .child(button("fit-here", t!("Fit here"), Some(tokens::accent())).h(px(22.)).px_2().on_click(
+                cx.listener(|this, _, window, cx| {
+                    this.fit_here(cx);
+                    window.focus(&this.focus, cx);
+                }),
+            ))
+            .when(many, |d| {
+                d.child(button("fit-all", t!("Fit all"), None).h(px(22.)).px_2().on_click(cx.listener(
+                    |this, _, window, cx| {
+                        cx.emit(TermEvent::FitAll);
+                        window.focus(&this.focus, cx);
+                    },
+                )))
+            })
+    }
+}
+
 impl Render for TermView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let hint = self.hint();
@@ -976,6 +1118,7 @@ impl Render for TermView {
             .on_key_down(cx.listener(Self::key_down))
             .on_drop(cx.listener(Self::drop_files))
             .child(TermElement(cx.entity()))
+            .when(self.is_elsewhere() && self.find.is_none(), |d| d.child(self.fit_chip(cx)))
     }
 }
 
@@ -1082,6 +1225,12 @@ fn look(c: &Cell, colors: &Colors) -> (Hsla, Hsla, bool) {
     (fg, bg, c.bg != Color::Named(NamedColor::Background))
 }
 
+impl Drop for TermView {
+    fn drop(&mut self) {
+        ELSEWHERE.with_borrow_mut(|e| e.remove(&self.id));
+    }
+}
+
 struct TermElement(Entity<TermView>);
 
 struct Drawn {
@@ -1160,41 +1309,45 @@ impl Element for TermElement {
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let mut font = font(tokens::mono());
         font.features = FontFeatures::disable_ligatures();
-        let font_size = tokens::px(self.0.read(cx).font_size);
+        let mut font_size = tokens::px(self.0.read(cx).font_size);
         let text_system = window.text_system().clone();
         let font_id = text_system.resolve_font(&font);
         // Tròn theo điểm ảnh thật, nếu không nền màu giữa hai ô sẽ hở một vạch mảnh.
         let snap = |v: Pixels| px((f32::from(v) * window.scale_factor()).round() / window.scale_factor());
-        let advance = text_system.advance(font_id, font_size, 'M').map_or(px(8.), |s| s.width);
-        let height = text_system.ascent(font_id, font_size) + text_system.descent(font_id, font_size).abs();
-        let cell = size(snap(advance).max(px(1.)), snap(height * 1.12).max(px(1.)));
-        let room = bounds.size - size(PAD * 2., PAD * 2.);
-        let fit = GridSize::new(
-            (f32::from(room.width) / f32::from(cell.width)).max(0.) as u16,
-            (f32::from(room.height) / f32::from(cell.height)).max(0.) as u16,
-        );
-        let focused = {
-            let view = self.0.read(cx);
-            view.focus.is_focused(window) && window.is_window_active()
+        let cell_of = |font_size: Pixels| {
+            let advance = text_system.advance(font_id, font_size, 'M').map_or(px(8.), |s| s.width);
+            let height =
+                text_system.ascent(font_id, font_size) + text_system.descent(font_id, font_size).abs();
+            size(snap(advance).max(px(1.)), snap(height * 1.12).max(px(1.)))
         };
-        let dragging = cx.has_active_drag();
+        let mut cell = cell_of(font_size);
+        let room = bounds.size - size(PAD * 2., PAD * 2.);
+        let fits = |cell: Size<Pixels>| {
+            GridSize::new(
+                (f32::from(room.width) / f32::from(cell.width)).max(0.) as u16,
+                (f32::from(room.height) / f32::from(cell.height)).max(0.) as u16,
+            )
+        };
+        let active = window.is_window_active();
+        let focused = self.0.read(cx).focus.is_focused(window) && active;
+        // Đang kéo vạch chia thì đợi thả tay.
+        if !cx.has_active_drag() {
+            let dots = |v: Pixels| (f32::from(v) * window.scale_factor()).round() as u16;
+            let fit = (fits(cell), (dots(cell.width), dots(cell.height)));
+            self.0.update(cx, |view, cx| view.measured(fit, active, cx));
+        }
+        // Cửa sổ kia to hơn: thu chữ lại cho thấy đủ, chứ cắt mất thì không còn thấy dòng đang gõ.
+        if self.0.read(cx).is_elsewhere() {
+            let grid = self.0.read(cx).screen.size();
+            while font_size > SMALLEST && (fits(cell).cols < grid.cols || fits(cell).rows < grid.rows) {
+                font_size = (font_size - px(0.5)).max(SMALLEST);
+                cell = cell_of(font_size);
+            }
+        }
         self.0.update(cx, |view, cx| {
             view.metrics = Metrics { bounds, cell };
             if view.stale && view.pointer.is_some() {
                 view.look_under(false, cx);
-            }
-            // So với lần xin trước chứ không với màn hình: nếu máy khác vừa đổi cỡ thì không giành lại.
-            // Đang kéo vạch chia thì đợi thả tay: đổi cỡ liên tục làm chương trình bên trong vẽ lại không kịp.
-            let dots = |v: Pixels| (f32::from(v) * window.scale_factor()).round() as u16;
-            let sharp = (dots(cell.width), dots(cell.height));
-            if view.asked != Some((fit, sharp)) && !dragging {
-                let same = view.asked.is_some_and(|(_, was)| was == sharp);
-                view.asked = Some((fit, sharp));
-                if view.screen.size() != fit || !same {
-                    let (cols, rows) = (fit.cols, fit.rows);
-                    let request = Request::TermResize { term: view.id, cols, rows, cell: Some(sharp) };
-                    view.client.call_then(request, |_| {});
-                }
             }
         });
         // Mọi chỗ khớp đang nhìn thấy, và chỗ đang đứng.

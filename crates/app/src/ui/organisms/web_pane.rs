@@ -40,6 +40,10 @@ pub enum WebEvent {
     Quiet,
     /// Những chỗ vừa chỉ trên trang, đưa cho agent.
     Tell(String),
+    /// Trang ở đây nhưng địa chỉ là `localhost` của máy kia: đưa cổng về rồi mới mở. Trống là mở lại trang cũ.
+    Through(Option<String>),
+    /// Mở trang này trên máy đang ngồi thay vì máy kia.
+    Here(Option<String>),
 }
 
 #[derive(Clone, Default)]
@@ -129,6 +133,10 @@ pub struct WebPane {
     clicked: Point<Pixels>,
     /// Chrome ở máy khác thì không ai nhìn cửa sổ của nó, nên chạy ẩn.
     remote: bool,
+    /// Đang làm ở máy khác mà trang chạy trên máy này.
+    pub through: bool,
+    /// Máy có dự án, để hỏi server nào đang chạy ở đó.
+    pub there: Option<Arc<Client>>,
     state: WebState,
     frame: Option<Arc<RenderImage>>,
     /// Hình cũ, phải gỡ khỏi bộ nhớ card đồ hoạ.
@@ -277,6 +285,8 @@ impl WebPane {
             put_away: state.iter().flat_map(|s| &s.files).map(|f| f.id).collect(),
             clicked: Point::default(),
             remote,
+            through: false,
+            there: None,
             state: state.unwrap_or_default(),
             frame: None,
             old: Vec::new(),
@@ -544,8 +554,42 @@ impl WebPane {
         self.last = url.clone();
         self.address.update(cx, |a, cx| a.set(&url, cx));
         self.found.clear();
-        self.run(Action::Open { url, new_tab: false, hidden: Some(true) }, cx);
         self.typing = false;
+        if self.through && launcher::web_of(&url).is_some() {
+            (self.error, self.opening) = (None, true);
+            cx.notify();
+            return cx.emit(WebEvent::Through(Some(url)));
+        }
+        self.run(Action::Open { url, new_tab: false, hidden: Some(true) }, cx);
+    }
+
+    /// Cổng đã về tới đây: mở trang. Trống là để trình duyệt mở lại trang nó nhớ.
+    pub fn go_on(&mut self, url: Option<String>, cx: &mut Context<Self>) {
+        if let Some(url) = &url {
+            self.last = url.clone();
+            self.address.update(cx, |a, cx| a.set(url, cx));
+        }
+        self.run(Action::Open { url: url.unwrap_or_default(), new_tab: false, hidden: Some(true) }, cx);
+    }
+
+    /// Đường tới máy kia vừa nối lại. `moved`: cổng ở đây đã đổi số.
+    pub fn ready(&mut self, moved: Option<String>, cx: &mut Context<Self>) {
+        match moved {
+            Some(url) if self.tab().is_some() => self.go_on(Some(url), cx),
+            None if !self.more().error.is_empty() => self.quietly(Action::Reload, cx),
+            _ => {}
+        }
+    }
+
+    pub fn fail(&mut self, why: String, cx: &mut Context<Self>) {
+        (self.opening, self.error) = (false, Some(why));
+        cx.notify();
+    }
+
+    /// Địa chỉ để mở lại ở nơi khác.
+    fn wanted(&self) -> Option<String> {
+        let shown = Some(self.url().to_owned()).filter(|u| !u.is_empty() && u != "about:blank");
+        shown.or_else(|| Some(self.last.clone()).filter(|l| !l.is_empty()))
     }
 
     pub fn title(&self) -> String {
@@ -619,10 +663,11 @@ impl WebPane {
             return;
         }
         let client = self.client.clone();
+        let there = self.there.clone().unwrap_or_else(|| client.clone());
         let ports = Request::Ports { place: self.place.clone() };
         let often = self.request(Action::Suggest { text: String::new() });
         cx.spawn(async move |this, cx| {
-            let ports = ask(&client, ports).await;
+            let ports = ask(&there, ports).await;
             let often = ask(&client, often).await;
             let _ = this.update(cx, |this, cx| {
                 if let Ok(Reply::Ports { ports }) = ports {
@@ -688,6 +733,10 @@ impl WebPane {
     pub fn wake(&mut self, cx: &mut Context<Self>) {
         if self.visible && std::mem::take(&mut self.back_to) && !self.is_own() {
             return self.open(self.last.clone(), cx);
+        }
+        if self.visible && !self.opening && self.is_own() && self.through {
+            self.opening = true;
+            return cx.emit(WebEvent::Through(None));
         }
         if self.visible && !self.opening && self.is_own() {
             self.run(Action::Open { url: String::new(), new_tab: false, hidden: Some(true) }, cx);
@@ -1879,6 +1928,8 @@ impl Render for WebPane {
             self.screen(cx).into_any_element()
         } else {
             let have = self.is_own() || self.remote;
+            // Trình duyệt bên kia vừa hỏng thì mở ở đây là lối ra dễ nhất.
+            let broken = self.remote && self.error.is_some();
             let text = match (self.opening, have) {
                 (true, _) => t!("Opening the browser…"),
                 (_, true) => t!("The browser is not open."),
@@ -1895,14 +1946,23 @@ impl Render for WebPane {
                 .child(note(text).px_6().max_w(px(520.)).text_center())
                 // Trang bị đóng từ nơi khác thì tab này cũng sắp đi theo, không cần nút gì.
                 .when(!self.opening && !(self.met && self.state.running), |d| {
-                    d.when(!have, |d| d.child(self.install_button(cx))).child(
-                        button(
-                            "mo-chrome",
-                            if have { t!("Open browser") } else { t!("Use Chrome instead") },
-                            have.then(tokens::accent),
+                    d.when(!have, |d| d.child(self.install_button(cx)))
+                        .child(
+                            button(
+                                "mo-chrome",
+                                if have { t!("Open browser") } else { t!("Use Chrome instead") },
+                                (have && !broken).then(tokens::accent),
+                            )
+                            .on_click(cx.listener(|this, _, window, cx| this.go(window, cx))),
                         )
-                        .on_click(cx.listener(|this, _, window, cx| this.go(window, cx))),
-                    )
+                        .when(self.remote, |d| {
+                            d.child(
+                                button("mo-o-day", t!("Open on this machine"), broken.then(tokens::accent))
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| cx.emit(WebEvent::Here(this.wanted()))),
+                                    ),
+                            )
+                        })
                 })
                 .into_any_element()
         };

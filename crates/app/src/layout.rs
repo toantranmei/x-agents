@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use x_agents_core::agents::Kind;
 use x_agents_core::proto::TermId;
+use x_agents_core::scope::machine_of_path;
 
 /// Ô không phải terminal (xem file, thay đổi, trình duyệt) dùng số có bit này, nên chung một cây với terminal.
 pub const LOCAL: TermId = 1 << 63;
@@ -24,6 +25,9 @@ pub enum Extra {
     /// Một trang của plugin Trình duyệt.
     Page {
         id: String,
+        /// Chỗ làm việc ở máy khác, nhưng trang chạy trên máy này; cổng của máy kia được đưa về đây.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        here: bool,
     },
     /// Tìm chữ trong cả chỗ làm việc.
     Search,
@@ -31,6 +35,16 @@ pub enum Extra {
     History {
         file: Option<String>,
     },
+}
+
+/// Trang chạy trên máy này mà máy này chưa có plugin: xem Chrome ở đây.
+pub const CHROME: &str = "chrome";
+
+impl Extra {
+    /// Trình duyệt của máy nào vẽ ô này.
+    pub fn web_machine(&self, place: &Path) -> u16 {
+        if matches!(self, Extra::Page { here: true, .. }) { 0 } else { machine_of_path(place) }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -665,6 +679,8 @@ pub struct Layout {
     /// Trang đang xem trong khung Chrome, để mở lại app thì về đúng chỗ.
     #[serde(default)]
     pub seen: BTreeMap<TermId, String>,
+    /// Cổng ở đây ứng với cổng nào của máy kia, khi hai số khác nhau. Để mở lại đúng trang cũ.
+    pub brought: BTreeMap<u16, u16>,
     /// Thứ tự dự án do người dùng kéo; dự án không có ở đây thì đứng sau.
     pub order: Vec<String>,
     pub pinned: BTreeSet<String>,
@@ -710,6 +726,7 @@ impl Default for Layout {
             notify: true,
             extras: BTreeMap::new(),
             seen: BTreeMap::new(),
+            brought: BTreeMap::new(),
             order: Vec::new(),
             pinned: BTreeSet::new(),
             collapsed: BTreeSet::new(),
@@ -954,7 +971,7 @@ impl Layout {
     pub fn page(&self, id: &str) -> Option<TermId> {
         self.extras
             .iter()
-            .find(|(_, (_, e))| matches!(e, Extra::Page { id: own } if own == id))
+            .find(|(_, (_, e))| matches!(e, Extra::Page { id: own, .. } if own == id))
             .map(|(&t, _)| t)
     }
 
@@ -1124,7 +1141,7 @@ mod tests {
     fn a_page_opened_behind_does_not_take_the_view() {
         let mut l = sample();
         l.reveal(1);
-        let page = |id: &str| Extra::Page { id: id.into() };
+        let page = |id: &str| Extra::Page { id: id.into(), here: false };
         let first = l.add_behind(Path::new("/a"), page("x"), Some(1));
         let last = l.add_behind(Path::new("/a"), page("y"), None);
         l.reveal(2);

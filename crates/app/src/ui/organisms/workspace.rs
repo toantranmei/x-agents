@@ -312,8 +312,29 @@ impl Root {
                 },
             )));
         }
-        self.hosts.iter().find(|h| h.stale && !h.later && h.client().is_some()).map(|host| {
+        let wants = |h: &&Host| (h.stale || h.outdated) && !h.later && h.client().is_some();
+        self.hosts.iter().find(wants).map(|host| {
             let machine = host.id;
+            if host.outdated {
+                return notice_card(t!(
+                    "{} runs an older version of x-agents, so new features and fixes do not \
+                 work there yet.",
+                    host.name
+                ))
+                .child(
+                    button("cap-nhat-kia", t!("Update it"), None).flex_none().on_click(
+                        cx.listener(move |this, _, window, cx| this.update_there(machine, window, cx)),
+                    ),
+                )
+                .child(icon_button("de-sau", icon::CLOSE, t!("Later")).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        if let Some(host) = this.host_mut(machine) {
+                            host.later = true;
+                        }
+                        cx.notify();
+                    }),
+                ));
+            }
             let on = if machine == 0 { String::new() } else { t!(" on {}", host.name) };
             notice_card(t!("The background process{on} is still the old version, so the update is not \
              fully in effect."))

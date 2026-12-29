@@ -60,6 +60,13 @@ impl Root {
             }
         }
         self.mark_visible(&visible, cx);
+        // Vừa chuyển sang xem terminal nào thì terminal đó vừa khung ở đây.
+        for (view, _) in
+            visible.iter().filter(|id| !self.on_screen.contains(id)).filter_map(|id| self.views.get(id))
+        {
+            view.update(cx, |v, cx| v.fit_here(cx));
+        }
+        self.on_screen.clone_from(&visible);
         self.ensure_tree(window, cx);
         self.tend_starter(window, cx);
         self.recent.retain(|id| !visible.contains(id) && self.views.contains_key(id));
@@ -128,7 +135,8 @@ impl Root {
         }
         let (size, exited, font) = ((info.cols, info.rows), !info.alive, self.layout.font_size);
         let place = self.place_for(info);
-        let view = cx.new(|cx| TermView::new((id, place), size, exited, font, client, window, cx));
+        let resumed = self.resumed.remove(&id);
+        let view = cx.new(|cx| TermView::new((id, place, resumed), size, exited, font, client, window, cx));
         let focus = view.read(cx).focus.clone();
         let subscriptions = [
             cx.on_focus(&focus, window, move |this, window, cx| {
@@ -147,6 +155,13 @@ impl Root {
                 }
                 TermEvent::Files(files) => this.drop_files(id, files.clone(), cx),
                 TermEvent::Picture(image) => this.drop_picture(id, image.clone(), cx),
+                TermEvent::FitAll => {
+                    for (view, _) in this.views.values() {
+                        // Ô vừa bấm đang được giữ để xử lý sự kiện này, nên làm ngay sau đó.
+                        let view = view.clone();
+                        cx.defer(move |cx| view.update(cx, |v, cx| v.fit_here(cx)));
+                    }
+                }
             }),
         ];
         self.views.insert(id, (view, subscriptions));

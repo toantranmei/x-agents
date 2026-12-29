@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::ask::ask;
-use crate::layout::{Extra, LOCAL};
+use crate::layout::{CHROME, Extra, LOCAL};
 use crate::ui::organisms::changes_pane::{ChangesEvent, ChangesPane};
 use crate::ui::organisms::file_pane::{FileEvent, FilePane};
 use crate::ui::organisms::history_pane::{HistoryEvent, HistoryPane};
@@ -105,6 +105,9 @@ impl Root {
     /// Mở trình duyệt ở chỗ đang xem: có plugin thì là một tab web mới, không thì khung xem Chrome.
     pub(crate) fn show_web(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let machine = self.layout.selected.as_ref().map_or(0, |p| machine_of_path(p));
+        if machine != 0 {
+            return self.open_here(None, window, cx);
+        }
         if !self.has_pages(machine, cx) {
             return self.show_extra(Extra::Web, window, cx);
         }
@@ -117,6 +120,82 @@ impl Root {
         if let Some(id) = self.layout.focused() {
             self.ensure_pane(id, |pane, cx| pane.open(url, cx), cx);
         }
+    }
+
+    /// Đang làm ở máy khác mà mở trang ngay trên máy này: nét và mượt, không phụ thuộc trình duyệt bên kia.
+    pub(crate) fn open_here(&mut self, url: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_tab_menu(window, cx);
+        if self.has_pages(0, cx) {
+            return self.open_page_on(true, url, None, true, window, cx);
+        }
+        self.show_extra(Extra::Page { id: CHROME.into(), here: true }, window, cx);
+        if let Some(url) = url {
+            self.open_in_chrome_pane(url, cx);
+        }
+    }
+
+    /// Trang cần một cổng của máy kia: đưa cổng về rồi mới cho trang mở.
+    fn bring_port(
+        &mut self,
+        id: TermId,
+        machine: u16,
+        url: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Trang của lần trước tự mở lại: địa chỉ của nó do trình duyệt nhớ.
+        let shown = || self.page_tab(id).map(|t| t.url.clone()).filter(|u| !u.is_empty());
+        let known = url.clone().or_else(shown).or_else(|| self.layout.seen.get(&id).cloned());
+        let known = known.unwrap_or_default();
+        let place = self.layout.extras.get(&id).map(|(place, _)| place.clone());
+        let Some(web) = crate::launcher::web_of(&known) else {
+            return self.ensure_pane(id, |pane, cx| pane.go_on(url, cx), cx);
+        };
+        // Địa chỉ đang hiện mang cổng ở đây; sửa đuôi rồi Enter thì vẫn là cổng cũ của máy kia.
+        let port = self.port_there(machine, web.port);
+        self.with_port(machine, port, window, cx, move |this, local, window, cx| match local {
+            Ok(local) => {
+                let url = url.or((local != web.port).then_some(known));
+                let url = url.map(|url| crate::launcher::with_port(&url, local));
+                this.ensure_pane(id, |pane, cx| pane.go_on(url, cx), cx);
+                if let Some(place) = place {
+                    this.bring_others(machine, place, port, window, cx);
+                }
+            }
+            Err(e) => this.ensure_pane(id, |pane, cx| pane.fail(e, cx), cx),
+        });
+    }
+
+    /// Đường đưa cổng về mất theo app, còn trang thì trình duyệt vẫn giữ: vừa hiện lại là nối lại đường cho nó.
+    fn restore_port(&mut self, id: TermId, machine: u16, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(url) = self.layout.seen.get(&id).cloned() else { return };
+        let Some(web) = crate::launcher::web_of(&url) else { return };
+        let port = self.port_there(machine, web.port);
+        self.with_port(machine, port, window, cx, move |this, local, window, cx| {
+            let Ok(local) = local else { return };
+            if let Some(place) = this.layout.extras.get(&id).map(|(place, _)| place.clone()) {
+                this.bring_others(machine, place, port, window, cx);
+            }
+            let moved = (local != web.port).then(|| crate::launcher::with_port(&url, local));
+            this.ensure_pane(id, |pane, cx| pane.ready(moved, cx), cx);
+        });
+    }
+
+    /// Trang ở cổng này hay gọi sang cổng khác của cùng dự án (API, HMR…), nên đưa về luôn.
+    pub(super) fn bring_others(
+        &mut self,
+        machine: u16,
+        place: PathBuf,
+        not: u16,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ask_on(machine, Request::Ports { place }, window, cx, move |this, reply, window, cx| {
+            let Ok(Reply::Ports { ports }) = reply else { return };
+            for port in ports.into_iter().filter(|p| p.here && p.port != not).take(12) {
+                this.with_port(machine, port.port, window, cx, |_, _, _, _| {});
+            }
+        });
     }
 
     /// Máy đó dùng plugin Trình duyệt, nên mỗi trang là một tab.
@@ -134,11 +213,25 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let near = after.and_then(|id| self.layout.extras.get(&id));
+        let here = near.is_some_and(|(_, e)| matches!(e, Extra::Page { here: true, .. }));
+        self.open_page_on(here, url, after, show, window, cx);
+    }
+
+    fn open_page_on(
+        &mut self,
+        here: bool,
+        url: Option<String>,
+        after: Option<TermId>,
+        show: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let beside = after.and_then(|id| self.layout.extras.get(&id)).map(|(place, _)| place.clone());
         let Some(place) = beside.or(self.layout.selected.clone()) else {
             return self.say(t!("Choose or create a worktree first."), cx);
         };
-        let extra = Extra::Page { id: fresh_page() };
+        let extra = Extra::Page { id: fresh_page(), here };
         let id = match (show, after) {
             (true, None) => self.layout.show_extra(&place, extra),
             _ => self.layout.add_behind(&place, extra, after),
@@ -162,8 +255,8 @@ impl Root {
 
     /// Trang trong ô này, theo tin mới nhất của trình duyệt.
     pub(crate) fn page_tab(&self, id: TermId) -> Option<&WebTab> {
-        let (place, Extra::Page { id }) = self.layout.extras.get(&id)? else { return None };
-        let web = self.webs.get(&machine_of_path(place))?;
+        let (place, extra @ Extra::Page { id, .. }) = self.layout.extras.get(&id)? else { return None };
+        let web = self.webs.get(&extra.web_machine(place))?;
         web.tabs.iter().chain(&web.kept).find(|t| t.id == *id)
     }
 
@@ -184,13 +277,17 @@ impl Root {
 
     /// Đóng ô thì đóng luôn trang của nó.
     pub(crate) fn drop_page(&mut self, id: TermId) {
-        let Some((place, Extra::Page { id })) = self.layout.extras.get(&id).cloned() else { return };
+        let Some((place, page @ Extra::Page { .. })) = self.layout.extras.get(&id).cloned() else { return };
+        let Extra::Page { id, .. } = &page else { return };
+        if id == CHROME {
+            return;
+        }
         CLOSING.with_borrow_mut(|c| c.insert(id.clone()));
-        if let Some(client) = self.client_on(machine_of_path(&place)) {
+        if let Some(client) = self.client_on(page.web_machine(&place)) {
             let aim = Aim { tab: Some(id.clone()), ..Aim::default() };
             client.call_then(Request::Web { action: Action::CloseTab, aim }, |_| {});
         }
-        self.closed.push(tabs::Closed::page(place, id));
+        self.closed.push(tabs::Closed::page(place, page));
     }
 
     /// Khớp hàng tab với những trang đang mở: agent mở trang thì có thêm tab, trang tự đóng thì tab đi theo.
@@ -201,8 +298,10 @@ impl Root {
         let mut moved = false;
         // Khung xem Chrome cũ thành tab web, giờ đã có trình duyệt thật.
         for (place, extra) in self.layout.extras.values_mut() {
-            if *extra == Extra::Web && machine_of_path(place) == machine {
-                *extra = Extra::Page { id: fresh_page() };
+            let chrome = *extra == Extra::Web || matches!(extra, Extra::Page { id, .. } if id == CHROME);
+            if chrome && extra.web_machine(place) == machine {
+                let here = matches!(extra, Extra::Page { .. });
+                *extra = Extra::Page { id: fresh_page(), here };
                 moved = true;
             }
         }
@@ -235,7 +334,8 @@ impl Root {
             let Some(place) = near.or(own).or(here).or(any) else { continue };
             // Bấm liên kết trong trang đang xem thì sang trang mới, còn lại mở ở phía sau.
             let follow = !tab.more.quiet && opener.is_some_and(|id| self.layout.focused() == Some(id));
-            let id = self.layout.add_behind(&place, Extra::Page { id: tab.id.clone() }, opener);
+            let here = machine == 0 && machine_of_path(&place) != 0;
+            let id = self.layout.add_behind(&place, Extra::Page { id: tab.id.clone(), here }, opener);
             if follow {
                 self.layout.reveal(id);
             }
@@ -249,8 +349,10 @@ impl Root {
             return;
         }
         let Some((place, extra)) = self.layout.extras.get(&id).cloned() else { return };
-        let machine = machine_of_path(&place);
+        let machine = extra.web_machine(&place);
         let Some(client) = self.client_on(machine).cloned() else { return };
+        let through = machine_of_path(&place);
+        let there = self.client_on(through).cloned().filter(|_| through != machine);
         let mut kept = Vec::new();
         let view = match extra {
             Extra::File { path } => {
@@ -331,14 +433,18 @@ impl Root {
                 ExtraView::History(view)
             }
             Extra::Web | Extra::Page { .. } => {
-                let page = if let Extra::Page { id } = extra { Some(id) } else { None };
+                let page = if let Extra::Page { id, .. } = extra { Some(id) } else { None };
+                let page = page.filter(|id| id != CHROME);
                 let state = self.webs.get(&machine).cloned();
                 let invite = !self.layout.chrome_known;
                 let back_to = self.layout.seen.get(&id).cloned().filter(|_| page.is_none());
-                let watching = page.is_none();
+                // Trang đi nhờ cổng của máy kia: phải tự nhớ địa chỉ, để mở lại app thì đưa đúng cổng về trước.
+                let watching = page.is_none() || through != machine;
                 let view = cx.new(|cx| {
                     let mut pane = WebPane::new(client, machine != 0, page, place, state, cx);
                     pane.invite = invite;
+                    pane.through = through != machine;
+                    pane.there = there;
                     if let Some(url) = back_to {
                         pane.remember(url, cx);
                     }
@@ -370,6 +476,11 @@ impl Root {
                         this.layout.chrome_known = true;
                         this.changed(window, cx);
                     }
+                    WebEvent::Through(url) => this.bring_port(id, through, url.clone(), window, cx),
+                    WebEvent::Here(url) => {
+                        this.open_here(url.clone(), window, cx);
+                        this.close(id, window, cx);
+                    }
                     WebEvent::Tell(text) => this.insert_text(window, cx, |_| format!("{} ", text.trim_end())),
                 }));
                 ExtraView::Web(view)
@@ -383,6 +494,9 @@ impl Root {
             }
         }));
         self.extras.insert(id, (view, kept));
+        if through != machine {
+            self.restore_port(id, through, window, cx);
+        }
     }
 
     /// Ô khuất thì ngừng hỏi và ngừng nhận hình.
@@ -400,8 +514,10 @@ impl Root {
             Extra::Search => t!("Search").into(),
             Extra::History { file: None } => t!("History").into(),
             Extra::History { file: Some(file) } => t!("History of {}", folder_name(Path::new(file))),
-            Extra::Page { .. } => self.page_tab(id).map_or_else(|| t!("New tab").into(), page_name),
-            Extra::Web => match self.extras.get(&id) {
+            Extra::Page { id: page, .. } if page != CHROME => {
+                self.page_tab(id).map_or_else(|| t!("New tab").into(), page_name)
+            }
+            Extra::Web | Extra::Page { .. } => match self.extras.get(&id) {
                 Some((ExtraView::Web(view), _)) => view.read(cx).title(),
                 _ => t!("Browser").into(),
             },
@@ -409,8 +525,7 @@ impl Root {
     }
 
     fn web_panes(&self, machine: u16) -> Vec<Entity<WebPane>> {
-        let mine =
-            |id: &TermId| self.layout.extras.get(id).is_some_and(|(p, _)| machine_of_path(p) == machine);
+        let mine = |id: &TermId| self.layout.extras.get(id).is_some_and(|(p, e)| e.web_machine(p) == machine);
         self.extras
             .iter()
             .filter(|(id, _)| mine(id))

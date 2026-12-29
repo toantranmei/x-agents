@@ -78,6 +78,14 @@ pub fn web_of(url: &str) -> Option<Web> {
     Some(Web { scheme, port, rest: rest.into() })
 }
 
+/// Cùng địa chỉ, cổng khác. `0.0.0.0` là mọi địa chỉ của máy, trình duyệt không vào được, nên đổi luôn.
+pub fn with_port(url: &str, port: u16) -> String {
+    let Some(web) = web_of(url) else { return url.into() };
+    let numbers = url.split_once("://").is_some_and(|(_, after)| after.starts_with("127.0.0.1"));
+    let name = if numbers { "127.0.0.1" } else { "localhost" };
+    format!("{}://{name}:{port}{}", web.scheme, web.rest)
+}
+
 pub const SEARCH: &str = "https://www.google.com/search?q=";
 /// Google bắt Chrome trong khung giải captcha mãi, vì nó tự khai là do chương trình điều khiển. Nơi này thì không.
 pub const CALM_SEARCH: &str = "https://duckduckgo.com/?q=";

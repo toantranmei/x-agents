@@ -139,7 +139,7 @@ Nội dung lưu ở `~/.x-agents/chats`; đóng tab là xoá bản đó, còn ph
 
 Bấm vào địa chỉ web, đường dẫn file hay ảnh để chọn cách mở. ⌘ hoặc Ctrl+bấm thì mở ngay; thêm Shift để dùng cách thứ hai. Đổi ở *Cài đặt › Terminal*.
 
-Claude Code tự hiện ảnh khi chạy trong x-agents. Chương trình khác dùng chuẩn Kitty, iTerm2 hay Sixel cũng hiện được ảnh.
+Claude Code tự hiện ảnh khi chạy trong x-agents. Nếu vừa cập nhật từ 0.1.4 trở về trước thì mở terminal mới: terminal đang mở sẵn không hiện được ảnh. Chương trình khác dùng chuẩn Kitty, iTerm2 hay Sixel cũng hiện được ảnh.
 
 ## Nhiều tài khoản
 

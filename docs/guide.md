@@ -63,7 +63,7 @@ Codex uses `CODEX_HOME`. The agent asks you to sign in the first time.
 
 Click a web address, a file path or a picture in a terminal to choose how to open it. ⌘ or Ctrl+click opens it right away; add Shift for the second choice. Change this in *Settings › Terminal*.
 
-Claude Code shows pictures by itself in x-agents. Pictures are also shown for other programs that use Kitty, iTerm2 or Sixel graphics.
+Claude Code shows pictures by itself in x-agents. After updating from 0.1.4 or earlier, open a new terminal first: terminals that were already open cannot show them. Pictures are also shown for other programs that use Kitty, iTerm2 or Sixel graphics.
 
 ### Folders outside the project
 

@@ -13,12 +13,12 @@ pub(crate) struct Closed {
     session: Option<String>,
     chat: bool,
     /// Là một trang web, không phải terminal.
-    page: Option<String>,
+    page: Option<Extra>,
 }
 
 impl Closed {
-    pub fn page(place: PathBuf, id: String) -> Self {
-        Self { place, command: None, name: None, session: None, chat: false, page: Some(id) }
+    pub fn page(place: PathBuf, page: Extra) -> Self {
+        Self { place, command: None, name: None, session: None, chat: false, page: Some(page) }
     }
 }
 
@@ -96,8 +96,8 @@ impl Root {
             // Worktree đã xoá thì bỏ qua, lấy cái trước nữa.
             if known.contains(&last.place) {
                 self.layout.select(Some(last.place));
-                if let Some(id) = last.page {
-                    return self.show_extra(Extra::Page { id }, window, cx);
+                if let Some(page) = last.page {
+                    return self.show_extra(page, window, cx);
                 }
                 let Some(session) = last.session else {
                     return self.open_named(Slot::Tab, last.command, last.name, window, cx);

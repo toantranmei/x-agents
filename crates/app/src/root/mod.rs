@@ -158,6 +158,8 @@ pub(crate) struct Host {
     pub link: Link,
     /// Daemon đang chạy là bản build khác app.
     pub stale: bool,
+    /// Máy đã ghép đang chạy bản cũ hơn máy này.
+    pub outdated: bool,
     /// Đang đi đường UDP.
     pub fast: bool,
     pub signal: Signal,
@@ -178,6 +180,7 @@ impl Host {
             remote,
             link: Link::Connecting,
             stale: false,
+            outdated: false,
             fast: false,
             signal: Signal::default(),
             later: false,
@@ -225,6 +228,10 @@ pub struct Root {
     pub(crate) chats: chat::Chats,
     /// Mới xem gần đây nhất đứng đầu.
     pub(crate) recent: Vec<TermId>,
+    /// Những ô đang hiện ở lần đổi bố cục trước.
+    pub(crate) on_screen: Vec<TermId>,
+    /// Terminal đang mở thì rớt mạng, giờ mở lại.
+    pub(crate) resumed: HashSet<TermId>,
     pub(crate) layout: Layout,
     pub(crate) saved: Layout,
     pub(crate) dialog: Option<Dialog>,
@@ -360,6 +367,8 @@ impl Root {
             views: HashMap::new(),
             chats: HashMap::new(),
             recent: Vec::new(),
+            on_screen: Vec::new(),
+            resumed: HashSet::new(),
             saved: layout.clone(),
             dialog: None,
             notice: None,

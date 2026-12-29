@@ -4,6 +4,25 @@ Notable changes to x-agents. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-29
+
+### Added
+
+- When a terminal is open on two machines, a small label shows that it is sized for the other window. *Fit here* brings it back to this window, and *Fit all* does so for every open terminal. Typing, switching to the terminal or resizing the window also brings it back.
+- A terminal sized for a larger window shrinks its text, so the whole screen stays visible.
+- When a paired machine runs an older version, x-agents says so and can update it from here.
+- Web pages of a project on a paired machine now open in the browser of the machine you sit at, sharp and without lag. x-agents brings the port over, along with the other ports of that project, so `localhost` links just work even when the other machine has no working browser. *Browser on that machine* is still one click away.
+- When the browser cannot open, the message gives its exit code and says if the disk is full.
+
+### Changed
+
+- Terminals wait until the window stops moving before they change size, so agents redraw once instead of many times.
+
+### Fixed
+
+- On Windows, Chrome no longer quits right after opening when x-agents runs as administrator. It used to restart itself outside x-agents, so the pane said "Chrome was closed" and the page opened in a separate window.
+- A terminal no longer stays small after the other window closes, disconnects or detaches.
+
 ## [0.1.6] - 2026-12-29
 
 ### Fixed

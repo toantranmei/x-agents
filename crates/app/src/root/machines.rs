@@ -69,6 +69,11 @@ fn renew(paths: &Paths, remote: Option<&Machine>, old: &Client) -> bool {
     done.is_ok() || old.call(Request::Shutdown { force: false }).is_ok()
 }
 
+/// Bản không tự nói số phiên bản là bản từ trước khi có câu trả lời này.
+fn is_older(theirs: &str, ours: &str) -> bool {
+    theirs.is_empty() || x_agents_update::news::is_newer(ours, theirs)
+}
+
 impl Root {
     /// Bắt đầu vòng nối: mất thì nối lại, mãi cho tới khi máy bị bỏ khỏi danh sách.
     pub(crate) fn connect(&mut self, machine: u16, window: &mut Window, cx: &mut Context<Self>) {
@@ -144,6 +149,7 @@ impl Root {
         let Some(host) = self.host_mut(machine) else { return };
         let paired = host.remote.as_ref().is_some_and(|m| m.key().is_some());
         host.stale = !paired && !client.is_current();
+        host.outdated = paired && !client.is_current() && is_older(client.release(), crate::fresh::version());
         host.link = Link::Ready(client);
         host.failed = 0;
         self.set_projects_of(machine, projects);
@@ -169,6 +175,7 @@ impl Root {
                 cx,
             );
         }
+        self.resumed.extend(self.views.keys().copied().filter(theirs));
         self.views.retain(|id, _| !theirs(id));
         self.chats.retain(|id, _| !theirs(id));
         let here =
@@ -318,6 +325,35 @@ impl Root {
         self.machines_changed(all, window, cx);
     }
 
+    /// Cập nhật x-agents trên máy đã ghép, trong một terminal ở máy đó để thấy nó chạy tới đâu.
+    pub(crate) fn update_there(&mut self, machine: u16, window: &mut Window, cx: &mut Context<Self>) {
+        let place =
+            self.projects.iter().find(|p| machine_of_project(&p.id) == machine).map(|p| p.path.clone());
+        let Some(cwd) = place else {
+            let name = self.host(machine).map_or(String::new(), |h| h.name.clone());
+            return self.say(t!("Open x-agents on {name} and update it there."), cx);
+        };
+        if let Some(host) = self.host_mut(machine) {
+            host.later = true;
+        }
+        // Lệnh thứ hai cho trường hợp bản mới đã tải về sẵn mà phần chạy nền chưa đổi.
+        let command = Some("x-agents update; x-agents upgrade".to_owned());
+        let request = Request::TermOpen { cwd, command, cols: 100, rows: 30 };
+        self.ask_on(machine, request, window, cx, move |this, result, window, cx| {
+            match result {
+                Ok(Reply::Term { term }) => {
+                    let (place, id) = (this.place_for(&term), term.id);
+                    this.terms.entry(id).or_insert(term);
+                    this.put(Slot::Tab, &place, id, None);
+                    this.layout.reveal(id);
+                }
+                Ok(_) => {}
+                Err(e) => this.say(e, cx),
+            }
+            this.settle(window, cx);
+        });
+    }
+
     /// Bấm đổi phần chạy nền của máy này: thử giữ terminal trước, không được mới hỏi.
     pub(crate) fn renew_daemon(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(client) = self.client_on(0).cloned() else { return };
@@ -353,6 +389,9 @@ impl Root {
     pub(crate) fn open_port(&mut self, machine: u16, port: u16, window: &mut Window, cx: &mut Context<Self>) {
         let url = format!("http://localhost:{port}");
         let here = self.layout.selected.as_ref().map(|p| machine_of_path(p));
+        if here == Some(machine) && machine != 0 {
+            return self.open_here(Some(url), window, cx);
+        }
         if here != Some(machine) {
             return self.open_web(machine, Web { scheme: "http", port, rest: String::new() }, window, cx);
         }
@@ -373,35 +412,59 @@ impl Root {
     pub(crate) fn open_web(&mut self, machine: u16, web: Web, window: &mut Window, cx: &mut Context<Self>) {
         let Web { scheme, port, rest } = web;
         self.close_tab_menu(window, cx);
+        let place = self.layout.selected.clone().filter(|p| machine_of_path(p) == machine);
+        self.with_port(machine, port, window, cx, move |this, local, window, cx| match local {
+            Ok(local) => {
+                if local != port {
+                    let name = this.host(machine).map_or(String::new(), |h| h.name.clone());
+                    this.say(t!("Port {port} on {name} is open at localhost:{local} on this machine."), cx);
+                }
+                this.open_browser(Some(format!("{scheme}://localhost:{local}{rest}")), window, cx);
+                if let Some(place) = place {
+                    this.bring_others(machine, place, port, window, cx);
+                }
+            }
+            Err(e) => this.say(e, cx),
+        });
+    }
+
+    /// Cổng thật ở máy kia, khi `port` là cổng mà app đã đặt cho nó ở đây (cổng trùng số đã có chương trình khác dùng).
+    pub(crate) fn port_there(&self, machine: u16, port: u16) -> u16 {
+        let mut live = self.forwards.iter().filter(|(key, _)| key.0 == machine);
+        let known = live.find(|(_, way)| way.local() == port).map(|(key, _)| key.1);
+        known.or_else(|| self.layout.brought.get(&port).copied()).unwrap_or(port)
+    }
+
+    /// Đưa cổng `port` của máy kia về máy này rồi làm tiếp với cổng ở đây. Đã đưa về rồi thì dùng lại.
+    pub(crate) fn with_port(
+        &mut self,
+        machine: u16,
+        port: u16,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Result<u16, String>, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         let key = (machine, port);
         self.forwards.retain(|_, f| f.alive());
         let ready = self.forwards.get(&key).map(Way::local);
         let remote = self.host(machine).and_then(|h| h.remote.clone());
         let (Some(remote), None) = (remote, ready) else {
-            return self.open_browser(
-                Some(format!("{scheme}://localhost:{}{rest}", ready.unwrap_or(port))),
-                window,
-                cx,
-            );
+            return then(self, Ok(ready.unwrap_or(port)), window, cx);
         };
-        let name = remote.name.clone();
         let paths = self.paths.clone();
         let opening = cx.background_spawn(async move { Way::open(&paths, &remote, port) });
         cx.spawn_in(window, async move |this, cx| {
             let opened = opening.await;
-            let _ = this.update_in(cx, |this, window, cx| match opened {
-                Ok(forward) => {
-                    let local = forward.local();
-                    this.forwards.insert(key, forward);
-                    if local != port {
-                        this.say(
-                            t!("Port {port} on {name} is open at localhost:{local} on this machine."),
-                            cx,
-                        );
+            let _ = this.update_in(cx, |this, window, cx| {
+                let local = opened.map(|forward| {
+                    let there = forward.local();
+                    if there != port {
+                        this.layout.brought.insert(there, port);
                     }
-                    this.open_browser(Some(format!("{scheme}://localhost:{local}{rest}")), window, cx);
-                }
-                Err(e) => this.say(e, cx),
+                    // Hai trang cùng xin một cổng: ai xong trước thì dùng của người đó.
+                    this.forwards.entry(key).or_insert(forward).local()
+                });
+                then(this, local, window, cx);
             });
         })
         .detach();

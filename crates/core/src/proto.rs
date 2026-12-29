@@ -180,6 +180,10 @@ pub enum Request {
         /// Một ô rộng và cao bao nhiêu điểm ảnh.
         #[serde(default)]
         cell: Option<(u16, u16)>,
+        /// Giành quyền chọn cỡ: người dùng đang ở máy này. Không thì chỉ báo cỡ của mình, để dùng khi
+        /// không còn cửa sổ nào khác đang giữ cỡ.
+        #[serde(default = "yes")]
+        claim: bool,
     },
     /// Đóng hẳn: dừng chương trình và bỏ terminal.
     TermClose {
@@ -573,6 +577,9 @@ pub enum Reply {
         /// Khác `BUILD` của app nghĩa là daemon còn chạy bản cũ.
         #[serde(default)]
         build: String,
+        /// Số phiên bản; bản 0.1.6 trở về trước không nói.
+        #[serde(default)]
+        release: String,
         #[serde(default)]
         far: bool,
     },
@@ -921,6 +928,10 @@ pub fn place_of<'a>(projects: &'a [Project], dir: &Path) -> Option<&'a Path> {
         // Worktree có thể nằm bên trong worktree chính: lấy cái sát nhất.
         .max_by_key(|place| place.as_os_str().len())
         .map(PathBuf::as_path)
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[cfg(test)]

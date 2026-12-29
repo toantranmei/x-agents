@@ -110,9 +110,43 @@ fn terminal_outlives_the_app_and_comes_back_the_same() {
 
     let (c2, rx2) = rig.client();
     let second = mirror(&c2, rx2, t);
-    c2.call(Request::TermResize { term: t, cols: 40, rows: 10, cell: None }).unwrap();
+    c2.call(Request::TermResize { term: t, cols: 40, rows: 10, cell: None, claim: true }).unwrap();
     until(|| screen.lock().unwrap().size() == Size::new(40, 10));
     until(|| second.lock().unwrap().text(100) == screen.lock().unwrap().text(100));
+}
+
+#[test]
+fn one_window_at_a_time_decides_the_size() {
+    let rig = Rig::new("giu-co");
+    let (mac, mac_rx) = rig.client();
+    let t = rig.open(&mac, "sleep 100").id;
+    let _shown = mirror(&mac, mac_rx, t);
+    let (win, win_rx) = rig.client();
+    let screen = mirror(&win, win_rx, t);
+    let ask = |c: &Client, cols, claim| {
+        c.call(Request::TermResize { term: t, cols, rows: 20, cell: None, claim }).unwrap();
+    };
+    let is = |cols| until(|| screen.lock().unwrap().size() == Size::new(cols, 20));
+    ask(&mac, 150, true);
+    is(150);
+    // Chỉ mở ra xem thì không giành; bấm "vừa khung này" hoặc gõ thì giành.
+    ask(&win, 90, false);
+    is(150);
+    ask(&win, 90, true);
+    is(90);
+    ask(&mac, 151, false);
+    is(90);
+    ask(&mac, 151, true);
+    is(151);
+    // Máy đang giữ rời đi: về lại vừa khung của máy còn lại.
+    drop(mac);
+    is(90);
+    let (cli, cli_rx) = rig.client();
+    let _third = mirror(&cli, cli_rx, t);
+    ask(&cli, 60, true);
+    is(60);
+    cli.call(Request::TermDetach { term: t }).unwrap();
+    is(90);
 }
 
 #[test]
@@ -489,7 +523,7 @@ fn terminals_come_back_after_the_daemon_dies() {
     assert!(text(&c, term.id).contains("chu-42-cu"));
     let screen = mirror(&c, rx, term.id);
     // App báo cỡ thật ngay khi vừa xem, lúc shell còn chưa mở xong.
-    c.call(Request::TermResize { term: term.id, cols: 61, rows: 17, cell: None }).unwrap();
+    c.call(Request::TermResize { term: term.id, cols: 61, rows: 17, cell: None, claim: true }).unwrap();
     until(|| screen.lock().unwrap().text(100).contains("Reopened after a shutdown"));
     // Phím gõ ngay lúc shell còn đang mở cũng không mất.
     c.input(term.id, b"echo dang-o-$(basename \"$PWD\")\n".to_vec()).unwrap();

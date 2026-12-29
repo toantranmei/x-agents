@@ -43,6 +43,8 @@ use x_agents_pty::{DataCallback, EventCallback, HostEvent, PtySession, SpawnRequ
 const LAG_LIMIT: usize = 4 * 1024 * 1024;
 /// Mỗi shell chờ tốn vài MB, nên chỉ giữ cho hai chỗ xem gần nhất.
 const KEEP_SPARES: usize = 2;
+/// Mạng 4G hay rớt vài giây: đổi cỡ qua lại lúc đó chỉ làm chương trình bên trong vẽ lại vô ích.
+const RETURN_WITHIN: Duration = Duration::from_secs(20);
 const KEEP_EXITED: Duration = Duration::from_secs(10 * 60);
 /// Chừng này mà agent chưa chạy thì là không chạy được.
 const SHELL_START: Duration = Duration::from_secs(15);
@@ -361,12 +363,35 @@ struct Inner {
     title: String,
     exited: Option<Instant>,
     viewers: Vec<Viewer>,
+    hold: Hold,
+}
+
+/// Nhiều cửa sổ cùng xem một terminal nhưng chương trình bên trong chỉ có một cỡ: ai đang giữ cỡ đó.
+#[derive(Default)]
+struct Hold {
+    owner: Option<u64>,
+    /// Được trao lại hoặc nhận lúc trống chứ không phải người dùng giành: ai xin cũng nhường.
+    weak: bool,
+    /// Người giữ vừa rớt mạng: đợi nó nối lại rồi hãy trao cho người khác.
+    vacant: Option<Instant>,
+    /// Số lần giành, để biết ai vừa dùng gần đây nhất.
+    turns: u64,
 }
 
 struct Viewer {
     client: Arc<Client>,
     /// Bắt đầu xem lúc đang ở màn hình phụ nên chưa có màn hình chính.
     lacks_main: bool,
+    /// Cỡ vừa khung của nó, và cỡ một ô.
+    wants: Option<(Size, (u16, u16))>,
+    /// Lần giành cỡ gần nhất; 0 là chưa từng.
+    turn: u64,
+}
+
+impl Inner {
+    fn has(&self, client: u64) -> bool {
+        self.viewers.iter().any(|v| v.client.id == client)
+    }
 }
 
 impl Spare {
@@ -756,8 +781,62 @@ impl Daemon {
         lock(&self.clients).retain(|c| c.id != client.id);
         let terms: Vec<_> = lock(&self.terms).values().cloned().collect();
         for term in terms {
-            lock(&term.inner).viewers.retain(|v| v.client.id != client.id);
+            let far = lock(&client.out).pace.is_some();
+            self.unwatch(&term, client.id, far);
         }
+    }
+
+    /// Một cửa sổ thôi xem. Nó đang giữ cỡ thì trả terminal về vừa khung của người dùng gần đây nhất còn lại.
+    fn unwatch(&self, term: &Terminal, client: u64, may_return: bool) {
+        let mut inner = lock(&term.inner);
+        inner.viewers.retain(|v| v.client.id != client);
+        if inner.hold.owner != Some(client) {
+            return;
+        }
+        inner.hold.owner = None;
+        inner.hold.vacant = Some(Instant::now());
+        if !may_return {
+            self.pass_on(term, &mut inner);
+        }
+    }
+
+    fn pass_on(&self, term: &Terminal, inner: &mut Inner) {
+        inner.hold.vacant = None;
+        let next = inner.viewers.iter().filter(|v| v.wants.is_some()).max_by_key(|v| v.turn);
+        let Some((id, (size, cell))) = next.and_then(|v| Some((v.client.id, v.wants?))) else { return };
+        (inner.hold.owner, inner.hold.weak) = (Some(id), true);
+        let _ = self.set_size(term, inner, size, cell);
+    }
+
+    /// Người giữ cỡ rớt mạng đã lâu mà không quay lại.
+    fn settle_sizes(&self) {
+        let terms: Vec<_> = lock(&self.terms).values().cloned().collect();
+        for term in terms {
+            let mut inner = lock(&term.inner);
+            if inner.hold.vacant.is_some_and(|at| at.elapsed() > RETURN_WITHIN) {
+                self.pass_on(&term, &mut inner);
+            }
+        }
+    }
+
+    fn set_size(
+        &self,
+        term: &Terminal,
+        inner: &mut Inner,
+        size: Size,
+        cell: (u16, u16),
+    ) -> Result<(), String> {
+        let sharper = std::mem::replace(&mut inner.screen.cell, cell) != cell;
+        let resized = inner.screen.size() != size;
+        inner.screen.resize(size);
+        if resized || sharper {
+            term.fit(inner)?;
+        }
+        if resized {
+            // Đi cùng hàng với chữ, nên mọi app đổi kích thước đúng thời điểm.
+            self.broadcast(&Event::TermChanged { term: term.info(inner) });
+        }
+        Ok(())
     }
 
     fn write_loop(&self, client: &Arc<Client>, stream: Stream) -> io::Result<()> {
@@ -925,6 +1004,7 @@ impl Daemon {
                     version: proto::VERSION,
                     pid: std::process::id(),
                     build: crate::BUILD.into(),
+                    release: env!("CARGO_PKG_VERSION").into(),
                     far,
                 })
             }
@@ -1033,31 +1113,44 @@ impl Daemon {
             Request::TermAttach { term } => {
                 let term = self.term(term)?;
                 let inner = &mut *lock(&term.inner);
+                let before = inner.viewers.iter().find(|v| v.client.id == client.id);
+                let (wants, turn) = before.map_or((None, 0), |v| (v.wants, v.turn));
                 inner.viewers.retain(|v| v.client.id != client.id);
-                let mut viewer = Viewer { client: client.clone(), lacks_main: false };
+                let mut viewer = Viewer { client: client.clone(), lacks_main: false, wants, turn };
                 term.send_screen(&inner.screen, &inner.album, &mut viewer);
                 inner.viewers.push(viewer);
                 self.wake(&term);
                 Ok(Reply::Done)
             }
             Request::TermDetach { term } => {
-                lock(&self.term(term)?.inner).viewers.retain(|v| v.client.id != client.id);
+                self.unwatch(&*self.term(term)?, client.id, false);
                 Ok(Reply::Done)
             }
-            Request::TermResize { term, cols, rows, cell } => {
+            Request::TermResize { term, cols, rows, cell, claim } => {
                 let term = self.term(term)?;
-                let size = Size::new(cols, rows);
-                let mut inner = lock(&term.inner);
+                let inner = &mut *lock(&term.inner);
                 let cell = cell.filter(|(w, h)| *w > 0 && *h > 0).unwrap_or(inner.screen.cell);
-                let sharper = std::mem::replace(&mut inner.screen.cell, cell) != cell;
-                let resized = inner.screen.size() != size;
-                inner.screen.resize(size);
-                if resized || sharper {
-                    term.fit(&inner)?;
+                let size = Size::new(cols, rows);
+                let held = inner.hold.owner.filter(|&id| id != client.id && inner.has(id));
+                let takes = claim || held.is_none() || inner.hold.weak;
+                let mine = inner.hold.owner == Some(client.id);
+                if claim {
+                    inner.hold.turns += 1;
                 }
-                if resized {
-                    // Đi cùng hàng với chữ, nên mọi app đổi kích thước đúng thời điểm.
-                    self.broadcast(&Event::TermChanged { term: term.info(&inner) });
+                let turn = inner.hold.turns;
+                if let Some(viewer) = inner.viewers.iter_mut().find(|v| v.client.id == client.id) {
+                    viewer.wants = Some((size, cell));
+                    if claim {
+                        viewer.turn = turn;
+                    }
+                    if takes {
+                        let weak = !claim && !(mine && !inner.hold.weak);
+                        (inner.hold.owner, inner.hold.weak, inner.hold.vacant) =
+                            (Some(client.id), weak, None);
+                    }
+                }
+                if takes {
+                    self.set_size(&term, inner, size, cell)?;
                 }
                 Ok(Reply::Done)
             }
@@ -1538,6 +1631,7 @@ impl Daemon {
             title: String::new(),
             exited: None,
             viewers: Vec::new(),
+            hold: Hold::default(),
         };
         let term = Terminal::new(id, cwd.to_owned(), command.clone(), hidden, inner);
         self.start(&term, shell, command.as_deref(), cwd, size)?;
@@ -1699,8 +1793,15 @@ impl Daemon {
             agent
         });
         let album = Album::new(self.shelf.clone(), note.pictures.clone());
-        let inner =
-            Inner { agent, screen, album, title: note.title.clone(), exited: None, viewers: Vec::new() };
+        let inner = Inner {
+            agent,
+            screen,
+            album,
+            title: note.title.clone(),
+            exited: None,
+            viewers: Vec::new(),
+            hold: Hold::default(),
+        };
         let term = Terminal::new(note.id, note.cwd.clone(), note.command.clone(), false, inner);
         *lock(&term.noted) = Noted { note: Some(note.clone()), screen: status::now() };
         *lock(&term.resting) = Some(note);
@@ -2000,6 +2101,7 @@ impl Daemon {
                 continue;
             }
             self.watch_agents();
+            self.settle_sizes();
             self.keep_awake();
             self.remember(false);
             self.chats.tidy();
@@ -2190,6 +2292,7 @@ impl Daemon {
             title: saved.title,
             exited: gone.then(Instant::now),
             viewers: Vec::new(),
+            hold: Hold::default(),
         };
         let term = Terminal::new(saved.id, saved.cwd, saved.command, false, inner);
         if saved.born > 0 {

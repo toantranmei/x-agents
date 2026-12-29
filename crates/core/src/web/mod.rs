@@ -285,6 +285,8 @@ struct State {
     scale: Option<f32>,
     /// Tăng mỗi lần mở, để tin "đã tắt" của Chrome cũ không xoá nhầm cái mới.
     round: u64,
+    /// Vì sao trình duyệt vừa tắt: mã thoát.
+    left: Option<String>,
 }
 
 struct Running {
@@ -542,6 +544,11 @@ impl Browser {
             "--disable-background-timer-throttling",
             "--window-size=1280,860",
         ]);
+        // x-agents chạy bằng quyền quản trị thì Chrome tự mở lại một bản quyền thường rồi thoát: đứt đường điều khiển,
+        // còn trang hiện ra ở một cửa sổ ngoài.
+        if cfg!(windows) {
+            command.arg("--do-not-de-elevate");
+        }
         // Hình Chrome gửi ra không theo độ nét được giả lập, chỉ theo độ nét lúc mở. Màn hình 2x mà mở ở 1x thì
         // chữ nào cũng nhoè.
         let scale = hidden.then(|| lock(&self.state).scale.unwrap_or(1.));
@@ -577,6 +584,7 @@ impl Browser {
             state.round += 1;
             state.round
         };
+        lock(&self.state).left = None;
         let (on, end) = (Arc::downgrade(self), Arc::downgrade(self));
         let hear = move |session: Option<&str>, method: &str, params: &Value| {
             if let Some(this) = on.upgrade() {
@@ -590,6 +598,14 @@ impl Browser {
                 if state.round == round { state.running.take() } else { None }
             };
             if let Some(mut running) = gone {
+                // Ống đóng trước khi tiến trình thoát hẳn: đợi một chút để biết mã thoát.
+                for _ in 0..20 {
+                    if let Ok(Some(status)) = running.child.try_wait() {
+                        lock(&this.state).left = Some(status.to_string());
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                }
                 let _ = running.child.kill();
                 let _ = running.child.wait();
                 this.tell();
@@ -645,10 +661,25 @@ impl Browser {
             });
         if let Err(e) = ready {
             self.quit();
-            return Err(t!("Could not control the browser: {e}"));
+            return Err(self.why(e));
         }
         self.tell();
         Ok(())
+    }
+
+    /// Nói rõ hơn "Chrome đã đóng": thoát với mã nào, và ổ đĩa có đầy không.
+    fn why(&self, error: String) -> String {
+        std::thread::sleep(Duration::from_millis(600));
+        let left = lock(&self.state).left.take();
+        let mut said = t!("Could not control the browser: {error}");
+        if let Some(left) = left {
+            said += &t!(". It quit right after opening ({left})");
+        }
+        let free = crate::os::volume(&self.paths.home).map_or(u64::MAX, |v| v.free) >> 20;
+        if free < 1024 {
+            said += &t!(". This machine has only {free} MB of free disk space, and Chrome needs more");
+        }
+        said
     }
 
     pub fn quit(&self) {

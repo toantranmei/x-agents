@@ -228,16 +228,27 @@ impl Root {
             this.open_link(machine, &out, w, cx);
         });
         let (tab, side) = (url.to_owned(), url.to_owned());
+        // Đang làm ở máy khác thì trang vẫn chạy trên máy này: nét, mượt, và không cần trình duyệt bên đó.
+        let show = move |this: &mut Root, url: String, w: &mut Window, cx: &mut Context<Root>| match machine {
+            0 => this.open_inside(url, w, cx),
+            _ => this.open_here(Some(url), w, cx),
+        };
+        let there = url.to_owned();
+        let there = (machine != 0).then(|| {
+            Way::new(icon::SCREEN, t!("Browser on that machine"), move |this, w, cx| {
+                this.open_inside(there.clone(), w, cx);
+            })
+        });
         let tab = Way::new(icon::GLOBE, t!("x-agents browser"), move |this, w, cx| {
-            this.open_inside(tab.clone(), w, cx);
+            show(this, tab.clone(), w, cx);
         });
         let side = Way::new(icon::SPLIT_RIGHT, t!("x-agents browser, side by side"), move |this, w, cx| {
-            this.open_inside(side.clone(), w, cx);
+            show(this, side.clone(), w, cx);
             this.newest_to_side(w, cx);
         });
-        // `localhost` của máy kia thì trình duyệt chạy ngay trên máy đó mở thẳng được.
         let inside = self.layout.links_inside || machine != 0 && launcher::web_of(url).is_some();
-        if inside { vec![tab, out, side] } else { vec![out, tab, side] }
+        let ways = if inside { [tab, out, side] } else { [out, tab, side] };
+        ways.into_iter().chain(there).collect()
     }
 
     fn file_ways(&self, spot: &FileSpot, read: &Reading) -> Vec<Way> {
