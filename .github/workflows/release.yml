@@ -147,10 +147,15 @@ jobs:
       - shell: powershell
         run: |
           foreach ($exe in 'x-agents.exe', 'may-nha.exe', 'bin\x-agents.exe') {
-            $p = Start-Process "cay\windows\$exe" '--build' -PassThru -RedirectStandardOutput out.txt
-            $null = $p.Handle
+            # Start-Process loses the exit code of a program that ends before its handle is read.
+            $how = New-Object System.Diagnostics.ProcessStartInfo
+            $how.FileName = (Resolve-Path "cay\windows\$exe").Path
+            $how.Arguments = '--build'
+            $how.UseShellExecute = $false
+            $how.RedirectStandardOutput = $true
+            $p = [System.Diagnostics.Process]::Start($how)
             if (-not $p.WaitForExit(30000)) { $p.Kill(); throw "$exe does not finish" }
-            '{0}: exit 0x{1:X}, build {2}' -f $exe, $p.ExitCode, (Get-Content out.txt)
+            '{0}: exit 0x{1:X}, build {2}' -f $exe, $p.ExitCode, $p.StandardOutput.ReadToEnd().Trim()
             if ($p.ExitCode -ne 0) { throw "$exe does not start" }
           }
 
