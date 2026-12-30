@@ -116,16 +116,9 @@ jobs:
 
   # Each program opens a real file on the system it is for before anyone can download it.
   office_start:
-    name: Start the Office plugin (${{ matrix.system }})
+    name: Start the Office plugin (windows-x64)
     needs: office
-    strategy:
-      matrix:
-        include:
-          - { system: windows-x64, os: windows-2025 }
-          - { system: mac-arm64, os: macos-15 }
-    runs-on: ${{ matrix.os }}
-    # GitHub sometimes has no Apple silicon machine to spare; like the app itself, that does not stop the release.
-    continue-on-error: ${{ matrix.system == 'mac-arm64' }}
+    runs-on: windows-2025
     timeout-minutes: 10
     defaults:
       run:
@@ -134,19 +127,32 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: office-${{ matrix.system }}
-      - run: |
-          unzip "office-${{ matrix.system }}.zip"
-          for end in docx pptx; do
-            ./x-agents-office $end < plugins/office/samples/a.$end > a.pdf
-            head -c 5 a.pdf | grep -q '%PDF-'
-          done
-          ./x-agents-office xlsx < plugins/office/samples/a.xlsx | grep -q 1500000
+          name: office-windows-x64
+      # The shell here has no unzip.
+      - run: 7z x office-windows-x64.zip
+      - run: bash scripts/try-office.sh ./x-agents-office.exe
+
+  # GitHub sometimes has no Apple silicon machine to spare and cancels this job. Like the app itself, the release goes on
+  # without it. A real failure stops the release.
+  office_start_mac:
+    name: Start the Office plugin (mac-arm64)
+    needs: office
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: office-mac-arm64
+      - run: unzip office-mac-arm64.zip
+      - run: bash scripts/try-office.sh ./x-agents-office
 
   office_release:
     name: Keep the Office plugin
-    needs: [xem, office, office_start]
-    if: ${{ always() && needs.office.result == 'success' && needs.office_start.result == 'success' }}
+    needs: [xem, office, office_start, office_start_mac]
+    if: >-
+      ${{ always() && needs.office.result == 'success' && needs.office_start.result == 'success'
+      && needs.office_start_mac.result != 'failure' }}
     runs-on: ubuntu-24.04
     env:
       GH_TOKEN: ${{ github.token }}
