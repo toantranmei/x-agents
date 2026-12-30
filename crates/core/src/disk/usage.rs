@@ -111,7 +111,7 @@ fn of_project(project: &Project, all: &[Project]) -> ProjectUse {
 
 fn of_folder(root: &Path, tree: Option<&str>, within: &[&Path]) -> Vec<Place> {
     let Ok(real) = os::real(root) else { return Vec::new() };
-    let scan = Scan::new(real.clone());
+    let scan = Scan::new(real.clone(), None);
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
     scan.run((cores / 2).clamp(2, 8));
     let found = scan.look(|nodes, _| {
@@ -457,6 +457,7 @@ mod tests {
             problem: None,
             setup: String::new(),
             folders: Vec::new(),
+            logins: Vec::new(),
         };
         // Giờ của một ngày sau, để phiên vừa ghi không bị coi là đang mở.
         let now = crate::status::now() + DAY;

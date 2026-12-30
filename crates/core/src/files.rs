@@ -12,7 +12,7 @@ pub const CHUNK: u64 = 8 * 1024 * 1024;
 
 /// Đổi mỗi khi nội dung file đổi.
 pub fn stamp(path: &Path) -> Result<(u64, u64), String> {
-    let meta = path.metadata().map_err(|e| t!("Could not read {}: {e}", path.display()))?;
+    let meta = path.metadata().map_err(|e| t!("Could not read {}: {}", path.display(), told(&e)))?;
     if meta.is_dir() {
         return Err(t!("{} is a folder", path.display()));
     }
@@ -21,7 +21,7 @@ pub fn stamp(path: &Path) -> Result<(u64, u64), String> {
 }
 
 pub fn read(path: &Path, from: u64, most: Option<u64>) -> Result<Vec<u8>, String> {
-    let fail = |e: std::io::Error| t!("Could not read {}: {e}", path.display());
+    let fail = |e: std::io::Error| t!("Could not read {}: {}", path.display(), told(&e));
     let mut file = std::fs::File::open(path).map_err(fail)?;
     file.seek(SeekFrom::Start(from)).map_err(fail)?;
     let mut out = Vec::new();
@@ -31,7 +31,7 @@ pub fn read(path: &Path, from: u64, most: Option<u64>) -> Result<Vec<u8>, String
 
 /// Báo lỗi khi `path` thật ra nằm ngoài `within`, ví dụ là một liên kết trỏ đi nơi khác.
 pub fn must_be_in(path: &Path, within: &Path) -> Result<(), String> {
-    let real = |p: &Path| p.canonicalize().map_err(|e| t!("Could not read {}: {e}", path.display()));
+    let real = |p: &Path| p.canonicalize().map_err(|e| t!("Could not read {}: {}", path.display(), told(&e)));
     match real(path)?.starts_with(real(within)?) {
         true => Ok(()),
         false => Err(t!("{} is outside this project", path.display())),
@@ -268,7 +268,7 @@ pub fn list(place: &Path, dirs: &[String], unless: Option<u64>) -> Result<(Optio
         }
         let found = match std::fs::read_dir(place.join(path)) {
             Ok(found) => found,
-            Err(e) if path.is_empty() => return Err(t!("Could not open {}: {e}", place.display())),
+            Err(e) if path.is_empty() => return Err(t!("Could not open {}: {}", place.display(), told(&e))),
             Err(_) => continue,
         };
         let mut entries: Vec<Entry> = found
@@ -357,6 +357,16 @@ pub struct Folder {
     pub git: bool,
 }
 
+/// macOS chặn cả khi quyền của file vẫn cho: chỉ người dùng mở được, nên nói chỗ mở.
+fn told(e: &std::io::Error) -> String {
+    match e.raw_os_error() {
+        Some(1) if cfg!(target_os = "macos") => {
+            format!("{e}. {}", t!("macOS does not let X Agents in here, see Settings › Permissions"))
+        }
+        _ => e.to_string(),
+    }
+}
+
 /// `at` trống là thư mục nhà. Đường dẫn trống trong kết quả là danh sách ổ đĩa của Windows.
 pub fn folders(at: Option<&Path>) -> Result<(PathBuf, Option<PathBuf>, Vec<Folder>), String> {
     let here = match at {
@@ -369,7 +379,8 @@ pub fn folders(at: Option<&Path>) -> Result<(PathBuf, Option<PathBuf>, Vec<Folde
         Some(at) => at.to_owned(),
         None => crate::os::home().ok_or(t!("The user folder was not found"))?,
     };
-    let found = std::fs::read_dir(&here).map_err(|e| t!("Could not open {}: {e}", here.display()))?;
+    let found =
+        std::fs::read_dir(&here).map_err(|e| t!("Could not open {}: {}", here.display(), told(&e)))?;
     let mut all: Vec<Folder> = found
         .flatten()
         .filter(|e| !e.file_name().to_string_lossy().starts_with(['.', '$']))

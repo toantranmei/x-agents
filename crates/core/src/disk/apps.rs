@@ -32,6 +32,12 @@ pub struct App {
     /// Điều cần biết trước khi gỡ.
     #[serde(default)]
     pub note: Option<String>,
+    /// Trình gỡ của app sẽ hiện cửa sổ và hỏi trên màn hình máy đó.
+    #[serde(default)]
+    pub asks: bool,
+    /// Windows sẽ hỏi quyền quản trị, trừ khi chủ máy đã cho X Agents gỡ mà không hỏi.
+    #[serde(default)]
+    pub admin: bool,
 }
 
 impl App {
@@ -161,7 +167,7 @@ mod mac {
         all
     }
 
-    fn bundles(roots: &[PathBuf]) -> Vec<PathBuf> {
+    pub fn bundles(roots: &[PathBuf]) -> Vec<PathBuf> {
         let is_app = |p: &Path| p.extension().is_some_and(|e| e == "app");
         let mut out = Vec::new();
         for root in roots {
@@ -184,7 +190,7 @@ mod mac {
             .into_iter()
             .filter_map(|p| Some((about(&p)?, p)))
             // Safari là một phần của macOS dù nằm trong Applications.
-            .filter(|(a, _)| a.id != "com.apple.Safari" && a.name != "x-agents")
+            .filter(|(a, _)| a.id != "com.apple.Safari" && !crate::disk::is_us(&a.name))
             .collect();
         let owner = |entry: &str, by_name: bool| -> Option<usize> {
             let (key, shared) = key(entry);
@@ -246,6 +252,8 @@ mod mac {
                 open: false,
                 pieces,
                 note: None,
+                asks: false,
+                admin: false,
             });
         }
         for (token, path) in lost {
@@ -259,6 +267,8 @@ mod mac {
                 open: false,
                 pieces: vec![Piece { bytes: size(&path).0, path, admin: false }],
                 note: Some(t!("Homebrew still thinks this app is installed").into()),
+                asks: false,
+                admin: false,
             });
         }
         for (id, paths) in stray {
@@ -278,6 +288,8 @@ mod mac {
                 open: false,
                 pieces,
                 note: None,
+                asks: false,
+                admin: false,
             });
         }
         out
@@ -392,14 +404,16 @@ pub fn all(home: &std::path::Path, _: u64) -> Vec<App> {
                 }
             }
         }
-        if out.iter().any(|a| a.name == one.name && a.version == one.version)
-            || one.name.starts_with("x-agents")
+        if out.iter().any(|a| a.name == one.name && a.version == one.version) || crate::disk::is_us(&one.name)
         {
             continue;
         }
         // Không rõ nằm đâu thì vẫn cần một tên riêng, để chọn app này không kéo theo app khác.
+        let asks = !os::uninstall::is_silent(&one);
+        let admin = !asks && os::uninstall::needs_admin(&one.key);
         let path = one.icon.or(one.folder).map(|p| os::slashed(&p));
         let path = path.unwrap_or_else(|| PathBuf::from(format!("/x-agents:app-{}", one.key)));
+        let steam = one.key.contains("Steam App ");
         out.push(App {
             id: one.key,
             name: one.name,
@@ -409,11 +423,16 @@ pub fn all(home: &std::path::Path, _: u64) -> Vec<App> {
             used: 0,
             open: false,
             pieces,
-            note: None,
+            note: steam.then(|| {
+                t!("Steam closes and reopens; the whole game folder goes, with any mods or saves kept in it")
+                    .into()
+            }),
+            asks,
+            admin,
         });
     }
     for one in os::store::list().unwrap_or_default() {
-        if one.name.starts_with("x-agents") {
+        if crate::disk::is_us(&one.name) {
             continue;
         }
         let data = os::slashed(&home.join("AppData/Local/Packages").join(&one.family));
@@ -437,6 +456,8 @@ pub fn all(home: &std::path::Path, _: u64) -> Vec<App> {
              without the Trash")
                 .into(),
             ),
+            asks: false,
+            admin: false,
         });
     }
     finish(out)

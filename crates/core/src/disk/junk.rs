@@ -294,7 +294,7 @@ pub fn holder<'a>(path: &Path, apps: &'a [Open]) -> Option<&'a Open> {
 }
 
 /// Vài app cất thứ đáng tiếc ngay trong kho tạm. Không chọn sẵn, và nói rõ sẽ mất gì.
-fn precious(path: &Path) -> Option<&'static str> {
+pub fn precious(path: &Path) -> Option<&'static str> {
     fn list() -> Vec<(&'static [&'static str], &'static str)> {
         vec![
             (
@@ -405,7 +405,7 @@ fn system(tree: &Tree) -> Vec<Junk> {
 }
 
 /// "com.spotify.client" thì khó đọc: lấy phần giữa.
-fn app_name(id: &str) -> String {
+pub fn app_name(id: &str) -> String {
     let parts: Vec<&str> = id.split('.').collect();
     let known = ["com", "org", "net", "io", "dev", "app", "us", "co", "me", "ai", "md"];
     let name = match parts[..] {
@@ -582,7 +582,7 @@ pub fn measure(path: &Path) -> (u64, u64) {
     if !meta.is_dir() {
         return (os::weigh_file(&meta), git::touched(&meta));
     }
-    let one = scan::Scan::new(path.to_owned());
+    let one = scan::Scan::new(path.to_owned(), None);
     one.run(2);
     one.look(|nodes, _| (nodes[0].bytes, nodes[0].touched)).unwrap_or_default()
 }
@@ -620,7 +620,7 @@ mod tests {
         ] {
             put(rel);
         }
-        let scan = scan::Scan::new(home.clone());
+        let scan = scan::Scan::new(home.clone(), None);
         assert!(scan.run(2));
         let look = |later: u64| {
             scan.look(|nodes, _| find(nodes, &home, &home, &[], crate::status::now() + later)).unwrap()

@@ -389,6 +389,10 @@ pub enum Request {
     },
     /// Đã nhận một hình: cho gửi hình tiếp.
     WebSeen,
+    /// Đã vẽ con trỏ của agent ở lần trỏ thứ `n`.
+    WebSaw {
+        n: u64,
+    },
     WebInput {
         input: web::Input,
         #[serde(default)]
@@ -450,6 +454,22 @@ pub enum Request {
         project: String,
         setup: String,
     },
+    /// Mọi tài khoản GitHub, GitLab trên máy. Chậm: phải hỏi `gh` và `glab`.
+    LoginsFind,
+    LoginDo {
+        login: crate::forges::Login,
+        deed: crate::forges::Deed,
+    },
+    /// Dự án dùng tài khoản nào. Trống là tài khoản chung của máy.
+    ProjectLogin {
+        project: String,
+        forge: crate::forges::Forge,
+        login: Option<crate::forges::Login>,
+    },
+    /// Dự án nối với kho nào, bằng cách nào.
+    ProjectTie {
+        project: String,
+    },
     /// Cho dự án thấy thêm một thư mục nằm ngoài nó. Chỉ là lời nhắc đường, không chép và không tạo gì.
     ProjectLink {
         project: String,
@@ -494,6 +514,10 @@ pub enum Request {
     DiskScan {
         root: Option<PathBuf>,
     },
+    /// Xem lại những chỗ đã đổi từ lần quét trước, số cũ vẫn hiện trong lúc đó.
+    DiskRefresh,
+    /// App và dự án của lần tính trước, trả lời ngay.
+    DiskLast,
     /// Tiến độ, hoặc nội dung của một thư mục khi đã quét xong.
     DiskLook {
         path: Option<PathBuf>,
@@ -519,6 +543,9 @@ pub enum Request {
     Usage,
     /// Hỏi thẳng Codex hạn mức và số lượt nạp lại của một tài khoản. `own`: lệnh Codex đặt trong Cài đặt.
     UsageAsk {
+        /// `claude`; trống là Codex, như bản cũ vẫn hỏi.
+        #[serde(default)]
+        kind: String,
         home: Option<PathBuf>,
         own: String,
     },
@@ -530,6 +557,20 @@ pub enum Request {
     },
     /// Giữ máy không ngủ khi agent đang làm.
     AwakeSet {
+        on: bool,
+    },
+    /// Chương trình cần tới đã có trên máy đó chưa, và cài bằng gì.
+    ToolsFind,
+    /// Mọi việc của bot. `from`: terminal hay cuộc chat đã gõ lệnh này; không có là app của chủ.
+    Bot {
+        act: Box<crate::bots::Act>,
+        #[serde(default)]
+        from: Option<TermId>,
+    },
+    /// Agent nào đã được cài hướng dẫn dùng lệnh `x-agents`.
+    GuidesGet,
+    GuideSet {
+        kind: crate::agents::Kind,
         on: bool,
     },
     /// Lịch tự dọn ổ đĩa của máy đó.
@@ -588,6 +629,8 @@ impl Request {
                 | Ports { .. }
                 | ProjectList
                 | AgentsFind
+                | GuidesGet
+                | ToolsFind
                 | Folders { .. }
                 | BranchList { .. }
                 | WorktreeCheck { .. }
@@ -639,11 +682,29 @@ pub enum Reply {
     DiskFinds {
         finds: Finds,
     },
+    DiskLast {
+        kept: crate::disk::Kept,
+    },
     DiskProjects {
         projects: Vec<ProjectUse>,
     },
     DiskApps {
         apps: Vec<App>,
+    },
+    Bot {
+        said: crate::bots::Said,
+    },
+    Tools {
+        tools: Vec<crate::tools::Tool>,
+    },
+    Logins {
+        desks: Vec<crate::forges::Desk>,
+    },
+    Tie {
+        tie: crate::forges::Tie,
+    },
+    Guides {
+        guides: Vec<crate::guide::Guide>,
     },
     Tidy {
         tidy: Tidy,
@@ -799,6 +860,8 @@ pub enum Event {
         changes: Vec<crate::chat::Change>,
     },
     ProjectsChanged,
+    /// Sổ bot vừa đổi; app hỏi lại khi rảnh.
+    BotsChanged,
     /// Kho đang tải về `into` tới đâu.
     Cloning {
         into: PathBuf,
@@ -822,7 +885,7 @@ impl Event {
             | TermCopy { term, .. }
             | TermPictures { term, .. }
             | Chat { term, .. } => Some(*term),
-            ProjectsChanged | Cloning { .. } | WebChanged { .. } => None,
+            ProjectsChanged | BotsChanged | Cloning { .. } | WebChanged { .. } => None,
         }
     }
 }
@@ -845,6 +908,9 @@ pub struct TermInfo {
     /// Còn từ trước khi máy tắt, chưa chạy lại: xem tới thì nó mới chạy.
     #[serde(default)]
     pub resting: bool,
+    /// Cuộc chat này là của bot hay của người làm nào.
+    #[serde(default)]
+    pub role: Option<crate::bots::Role>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -862,6 +928,9 @@ pub struct Project {
     /// Thư mục ngoài dự án mà agent và cây thư mục cũng thấy.
     #[serde(default)]
     pub folders: Vec<PathBuf>,
+    /// Tài khoản GitHub, GitLab riêng của dự án. Trống là dùng tài khoản chung của máy.
+    #[serde(default)]
+    pub logins: Vec<crate::forges::Login>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1012,6 +1081,7 @@ mod tests {
             problem: None,
             setup: String::new(),
             folders: Vec::new(),
+            logins: Vec::new(),
         };
         let all = [project("/a", true, vec![tree("/a"), tree("/a/wt/x")]), project("/notes", false, vec![])];
         let place = |dir: &str| place_of(&all, Path::new(dir)).map(|p| p.to_str().unwrap());

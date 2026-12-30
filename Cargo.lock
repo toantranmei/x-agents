@@ -4277,7 +4277,7 @@ dependencies = [
 
 [[package]]
 name = "may-nha"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "openh264",
  "png 0.18.1",
@@ -9682,7 +9682,7 @@ dependencies = [
 
 [[package]]
 name = "x-agents-app"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "alacritty_terminal",
  "async-channel",
@@ -9743,10 +9743,11 @@ dependencies = [
 
 [[package]]
 name = "x-agents-cli"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "base64 0.22.1",
  "libc",
+ "serde",
  "serde_json",
  "windows-sys 0.61.2",
  "x-agents-core",
@@ -9758,10 +9759,11 @@ dependencies = [
 
 [[package]]
 name = "x-agents-core"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "alacritty_terminal",
  "base64 0.22.1",
+ "chrono",
  "flate2",
  "image",
  "libc",
@@ -9782,7 +9784,7 @@ dependencies = [
 
 [[package]]
 name = "x-agents-lang"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "serde_json",
  "x-agents-lang-macros",
@@ -9790,7 +9792,7 @@ dependencies = [
 
 [[package]]
 name = "x-agents-lang-macros"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -9800,7 +9802,7 @@ dependencies = [
 
 [[package]]
 name = "x-agents-link"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "quinn",
  "rcgen",
@@ -9813,7 +9815,7 @@ dependencies = [
 
 [[package]]
 name = "x-agents-meet"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "bytes",
  "iroh",
@@ -9830,7 +9832,7 @@ dependencies = [
 
 [[package]]
 name = "x-agents-pty"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "libc",
  "serde",
@@ -9838,7 +9840,7 @@ dependencies = [
 
 [[package]]
 name = "x-agents-setup"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "windows-sys 0.61.2",
  "x-agents-lang",
@@ -9847,7 +9849,7 @@ dependencies = [
 
 [[package]]
 name = "x-agents-update"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "bidiff",
  "bipatch",
@@ -9867,7 +9869,7 @@ dependencies = [
 
 [[package]]
 name = "x-agents-view"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "avif-decode",
  "base64 0.22.1",

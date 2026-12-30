@@ -1,6 +1,6 @@
 //! Bảng hạn mức mở từ thanh dưới.
 
-use crate::launcher::ago;
+use crate::launcher::since;
 use crate::root::quota::{QuotaPanel, span};
 use crate::root::*;
 use crate::ui::atoms::*;
@@ -23,7 +23,28 @@ impl Root {
         all.sort_by_key(|a| !using(a));
         let cards =
             all.iter().enumerate().map(|(i, account)| self.quota_card(i, account, using(account), panel, cx));
-        let cards: Vec<_> = cards.collect();
+        let mut cards: Vec<_> = cards.collect();
+        // Tài khoản chưa có số vẫn phải có mặt, kèm lý do.
+        for (kind, home) in self.quota_accounts(machine) {
+            if all.iter().any(|a| a.kind == kind.name() && a.home == home) {
+                continue;
+            }
+            let why = panel.notes.get(&(kind.name().to_owned(), home.clone())).cloned();
+            let why = why.unwrap_or_else(|| {
+                if panel.busy > 0 { t!("asking…").into() } else { t!("No figures yet").into() }
+            });
+            let blank = Account { kind: kind.name().into(), home, windows: Vec::new(), at: 0, refills: None };
+            let here = using(&blank);
+            let first = cards.is_empty();
+            let card = div()
+                .flex_none()
+                .p_3()
+                .when(!first, |d| d.border_t_1().border_color(tokens::soft_line()))
+                .child(self.quota_head(&blank, machine, here, None))
+                .child(note(why).text_xs());
+            // Đang dùng mà chưa có số thì càng phải thấy ngay.
+            if here { cards.insert(0, card) } else { cards.push(card) }
+        }
         let away = |this: &mut Root, _: &MouseDownEvent, w: &mut Window, cx: &mut Context<Root>| {
             this.close_quota(w, cx)
         };
@@ -48,11 +69,11 @@ impl Root {
                         .border_b_1()
                         .border_color(tokens::soft_line())
                         .child(strong(t!("Usage limits")).flex_1())
-                        .when(panel.busy, |d| d.child(note(t!("asking Codex…")).text_xs().pr_1()))
+                        .when(panel.busy > 0, |d| d.child(note(t!("asking…")).text_xs().pr_1()))
                         .child(icon_button("hoi-han-muc", icon::RELOAD, t!("Ask again")).on_click(
                             cx.listener(move |this, _, w, cx| {
                                 this.ask_usage(machine, w, cx);
-                                this.ask_codex(machine, true, w, cx);
+                                this.ask_quotas(machine, true, w, cx);
                             }),
                         )),
                 )
@@ -70,6 +91,22 @@ impl Root {
         )
     }
 
+    fn quota_head(&self, account: &Account, machine: u16, here: bool, old: Option<String>) -> Div {
+        let kind = x_agents_core::agents::KINDS.into_iter().find(|k| k.name() == account.kind);
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .children(kind.map(|k| agent_mark(k, 14.)))
+            .child(strong(self.account_name(machine, account)).min_w_0().truncate())
+            .when(here, |d| {
+                let tag = div().px_1p5().rounded(tokens::radius_small()).bg(tokens::chosen()).text_xs();
+                d.child(tag.child(t!("in use")))
+            })
+            .child(div().flex_1())
+            .children(old.map(|old| note(old).text_xs()))
+    }
+
     fn quota_card(
         &self,
         i: usize,
@@ -81,21 +118,9 @@ impl Root {
         let time = now();
         let spans: Vec<_> = account.windows.iter().map(|w| span(w, time)).collect();
         let low = spans.iter().any(|s| s.used >= 0.9);
-        let kind = x_agents_core::agents::KINDS.into_iter().find(|k| k.name() == account.kind);
         let armed = panel.arming.as_ref().is_some_and(|(k, h)| *k == account.kind && *h == account.home);
-        let old = t!("figures from {} ago", ago(account.at)).replace(t!("just now"), t!("just now"));
-        let head = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .children(kind.map(|k| agent_mark(k, 14.)))
-            .child(strong(self.account_name(panel.machine, account)).min_w_0().truncate())
-            .when(here, |d| {
-                let tag = div().px_1p5().rounded(tokens::radius_small()).bg(tokens::chosen()).text_xs();
-                d.child(tag.child(t!("in use")))
-            })
-            .child(div().flex_1())
-            .child(note(old).text_xs());
+        let old = t!("figures from {}", since(account.at));
+        let head = self.quota_head(account, panel.machine, here, Some(old));
         div()
             .flex_none()
             .p_3()

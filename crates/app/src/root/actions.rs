@@ -78,9 +78,34 @@ impl Root {
         self.ask(Request::TermBusy { term }, window, cx, move |this, result, window, cx| match result {
             Ok(Reply::Busy { program: Some(program) }) => {
                 this.show_dialog(Kind::CloseTerminal { term, program }, window, cx);
+                let shown = this.layout.current().is_some_and(|p| p.shown().contains(&term));
+                let over = this.views.get(&term).filter(|_| shown).map(|(v, _)| v.read(cx).bounds());
+                if let Some(dialog) = &mut this.dialog {
+                    dialog.over = over.filter(|b| b.size.width > gpui::px(1.));
+                }
             }
             _ => this.send(Request::TermClose { term }),
         });
+    }
+
+    /// Đóng hết tab của một thư mục ngoài dự án: hết tab thì thư mục tự rời cột trái.
+    pub(crate) fn close_place(&mut self, place: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let terms: Vec<TermId> = self.layout.terms_at(place).collect();
+        let working = |t: &&TermId| {
+            matches!(self.attention(**t), Some(News::Running | News::Waiting | News::Monitoring))
+        };
+        let busy = terms.iter().filter(working).count();
+        self.show_dialog(Kind::ClosePlace { name: folder_name(place), terms, busy }, window, cx);
+    }
+
+    pub(crate) fn close_now(&mut self, terms: Vec<TermId>, window: &mut Window, cx: &mut Context<Self>) {
+        for term in terms {
+            if self.layout.extras.contains_key(&term) {
+                self.close(term, window, cx);
+            } else {
+                self.send(Request::TermClose { term });
+            }
+        }
     }
 
     pub(crate) fn reload_projects(&mut self, machine: u16, window: &mut Window, cx: &mut Context<Self>) {

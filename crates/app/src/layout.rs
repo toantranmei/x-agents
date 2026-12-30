@@ -35,6 +35,15 @@ pub enum Extra {
     History {
         file: Option<String>,
     },
+    /// Mọi bot của một máy.
+    Bots,
+    Bot {
+        bot: u32,
+    },
+    /// Nhóm bot.
+    Room {
+        room: u32,
+    },
 }
 
 /// Trang chạy trên máy này mà máy này chưa có plugin: xem Chrome ở đây.
@@ -678,7 +687,11 @@ pub struct Layout {
     /// Cửa sổ này đang xem phần tách nào; trống là xem cả chỗ làm việc.
     #[serde(skip)]
     pub own: Option<u64>,
+    /// Cỡ chữ của terminal, không đi theo mức phóng của app.
     pub font_size: f32,
+    /// Mức phóng của phần để đọc: file, chat, thay đổi. Bản cũ chưa có, đọc lên là 0.
+    #[serde(default)]
+    pub reading: f32,
     /// Phông chữ của terminal và mã; trống là phông của máy.
     #[serde(default)]
     pub font: String,
@@ -743,6 +756,7 @@ impl Default for Layout {
             apart: BTreeMap::new(),
             own: None,
             font_size: FONT,
+            reading: 1.,
             font: String::new(),
             sized: true,
             sidebar: true,
@@ -781,6 +795,12 @@ impl Layout {
             layout.font_size = FONT;
         }
         layout.sized = true;
+        if layout.reading <= 0. {
+            // Trước đây một con số lo cả ba chỗ: tách ra mà nhìn vẫn như cũ.
+            layout.reading = layout.font_size / FONT;
+            layout.font_size *= layout.scale;
+        }
+        layout.set_reading(layout.reading);
         layout.set_font_size(layout.font_size);
         layout.set_scale(layout.scale);
         layout.set_side_width(layout.side_width);
@@ -801,6 +821,10 @@ impl Layout {
 
     pub fn set_font_size(&mut self, size: f32) {
         self.font_size = if size.is_finite() { size.clamp(8., 32.) } else { FONT };
+    }
+
+    pub fn set_reading(&mut self, reading: f32) {
+        self.reading = if reading.is_finite() { (reading.clamp(0.6, 2.5) * 10.).round() / 10. } else { 1. };
     }
 
     /// Làm tròn tới 10% để bấm lên rồi bấm xuống về đúng cỡ cũ.
@@ -1101,7 +1125,13 @@ impl Layout {
 
     /// Khớp lại với những terminal daemon đang giữ: bỏ cái đã mất, thêm cái mở từ nơi khác.
     /// Terminal mới thêm không cướp tab đang xem.
-    pub fn reconcile(&mut self, mut terms: BTreeMap<TermId, PathBuf>, away: impl Fn(TermId) -> bool) {
+    /// `quiet`: có thật nhưng chỉ thành tab khi được mở, như từng lần chạy của bot.
+    pub fn reconcile(
+        &mut self,
+        mut terms: BTreeMap<TermId, PathBuf>,
+        away: impl Fn(TermId) -> bool,
+        quiet: impl Fn(TermId) -> bool,
+    ) {
         for (place, tabs) in self.everywhere() {
             terms
                 .extend(tabs.terms().filter(|&id| id & LOCAL == 0 && away(id)).map(|id| (id, place.clone())));
@@ -1112,7 +1142,7 @@ impl Layout {
         }
         self.sweep();
         let placed: BTreeSet<TermId> = self.everywhere().flat_map(|(_, p)| p.terms()).collect();
-        for (&id, path) in terms.iter().filter(|(id, _)| !placed.contains(id)) {
+        for (&id, path) in terms.iter().filter(|(id, _)| !placed.contains(id) && !quiet(**id)) {
             let place = self.places.entry(path.clone()).or_default();
             place.group_mut().tabs.push(Tab::of(id));
         }
@@ -1159,7 +1189,7 @@ mod tests {
         assert_eq!(l.own, None);
         // Terminal mất thì cả hai nơi đều bỏ nó.
         let left = [1, 2, 3].map(|id| (id, PathBuf::from("/a"))).into();
-        l.reconcile(left, |_| false);
+        l.reconcile(left, |_| false, |_| false);
         assert_eq!(l.terms_at(Path::new("/a")).collect::<Vec<_>>(), [1, 2, 3]);
         let file = std::env::temp_dir().join(format!("x-agents-bo-cuc-{}", std::process::id()));
         std::fs::write(&file, serde_json::to_vec(&l).unwrap()).unwrap();
@@ -1280,7 +1310,7 @@ mod tests {
         let mut l = sample();
         // 1 giờ là một terminal khác ở chỗ khác: daemon khởi động lại thì số đếm lại từ đầu.
         let now = [(1, "/b"), (2, "/a"), (3, "/a"), (9, "/a")].map(|(i, p)| (i, PathBuf::from(p)));
-        l.reconcile(now.into(), |_| false);
+        l.reconcile(now.into(), |_| false, |_| false);
         assert_eq!(l.places[Path::new("/a")].terms().collect::<Vec<_>>(), [2, 3, 9]);
         assert_eq!(l.current().unwrap().group().active, 0);
         assert_eq!(l.places[Path::new("/b")].terms().collect::<Vec<_>>(), [1]);
@@ -1322,7 +1352,7 @@ mod tests {
         let file = l.show_extra(a, Extra::File { path: "/a/x.md".into() });
         assert_ne!(file, id);
         assert_eq!(l.show_extra(a, Extra::Changes), id);
-        l.reconcile([(1, PathBuf::from("/a"))].into(), |_| false);
+        l.reconcile([(1, PathBuf::from("/a"))].into(), |_| false, |_| false);
         assert_eq!(l.places[a].terms().collect::<Vec<_>>(), [1, id, file]);
         assert!(l.drop_at(Carried::Tab(file), Spot::Strip { group: 0, at: 0 }));
         assert_eq!(l.places[a].terms().next(), Some(file));

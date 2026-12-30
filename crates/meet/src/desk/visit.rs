@@ -213,7 +213,7 @@ fn why(connection: &Connection) -> Option<End> {
             3 => End::Refused(String::from_utf8_lossy(&closed.reason).into_owned()),
             4 => End::Refused(t!("Another window just opened this machine's screen.").into()),
             5 => End::Refused(
-                t!("The other machine cannot share its screen yet. Update x-agents there.").into(),
+                t!("The other machine cannot share its screen yet. Update X Agents there.").into(),
             ),
             _ => End::Lost(t!("The other machine just disconnected.").into()),
         }),

@@ -1,8 +1,61 @@
 # Changelog
 
-Notable changes to x-agents. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org).
+Notable changes to X Agents. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
+
+## [0.1.9] - 2026-12-30
+
+### Added
+
+- **Bots**: agents with a name, a memory and a job, listed at the top left. Each has a main chat, a list of items, automations and settings, and runs on your own Claude, Codex or Cursor. When a bot needs a decision it asks with buttons; *Everything that needs you* (`Cmd+Shift+I`, `Ctrl+Shift+I`) shows the questions and permission requests of all bots in one place. 25 templates to start from. Nothing runs on a schedule until you turn it on.
+- **Workers**: a bot, a chat or a terminal agent hands a task to another agent with `x-agents worker start`, in its own worktree if needed, and gets the report back by itself. Tasks can wait for each other, and four run at a time unless you change it.
+- **Automations**: on a schedule, at a time, when something happens on GitHub (15 events, through your own `gh`), or when a program calls a local address. They ask an agent, run a plain command without one, or send you a message. A run is skipped when the last one is still going, or when your check command says there is nothing to do. Also for projects, without a bot: `x-agents auto`.
+- **Groups**: talk to several bots in one place. `@Name` asks one, and they can call each other in.
+- Write to a bot from Telegram, directly from this machine. Nobody else gets an answer until you allow them.
+- A bot can look around on a schedule and suggest what to do next, tidy its memory at night, and have MCP tools of its own. These are off until you turn them on.
+- When a bot's chat stops at the usage limit, it goes on by itself once the limit resets. Or at once, with another account or agent you list in the bot's settings: another account keeps the whole conversation, another agent gets a written handover. `x-agents bot move` does it by hand.
+- **Workers on another machine**: turn a machine on under *Other machines* in the bots overview, and bots can start workers there. They work in their own worktrees and report back, also while the window is closed or after the connection drops. A machine only takes tasks once you allow it.
+- Threads in groups: reply to one message without mixing it into the rest.
+- Bring a bot over from OpenClaw, Hermes or any folder with a `SOUL.md`. You see what comes over first, schedules arrive switched off, and files that look like they hold a key stay behind.
+- Use your own picture for a bot.
+- **Disk, large files by app**: every file over 50 MB says which app, game or project it belongs to, whether it is safe to delete, and the right way to remove it. Files that are part of an app or of the system are shown but cannot be ticked. They can also be grouped by type or by size.
+- **Disk remembers the last scan**: open it again and the figures are there at once, while X Agents looks only at what changed since. The lists of apps and projects are kept too.
+- **Accounts** (Settings › Accounts): every GitHub and GitLab account signed in on each machine. Add another, change the default, sign out, and choose the account of each project. Its terminals, chats, bots and git over https then use that account, while other projects keep theirs. `gh` and `glab` still hold the sign-ins; X Agents stores no token. Also `x-agents account`.
+- Settings › Agents shows the version of Git, GitHub CLI, GitLab CLI, Claude, Codex and Cursor, and updates the ones that have a newer release. It can install GitLab CLI too.
+- **Uninstall without a window on Windows**: the Disk page runs an app's uninstaller silently when it has a way to do that. Apps that insist on their own window are marked before you choose them. Apps installed for the whole machine still bring up the Windows permission prompt, unless you turn on *Do not ask for permission* on that machine (Settings › Remote machines, off by default). Steam games are removed without a question.
+- **Permissions** (Settings › Permissions, macOS): what X Agents may do, what each permission is for, and a button to the right page of System Settings. When macOS blocks a folder, the error says so.
+- **See the agent work in the browser**: while an agent drives a page, its edge glows and a pointer flies to what it clicks. The same pointer sits on the icon of its tab. If you are watching, the click waits for the pointer to land (a quarter of a second); if not, the agent is not slowed down. Works for pages on a paired machine too.
+- **Chat commands**: `/usage`, `/context`, `/status`, `/mcp` and `/help` open a panel above the message box: plan limits with the time left and the pace, cost and tokens per model, what fills the context and when it will be summarized, MCP servers and their state. They also work while the agent is busy.
+- `/model`, `/effort`, `/permissions`, `/plan`, `/clear`, `/resume`, `/rewind`, `/rename`, `/diff`, `/copy`, `/export`, `/memory`, `/login` and `/terminal` work in every chat. A command that only exists on the agent's own screen says so and opens it in a terminal, with the same account. A mistyped command suggests the right one instead of going to the agent.
+- **Files a turn changed** are listed at the end of the turn, with the lines added and removed. Choose a name to open the file at the first change, a row to see the diff in place, or *All changes*. File names on the agent's steps open the same way.
+- Pictures the agent reads show in the chat.
+- Folders under *Elsewhere* (open tabs outside your projects) have two buttons: add the folder to projects, or close everything in it.
+- Settings › Agents shows which programs are missing (Git, GitHub CLI, Claude, Codex, Cursor) and installs or signs in to them with the official command, in a terminal you can watch.
+- An Office plugin shows Word, Excel and PowerPoint files, on this machine or a paired one, without Office installed. Documents and slides open as pages you can zoom, search and copy from; workbooks open as tables, one tab per sheet. It is for reading: use *Open in the default app* to edit, and the view follows the file.
+- Find works in tables, ignoring case and accents.
+- Codex and Cursor can learn the `x-agents` command, so they open other agents, make worktrees and use the browser the right way. Settings › Agents shows the file for each and writes it only when you choose *Install*; it is kept up to date from then on, left alone if you change it, and removed with *Remove*. Also `x-agents guide install codex`. Claude already knew.
+- `.` stands for the project you are in: `x-agents wt new . fix/login`.
+
+### Changed
+
+- Chat no longer has a bar at the top. The model is only in the box you type in, where you choose it; next to the send button a ring shows how full the context is, and `…` holds usage, all changes, copy, start over and continue in terminal.
+- The app is called X Agents wherever its name is shown. The command, the files and the folders are still `x-agents`.
+- Agents are told when a worktree is worth making, and to use `x-agents wt new` for it.
+- Zooming works on what you are using: the terminal, a file or chat, a web page, a PDF or picture, or the whole app when none of them has the keyboard. *Zoom in the app* has its own shortcut, and terminal text no longer changes with it. Settings › Appearance has the three sizes.
+
+### Fixed
+
+- After choosing another model in a chat, the old name stayed on screen until the next answer.
+- Chat shows the pictures in an answer, from this machine or a paired one, instead of `[image: …]`. Choose a picture to open it. Pictures on the web are not loaded by themselves; choose the link to open one.
+- macOS: programs in a terminal that ask for the microphone, camera, calendars, contacts, Bluetooth or the local network get the macOS question. Before, macOS refused them or closed them at once.
+- Windows: uninstalling an app whose uninstall command has a quoted path followed by options failed.
+- Signing in from a chat uses the account of that chat instead of the default one.
+- Usage limits lists every Claude and Codex account you have a command for or an agent running on, including ones you start by typing the command. X Agents asks Claude itself for the figures, which uses none of your limit; an account without figures says why.
+- Apps being uninstalled stay ticked and dimmed until they are gone, and say what they wait for. On Windows the app's own uninstaller may ask a question on that machine: a button opens its screen. Closing the page or looking at another machine no longer loses track.
+- The icons and names in the left column line up.
+- A new worktree no longer gets copies of the worktrees inside the project, such as those Claude makes in `.claude/worktrees`, when `.worktreeinclude` names their folder. The copies shared their branch with the original.
+- Confirmation boxes open in the middle: of the terminal when closing one, of the window for everything else.
 
 ## [0.1.8] - 2026-12-29
 
@@ -150,7 +203,14 @@ First public release.
 - Browser plugin shared by you and your agents.
 - Signed automatic updates for Windows and macOS.
 
-[Unreleased]: https://github.com/toantranmei/x-agents/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/toantranmei/x-agents/compare/v0.1.9...HEAD
+[0.1.9]: https://github.com/toantranmei/x-agents/compare/v0.1.8...v0.1.9
+[0.1.8]: https://github.com/toantranmei/x-agents/compare/v0.1.7...v0.1.8
+[0.1.7]: https://github.com/toantranmei/x-agents/compare/v0.1.6...v0.1.7
+[0.1.6]: https://github.com/toantranmei/x-agents/compare/v0.1.5...v0.1.6
+[0.1.5]: https://github.com/toantranmei/x-agents/compare/v0.1.4...v0.1.5
+[0.1.4]: https://github.com/toantranmei/x-agents/compare/v0.1.3...v0.1.4
+[0.1.3]: https://github.com/toantranmei/x-agents/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/toantranmei/x-agents/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/toantranmei/x-agents/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/toantranmei/x-agents/releases/tag/v0.1.0

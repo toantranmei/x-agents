@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 pub const BROWSER: &str = "browser";
+pub const OFFICE: &str = "office";
 
 /// Một bản đã cài, ghi trong `plugins/<mã>.json`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

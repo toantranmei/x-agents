@@ -1,6 +1,7 @@
 //! Những vùng hoàn chỉnh của cửa sổ: biết dữ liệu, gắn thao tác vào molecule.
 
 mod book_view;
+pub mod bots;
 pub mod changes_pane;
 pub mod chat;
 mod clean;
@@ -26,10 +27,11 @@ mod status_bar;
 mod switcher;
 pub mod tab_menu;
 pub(crate) mod tab_strip;
-mod table_view;
+pub mod table_view;
 pub mod terminal;
 pub mod tree_pane;
 pub mod web_pane;
+mod web_pointer;
 mod welcome;
 pub mod window_frame;
 mod workspace;

@@ -4,6 +4,8 @@ use super::*;
 use crate::shortcuts;
 use crate::ui::organisms::settings::Section;
 use crate::ui::organisms::settings::{List, PairRow};
+use x_agents_core::agents::Kind as Agent;
+use x_agents_core::guide::Guide;
 use x_agents_lang::t;
 
 impl Root {
@@ -92,6 +94,14 @@ impl Root {
             home: home::Home::new(cx),
             error: None,
             awake: None,
+            guides: Vec::new(),
+            tools: Vec::new(),
+            logins: Vec::new(),
+            ties: HashMap::new(),
+            leaving: None,
+            login_error: None,
+            #[cfg(target_os = "macos")]
+            behind: None,
             recording: None,
             key_error: None,
             _changes: changes,
@@ -110,7 +120,77 @@ impl Root {
             }
             cx.notify();
         });
+        self.look_at_tools(window, cx);
+        self.look_at_logins(window, cx);
+        self.look_for_newest(cx);
+        #[cfg(target_os = "macos")]
+        self.look_behind(window, cx);
         cx.notify();
+    }
+
+    /// Máy nào đang nối thì hỏi: có những chương trình nào, và agent nào đã được dạy lệnh `x-agents`.
+    pub(crate) fn look_at_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for machine in self.hosts.iter().filter(|h| h.client().is_some()).map(|h| h.id).collect::<Vec<_>>() {
+            // Máy chạy bản cũ không hiểu câu hỏi: không hiện máy đó.
+            self.ask_on(machine, Request::GuidesGet, window, cx, move |this, result, _, cx| {
+                if let Ok(Reply::Guides { guides }) = result {
+                    this.keep_guides(machine, guides, cx);
+                }
+            });
+            self.ask_on(machine, Request::ToolsFind, window, cx, move |this, result, _, cx| {
+                if let (Some(page), Ok(Reply::Tools { tools })) = (&mut this.settings, result) {
+                    page.tools.retain(|(m, _)| *m != machine);
+                    page.tools.push((machine, tools));
+                    page.tools.sort_by_key(|(m, _)| *m);
+                    cx.notify();
+                }
+            });
+        }
+    }
+
+    /// Chạy lệnh cài hay đăng nhập trong một terminal của máy đó, để bạn thấy nó làm gì và trả lời nếu nó hỏi.
+    pub(crate) fn run_for_tool(
+        &mut self,
+        machine: u16,
+        name: String,
+        line: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let here = self.layout.selected.clone().filter(|p| machine_of_path(p) == machine);
+        let some =
+            || self.projects.iter().find(|p| machine_of_path(&p.path) == machine).map(|p| p.path.clone());
+        let Some(place) = here.or_else(some) else {
+            cx.write_to_clipboard(ClipboardItem::new_string(line));
+            return self.say(t!("Copied. Paste it into a terminal on that machine."), cx);
+        };
+        self.select(place, window, cx);
+        self.open_named(Slot::Tab, Some(line), Some(name), window, cx);
+    }
+
+    fn keep_guides(&mut self, machine: u16, guides: Vec<Guide>, cx: &mut Context<Self>) {
+        let Some(page) = &mut self.settings else { return };
+        page.guides.retain(|(m, _)| *m != machine);
+        page.guides.push((machine, guides));
+        page.guides.sort_by_key(|(m, _)| *m);
+        cx.notify();
+    }
+
+    pub(crate) fn set_guide(
+        &mut self,
+        machine: u16,
+        kind: Agent,
+        on: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ask_on(machine, Request::GuideSet { kind, on }, window, cx, move |this, result, _, cx| {
+            match result {
+                Ok(Reply::Guides { guides }) => this.keep_guides(machine, guides, cx),
+                Ok(_) => {}
+                Err(e) => this.say(e, cx),
+            }
+        });
     }
 
     pub(crate) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {

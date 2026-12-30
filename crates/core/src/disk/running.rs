@@ -34,7 +34,7 @@ pub fn list() -> Vec<Open> {
     let mut out: Vec<Open> = Vec::new();
     for (pid, exe) in os::programs() {
         let Some((path, name, mut known_as)) = describe(&exe) else { continue };
-        if name.to_lowercase().starts_with("x-agents") || name == "Xuong" || pid == std::process::id() {
+        if super::is_us(&name) || name == "Xuong" || pid == std::process::id() {
             continue;
         }
         if let Some(same) = out.iter_mut().find(|o| o.path == path) {

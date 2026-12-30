@@ -307,6 +307,7 @@ mod tests {
             missing: false,
         };
         let project = |id: &str, trees: Vec<Worktree>| Project {
+            logins: Default::default(),
             id: id.into(),
             name: id.into(),
             path: trees[0].path.clone(),

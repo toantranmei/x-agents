@@ -1,6 +1,6 @@
 # User guide
 
-The parts of x-agents you will use most. The [Vietnamese guide](vi/huong-dan.md) covers every detail.
+The parts of X Agents you will use most. The [Vietnamese guide](vi/huong-dan.md) covers every detail.
 
 ## Shortcuts
 
@@ -59,11 +59,33 @@ alias claude-work='CLAUDE_CONFIG_DIR=~/.claude-work claude'
 
 Codex uses `CODEX_HOME`. The agent asks you to sign in the first time.
 
-### Links and pictures
+### GitHub and GitLab accounts
+
+Settings › Accounts lists the accounts signed in on each machine, as `gh` and `glab` know them. Add another there, then choose which one each project uses. New terminals, chats and bots in that project, and git over https, use that account; other projects and the rest of the machine are not touched. If the chosen account is signed out, the project gets no account at all instead of quietly using a different one. A project that pushes over SSH still uses your SSH key for that part.
+
+From a terminal: `x-agents account`.
+
+### Chat commands
+
+Type `/` to see them. <kbd>Enter</kbd> runs the marked one, <kbd>Tab</kbd> only fills it in.
+
+| Command | What it does |
+|---|---|
+| `/usage` (`/cost`, `/stats`) | Plan limits, cost, tokens per model |
+| `/context` | What fills the context and how much is left |
+| `/status`, `/mcp`, `/help` | The session, MCP servers, every command |
+| `/model [name]`, `/effort [level]`, `/permissions`, `/plan [task]` | Change how the agent works |
+| `/clear` (`/new`), `/resume`, `/rewind`, `/rename <name>` | Start over, open an old chat, go back, name it |
+| `/diff`, `/copy`, `/export`, `/memory` | Changes, last answer, whole chat, the instructions file |
+| `/login`, `/terminal` | Sign in, continue in a terminal |
+
+Everything else the agent offers, such as `/compact` or your own commands, goes to the agent. Limits per model and the parts of the context come from Claude; Codex reports its limits and the total; Cursor reports neither.
+
+## Links and pictures
 
 Click a web address, a file path or a picture in a terminal to choose how to open it. ⌘ or Ctrl+click opens it right away; add Shift for the second choice. Change this in *Settings › Terminal*.
 
-Claude Code shows pictures by itself in x-agents. After updating from 0.1.4 or earlier, open a new terminal first: terminals that were already open cannot show them. Pictures are also shown for other programs that use Kitty, iTerm2 or Sixel graphics.
+Claude Code shows pictures by itself in X Agents. After updating from 0.1.4 or earlier, open a new terminal first: terminals that were already open cannot show them. Pictures are also shown for other programs that use Kitty, iTerm2 or Sixel graphics.
 
 ### Folders outside the project
 
@@ -71,7 +93,7 @@ Right-click a project and choose *Folders outside the project…*, or use the li
 
 ### New worktrees
 
-Files that Git ignores but a new worktree needs can be listed in `.worktreeinclude` at the project root, one path per line, no wildcards. Without that file, x-agents copies `.env*` from the root.
+Files that Git ignores but a new worktree needs can be listed in `.worktreeinclude` at the project root, one path per line, no wildcards. Without that file, X Agents copies `.env*` from the root.
 
 ## Another machine
 
@@ -92,6 +114,27 @@ Watching and controlling the whole screen works when the other machine runs Wind
 
 Projects from each machine have their own section in the sidebar. You can paste images, drop files and open `localhost` links as if the terminal were local.
 
+### Permissions on a Mac
+
+macOS counts whatever runs in a terminal of X Agents as X Agents. Settings › Permissions shows what is allowed and opens the right page of System Settings. Full Disk Access and Notifications are worth turning on; leave the others until a command asks.
+
+### Uninstalling apps on a Windows machine from elsewhere
+
+The Disk page removes apps silently when their uninstaller can. Apps marked *asks on that machine's screen* open their own window there. Apps installed for the whole machine need the Windows permission prompt, on that screen, unless you turn on *Do not ask for permission* in Settings › Remote machines on that machine. While it is on, any program running as you could have an app uninstalled, so it is off by default.
+
+## Bots
+
+The *Bots* section at the top of the sidebar lists them; `+` makes one. A bot is a chat that lasts: it has a home folder with its instructions (`SOUL.md`), its memory (`MEMORY.md`) and skills, and everything it does shows up in its tabs and on its *Overview* page.
+
+- **Items** are the things it tracks for you. One that needs you shows a question with buttons; your answer goes to the chat that asked.
+- **Automations** run while the machine is awake and X Agents runs in the background, also with the window closed. Turning one on uses your agent's limit each time, except for plain commands.
+- **Workers** are agents it starts for coding. They get their own worktree and report back.
+- **Another machine** can do the work: turn it on under *Other machines* in the bots overview, then `--machine <name>`. Branches and files stay on that machine.
+- **At the usage limit** it goes on with the accounts or agents you listed in its settings, or waits for the reset.
+- **Permission** in its settings decides what it may do without asking. By default it follows the agent's own configuration, so it asks as usual.
+
+From a terminal or an agent: `x-agents bot`, `x-agents worker` and `x-agents auto` print their commands.
+
 ## Browser
 
 Install it from *Plugins* at the top of the sidebar (about 125 MB). Agents use the same browser:
@@ -102,7 +145,7 @@ x-agents web notes       # read the notes you left on a page
 x-agents mcp             # MCP server, for agents without a shell
 ```
 
-To leave a note, choose the pointer button next to the address bar, click part of the page, write what you want and choose *Give to the agent*. The hand button takes control of a page an agent is using.
+To leave a note, choose the pointer button next to the address bar, click part of the page, write what you want and choose *Give to the agent*. While an agent drives a page, its edge glows and a pointer shows where it clicks. The hand button takes control of that page.
 
 ## Command line
 

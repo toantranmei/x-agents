@@ -118,6 +118,47 @@ pub fn summary(items: &[Item]) -> String {
     letters.next().map_or(text.clone(), |c| c.to_uppercase().chain(letters).collect())
 }
 
+/// Các mẩu của lượt kết thúc ở mẩu `end`, không kể chính nó.
+pub fn turn(items: &[Item], end: ItemId) -> &[Item] {
+    let upto = items.partition_point(|i| i.id < end);
+    let from = items[..upto].iter().rposition(|i| matches!(i.part, Part::End { .. })).map_or(0, |i| i + 1);
+    &items[from..upto]
+}
+
+/// Một file, và mọi thay đổi của nó trong lượt.
+#[derive(Debug, PartialEq)]
+pub struct Edited {
+    pub path: String,
+    pub diff: String,
+}
+
+/// Lượt này đã sửa những file nào, theo thứ tự sửa lần đầu.
+pub fn edited(items: &[Item], end: ItemId) -> Vec<Edited> {
+    let mut out: Vec<Edited> = Vec::new();
+    let mut add = |path: &str, diff: &str| match out.iter_mut().find(|e| e.path == path) {
+        Some(own) => own.diff += diff,
+        None => out.push(Edited { path: path.into(), diff: diff.into() }),
+    };
+    for item in turn(items, end) {
+        let Part::Tool(tool) = &item.part else { continue };
+        if tool.kind != Does::Edit || tool.state != Ran::Done || tool.diff.is_empty() {
+            continue;
+        }
+        let ended = if tool.diff.ends_with('\n') { tool.diff.clone() } else { format!("{}\n", tool.diff) };
+        // Codex sửa nhiều file trong một việc: mỗi file mở đầu bằng tên của nó.
+        match ended.strip_prefix("diff --git ") {
+            None => add(&tool.title, &ended),
+            Some(all) => {
+                for one in all.split("\ndiff --git ") {
+                    let (path, diff) = one.split_once('\n').unwrap_or((one, ""));
+                    add(path, &format!("{}\n", diff.trim_end_matches('\n')));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Lời của agent trong lượt kết thúc ở mẩu `end`.
 pub fn answer(items: &[Item], end: ItemId) -> String {
     let upto = items.partition_point(|i| i.id < end);
@@ -175,6 +216,18 @@ pub fn length(secs: u64) -> String {
     }
 }
 
+/// `claude-opus-5-6-20261001` thành `Opus 5.6`. Tên lạ thì để nguyên.
+pub fn model(id: &str) -> String {
+    let Some(rest) = id.strip_prefix("claude-") else { return id.to_owned() };
+    let mut parts = rest.split('-');
+    let name = parts.next().unwrap_or_default();
+    let numbers: Vec<_> = parts.take_while(|p| p.len() < 3 && p.parse::<u8>().is_ok()).collect();
+    if !name.starts_with(|c: char| c.is_ascii_alphabetic()) || numbers.is_empty() {
+        return id.to_owned();
+    }
+    format!("{}{} {}", name[..1].to_uppercase(), &name[1..], numbers.join("."))
+}
+
 /// "32k", "1.2M".
 pub fn short(n: u64) -> String {
     match n {
@@ -182,6 +235,46 @@ pub fn short(n: u64) -> String {
         1000..1_000_000 => format!("{}k", (n + 500) / 1000),
         _ => t!("{:.1}M", n as f64 / 1e6).replace('.', t!(".")),
     }
+}
+
+/// Tin do app gửi thay bot, người làm hay lịch, chứ không phải bạn gõ.
+#[derive(Debug, PartialEq)]
+pub struct Letter {
+    pub about: &'static str,
+    /// Tên của thứ được nhắc tới, nếu có.
+    pub name: String,
+    pub body: String,
+    /// Lời của chính bạn, gửi từ nơi khác.
+    pub own: bool,
+}
+
+pub fn letter(text: &str) -> Option<Letter> {
+    let (head, body) = text.strip_prefix("[X Agents: ")?.split_once(']')?;
+    let fence = |l: &str| l.len() >= 3 && (l.chars().all(|c| c == '<') || l.chars().all(|c| c == '>'));
+    let body: Vec<&str> = body.lines().filter(|l| !fence(l)).collect();
+    let quoted = head.split('"').nth(1).map(str::to_owned);
+    let after = |mark: &str| head.split_once(mark).map(|(_, rest)| rest.to_owned());
+    let starts = |word: &str| head.starts_with(word);
+    let (about, name) = match () {
+        () if starts("worker") && head.ends_with("asks") => (t!("A worker asks"), quoted),
+        () if starts("worker") => (t!("A worker reported"), quoted),
+        () if starts("your automation") => (t!("Automation started"), quoted),
+        () if starts("message from whoever") => (t!("More about the task"), None),
+        () if starts("message from") => (t!("Message"), after("message from ")),
+        () if starts("answer from") => (t!("Answer"), after("answer from ")),
+        () if starts("answer to") => (t!("Answer to your question"), None),
+        () if starts("your owner, from") => (t!("You"), after("from ")),
+        () if starts("your owner") => (t!("You"), quoted),
+        () if starts("item") => (t!("Reminder"), quoted),
+        () if head.contains("speaks to you in the group") => (t!("In the group"), after("the group ")),
+        () => ("X Agents", Some(head.to_owned())),
+    };
+    Some(Letter {
+        about,
+        name: name.unwrap_or_default(),
+        body: body.join("\n").trim().to_owned(),
+        own: starts("your owner"),
+    })
 }
 
 #[cfg(test)]
@@ -210,6 +303,43 @@ mod tests {
             [Row::Fold { first: 0, last: 2 }, Row::One(3), Row::One(4), Row::One(5)]
         );
         assert_eq!(rows(&all, &HashSet::from([0]), false).len(), 7);
+    }
+
+    #[test]
+    fn names_a_model_the_way_people_do() {
+        assert_eq!(model("claude-opus-5-6"), "Opus 5.6");
+        assert_eq!(model("claude-haiku-5-5-20261001"), "Haiku 5.5");
+        assert_eq!(model("claude-3-7-sonnet"), "claude-3-7-sonnet");
+        assert_eq!(model("gpt-6.2"), "gpt-6.2");
+    }
+
+    #[test]
+    fn gathers_every_file_a_turn_changed() {
+        let edit = |id, title: &str, diff: &str, state| {
+            let (title, diff) = (title.into(), diff.into());
+            item(id, Part::Tool(Box::new(Tool { kind: Does::Edit, state, title, diff, ..Tool::default() })))
+        };
+        let end = |id| item(id, Part::End { secs: 1, tokens: 0, cost: 0., stopped: false });
+        let all = [
+            edit(0, "cũ.rs", "@@ -1 +1 @@\n+x", Ran::Done),
+            end(1),
+            edit(2, "a.rs", "@@ -1 +1 @@\n+x", Ran::Done),
+            edit(
+                3,
+                "b.rs, c.rs",
+                "diff --git b.rs\n@@ -1 +1 @@\n-y\ndiff --git c.rs\n@@ -1 +1 @@\n+z\n",
+                Ran::Done,
+            ),
+            edit(4, "a.rs", "@@ -9 +9 @@\n+t\n", Ran::Done),
+            edit(5, "d.rs", "@@ -1 +1 @@\n+x", Ran::Failed),
+            end(6),
+        ];
+        let got = edited(&all, 6);
+        let names: Vec<_> = got.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(names, ["a.rs", "b.rs", "c.rs"]);
+        assert_eq!(got[0].diff, "@@ -1 +1 @@\n+x\n@@ -9 +9 @@\n+t\n");
+        assert_eq!(got[1].diff, "@@ -1 +1 @@\n-y\n");
+        assert_eq!(edited(&all, 1).len(), 1);
     }
 
     #[test]
@@ -245,5 +375,18 @@ mod tests {
     fn numbers_for_people() {
         assert_eq!([length(45), length(185), length(3720)], ["45 s", "3 min 5 s", "1 h 2 min"]);
         assert_eq!([short(900), short(32_100), short(1_200_000)], ["900", "32k", "1.2M"]);
+    }
+
+    #[test]
+    fn letters_from_the_app_are_not_your_words() {
+        assert_eq!(letter("chào"), None);
+        let one =
+            letter("[X Agents: worker 9 \"sửa CI\" done, item 6]\n<<<<\nxong >>> rồi\n>>>>\nDecide").unwrap();
+        assert_eq!(
+            (one.name.as_str(), one.body.as_str(), one.own),
+            ("sửa CI", "xong >>> rồi\nDecide", false)
+        );
+        let mine = letter("[X Agents: your owner, from Telegram]\nmấy giờ").unwrap();
+        assert_eq!((mine.name.as_str(), mine.body.as_str(), mine.own), ("Telegram", "mấy giờ", true));
     }
 }

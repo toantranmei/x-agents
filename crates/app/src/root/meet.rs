@@ -18,7 +18,7 @@ pub(crate) struct Meet {
 
 impl Meet {
     pub fn load(paths: &Paths) -> Self {
-        Self { peers: book(paths).peers(), busy: false, error: None, step: None, results: HashMap::new() }
+        Self { peers: book(paths).guests(), busy: false, error: None, step: None, results: HashMap::new() }
     }
 }
 
@@ -45,7 +45,7 @@ impl Root {
                 match result {
                     Ok(peer) => {
                         input.update(cx, |i, cx| i.set("", cx));
-                        this.meet.peers = book_of(this).peers();
+                        this.meet.peers = book_of(this).guests();
                         this.paired_changed(window, cx);
                         // Ghép xong thì biết luôn đường nối tốt tới đâu, khỏi phải bấm thêm.
                         this.meet_measure(peer, window, cx);
@@ -90,6 +90,12 @@ impl Root {
         .detach();
     }
 
+    /// Màn hình của một máy đang nối, nếu máy đó cho điều khiển.
+    pub(crate) fn desk_of(&self, machine: u16) -> Option<Peer> {
+        let key = self.host(machine)?.remote.as_ref()?.key()?.to_owned();
+        self.meet.peers.iter().find(|p| p.desk && p.id == key).cloned()
+    }
+
     /// Mở màn hình của máy đó trong cửa sổ riêng.
     pub(crate) fn meet_look(&mut self, peer: Peer, cx: &mut Context<Self>) {
         let paths = self.paths.clone();
@@ -105,7 +111,7 @@ impl Root {
         }
         self.meet.results.remove(id);
         crate::desk::choice::change(cx, |c| c.forget(id));
-        self.meet.peers = book_of(self).peers();
+        self.meet.peers = book_of(self).guests();
         self.paired_changed(window, cx);
         cx.notify();
     }

@@ -35,6 +35,7 @@ use x_agents_lang::t;
 mod actions;
 mod attention;
 pub(crate) mod begin;
+pub(crate) mod bots;
 pub(crate) mod carry;
 pub(crate) mod chat;
 pub(crate) mod clean;
@@ -48,6 +49,7 @@ pub(crate) mod jump;
 mod layout;
 mod links;
 pub(crate) mod loads;
+mod logins;
 mod lost;
 mod machines;
 pub(crate) mod meet;
@@ -126,6 +128,7 @@ actions!(
         Jump,
         ToggleTree,
         CleanUp,
+        ShowBots,
         ClearTerminal,
         SelectAll,
         ToggleItem,
@@ -296,6 +299,8 @@ pub struct Root {
     pub(crate) quick: Vec<Quick>,
     pub(crate) extras: HashMap<TermId, (extras::ExtraView, Vec<Subscription>)>,
     pub(crate) jump: Option<jump::Palette>,
+    /// Bot của từng máy.
+    pub(crate) bots: HashMap<u16, bots::Known>,
     pub(crate) clean: Option<clean::CleanPage>,
     /// Trình duyệt của từng máy.
     pub(crate) webs: HashMap<u16, x_agents_core::web::WebState>,
@@ -303,10 +308,15 @@ pub struct Root {
     /// Chỗ trống của ổ ở từng máy.
     pub(crate) volumes: HashMap<u16, x_agents_core::disk::Volume>,
     volume_watch: HashMap<u16, Task<()>>,
+    /// Đang gỡ hay xoá gì ở từng máy. Nằm ngoài trang Ổ đĩa, để đóng trang rồi mở lại vẫn thấy.
+    leaving: HashMap<u16, disk::Leaving>,
+    pub(crate) newest: logins::Newest,
     pub(crate) tree: Option<side::Tree>,
     pub(crate) meet: meet::Meet,
     /// Hạn mức agent của từng máy.
     pub(crate) usage: HashMap<u16, Vec<x_agents_core::usage::Account>>,
+    /// Lần gần nhất hỏi thẳng Claude về một tài khoản.
+    pub(crate) quota_asked: HashMap<(u16, Option<PathBuf>), u64>,
     pub(crate) quota_panel: Option<quota::QuotaPanel>,
     /// Agent đang được xem đủ mọi agent con ở cột trái.
     pub(crate) unfolded: HashSet<TermId>,
@@ -420,13 +430,17 @@ impl Root {
             quick,
             extras: HashMap::new(),
             jump: None,
+            bots: HashMap::new(),
             clean: None,
             plugins: None,
             webs: HashMap::new(),
             volumes: HashMap::new(),
             volume_watch: HashMap::new(),
+            leaving: HashMap::new(),
+            newest: logins::Newest::default(),
             tree: None,
             usage: HashMap::new(),
+            quota_asked: HashMap::new(),
             quota_panel: None,
             unfolded: HashSet::new(),
             found: HashMap::new(),
@@ -525,6 +539,7 @@ impl Root {
                     }
                 }
                 Event::WebChanged { state } => self.web_changed(machine, state, window, cx),
+                Event::BotsChanged => self.look_at_bots(machine, window, cx),
                 Event::ProjectsChanged => self.reload_projects(machine, window, cx),
                 Event::Cloning { text, .. } => self.clone_told(text, cx),
             },
@@ -712,19 +727,18 @@ impl Render for Root {
                             this.move_to_window(place, w, cx);
                         }
                     }))
-                    .on_action(
-                        cx.listener(|this, _: &ScaleUp, w, cx| this.scale(this.layout.scale + 0.1, w, cx)),
-                    )
-                    .on_action(
-                        cx.listener(|this, _: &ScaleDown, w, cx| this.scale(this.layout.scale - 0.1, w, cx)),
-                    )
-                    .on_action(cx.listener(|this, _: &ScaleReset, w, cx| this.scale(1., w, cx)))
+                    .on_action(cx.listener(|this, _: &ScaleUp, w, cx| this.zoom_here(1, w, cx)))
+                    .on_action(cx.listener(|this, _: &ScaleDown, w, cx| this.zoom_here(-1, w, cx)))
+                    .on_action(cx.listener(|this, _: &ScaleReset, w, cx| this.zoom_here(0, w, cx)))
                     .on_action(|_: &FullScreen, w, _| w.toggle_fullscreen())
                     .on_action(|_: &Minimize, w, _| w.minimize_window())
                     .on_action(cx.listener(|this, _: &Jump, w, cx| this.open_jump(w, cx)))
                     .on_action(cx.listener(|this, _: &ToggleTree, w, cx| this.toggle_tree(w, cx)))
                     .on_action(
                         cx.listener(|this, _: &CleanUp, w, cx| this.open_clean(disk::Tab::Overview, w, cx)),
+                    )
+                    .on_action(
+                        cx.listener(|this, _: &ShowBots, w, cx| this.open_board(this.bots_here(), w, cx)),
                     )
                     .on_action(cx.listener(|this, _: &OpenSettings, w, cx| this.open_settings(w, cx)))
                     .on_action(cx.listener(|this, _: &ReopenTab, w, cx| this.reopen_tab(w, cx)))
@@ -783,13 +797,9 @@ impl Render for Root {
                             this.changed(w, cx);
                         }
                     }))
-                    .on_action(
-                        cx.listener(|this, _: &ZoomIn, w, cx| this.zoom(this.layout.font_size + 1., w, cx)),
-                    )
-                    .on_action(
-                        cx.listener(|this, _: &ZoomOut, w, cx| this.zoom(this.layout.font_size - 1., w, cx)),
-                    )
-                    .on_action(cx.listener(|this, _: &ZoomReset, w, cx| this.zoom(FONT, w, cx)))
+                    .on_action(cx.listener(|this, _: &ZoomIn, w, cx| this.zoom_app(1, w, cx)))
+                    .on_action(cx.listener(|this, _: &ZoomOut, w, cx| this.zoom_app(-1, w, cx)))
+                    .on_action(cx.listener(|this, _: &ZoomReset, w, cx| this.zoom_app(0, w, cx)))
                     .on_action(cx.listener(|this, _: &Copy, _, cx| {
                         let Some(id) = this.layout.focused() else { return };
                         if let Some((ExtraView::Web(web), _)) = this.extras.get(&id) {
@@ -939,7 +949,7 @@ impl Render for Root {
             .children(self.context.as_ref().map(|m| m.render(window, cx)))
             .children(self.jump.as_ref().map(|j| self.render_jump(j, window, cx)))
             .children(self.switcher.as_ref().filter(|s| s.shown).map(|s| self.render_switcher(s, window, cx)))
-            .children(self.dialog.as_ref().map(|d| d.render(cx)))
+            .children(self.dialog.as_ref().map(|d| d.render(window, cx)))
     }
 }
 

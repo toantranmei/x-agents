@@ -9,8 +9,8 @@ BEGIN
   BEGIN
     BLOCK "040904b0"
     BEGIN
-      VALUE "FileDescription", "Cai dat x-agents"
-      VALUE "ProductName", "x-agents"
+      VALUE "FileDescription", "X Agents Setup"
+      VALUE "ProductName", "X Agents"
       VALUE "FileVersion", "{VERSION}"
       VALUE "ProductVersion", "{VERSION}"
       VALUE "OriginalFilename", "x-agents-setup.exe"

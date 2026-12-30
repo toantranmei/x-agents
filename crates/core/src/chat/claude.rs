@@ -48,6 +48,7 @@ enum Wanted {
     Preview(String),
     /// Trả thật các file này.
     Rewind(Vec<String>),
+    Look(Subject),
     Other,
 }
 
@@ -214,6 +215,20 @@ impl Claude {
                 blocks(&message["content"]).filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n");
             let (tone, text, fix) = trouble(error, &said);
             return talk.note(tone, text, fix);
+        }
+        if line["local_command_outcome"]["kind"] == "unavailable_headless" {
+            let said: String = blocks(&message["content"]).filter_map(|b| b["text"].as_str()).collect();
+            let word = said.split_whitespace().next().unwrap_or("/").to_owned();
+            return talk.note(Tone::Info, t!("{word} needs Claude's own screen."), Some(Fix::Open));
+        }
+        // Chữ canh cột cho terminal thì phải giữ nguyên từng dấu cách.
+        let ran = &line["local_command_run"]["command"];
+        if ran.is_string() && ran != "context" {
+            let said: String = blocks(&message["content"]).filter_map(|b| b["text"].as_str()).collect();
+            let table = said.contains('\n') && said.contains("  ");
+            let said = if table { format!("```\n{}\n```", said.trim_end()) } else { said };
+            talk.add_at(Part::Say { text: said, done: true }, at);
+            return;
         }
         if message["model"] != "<synthetic>" {
             self.count(&message["usage"], talk);
@@ -544,7 +559,10 @@ impl Claude {
         }
         let secs = (line["duration_ms"].as_u64().unwrap_or(0) / 1000) as u32;
         let tokens = line["usage"]["output_tokens"].as_u64().unwrap_or(0);
-        talk.add(Part::End { secs, tokens, cost, stopped });
+        // Vừa về trang trắng thì để nó trắng.
+        if !talk.items.is_empty() {
+            talk.add(Part::End { secs, tokens, cost, stopped });
+        }
         talk.phase(Phase::Idle);
         talk.info(|i| {
             i.cost += cost;
@@ -629,9 +647,27 @@ impl Claude {
                     about: text(&m["description"]),
                     efforts: blocks(&m["supportedEffortLevels"]).map(text).collect(),
                 });
-                let commands = blocks(&r["commands"])
-                    .map(|c| Command { name: text(&c["name"]), about: text(&c["description"]) });
+                let commands = blocks(&r["commands"]).map(|c| Command {
+                    name: text(&c["name"]),
+                    about: text(&c["description"]),
+                    hint: text(&c["argumentHint"]),
+                });
                 talk.menu(super::Menu { models: models.collect(), commands: commands.collect() });
+            }
+            (Some(Wanted::Look(subject)), None) => {
+                let r = &response["response"];
+                talk.look(
+                    subject,
+                    Ok(|looks: &mut Looks| match subject {
+                        Subject::Usage => looks.spent = Some(about::spent(r)),
+                        Subject::Context => looks.filled = Some(about::filled(r)),
+                        Subject::Mcp => looks.servers = Some(about::servers(r)),
+                    }),
+                );
+            }
+            (Some(Wanted::Look(subject)), Some(_)) => {
+                let why = t!("This version of Claude is too old, update it and try again").to_owned();
+                talk.look(subject, Err::<fn(&mut Looks), _>(why));
             }
             // Bản làm thật không kể tên file, nên hỏi thử trước để biết.
             (Some(Wanted::Preview(key)), None) if response["response"]["canRewind"] == true => {
@@ -700,6 +736,8 @@ impl Brain for Claude {
             "user" => self.user(line, talk, at),
             "system" => self.system(line, talk),
             "result" => self.done(line, talk),
+            // `/clear` của chính Claude, hoặc một lệnh khác làm việc đó.
+            "conversation_reset" => talk.wipe(),
             "command_lifecycle" => {
                 let key = text(&line["command_uuid"]);
                 match line["state"].as_str() {
@@ -750,6 +788,15 @@ impl Brain for Claude {
         let said = Self::say(key, text, images);
         self.sent.insert(key.into(), said.clone());
         vec![said]
+    }
+
+    fn look(&mut self, subject: Subject, _: &mut Talk) -> Vec<Value> {
+        let request = match subject {
+            Subject::Usage => json!({"subtype": "get_usage", "skip_behaviors": true}),
+            Subject::Context => json!({"subtype": "get_context_usage"}),
+            Subject::Mcp => json!({"subtype": "mcp_status"}),
+        };
+        vec![self.control(Wanted::Look(subject), request)]
     }
 
     fn take(&mut self, key: &str, hurry: bool, _: &mut Talk) -> Vec<Value> {
@@ -910,10 +957,6 @@ pub fn flags(info: &Info, resume: bool, new_session: &str) -> Vec<String> {
     out
 }
 
-fn blocks(value: &Value) -> impl Iterator<Item = &Value> {
-    value.as_array().into_iter().flatten()
-}
-
 fn between<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {
     let rest = &text[text.find(open)? + open.len()..];
     Some(&rest[..rest.find(close).unwrap_or(rest.len())])
@@ -1021,7 +1064,10 @@ fn limit(info: &Value, talk: &mut Talk) {
         (h, _) => t!(", resets in {} days", h.div_ceil(24)),
     };
     let text = match info["status"].as_str() {
-        Some("rejected") => t!("Used up the {name}{when}."),
+        Some("rejected") => {
+            talk.info(|i| i.until = at);
+            t!("Used up the {name}{when}.")
+        }
         Some("allowed_warning") => match info["utilization"].as_f64() {
             Some(used) => t!("Used {:.0}% of the {name}{when}.", used * 100.),
             None => t!("Close to the {name}{when}."),
@@ -1077,6 +1123,37 @@ mod tests {
             "permission_suggestions": [{"type": "addRules", "destination": "localSettings", "behavior": "allow",
                 "rules": [{"toolName": "Bash", "ruleContent": "npm test:*"}]}],
         }})
+    }
+
+    fn answered(text: &str, extra: &str, value: Value) -> Value {
+        let mut line = json!({"type": "assistant", "message": {"model": "<synthetic>",
+            "content": [{"type": "text", "text": text}]}});
+        line[extra] = value;
+        line
+    }
+
+    #[test]
+    fn a_command_without_a_screen_here_offers_the_terminal() {
+        let none = json!({"kind": "unavailable_headless"});
+        let (_, t) =
+            talk(&[answered("/hooks isn't available in this environment.", "local_command_outcome", none)]);
+        let Part::Note { text, fix, .. } = &t.items[0].part else { panic!("{:?}", t.items) };
+        assert!(text.starts_with("/hooks ") && *fix == Some(Fix::Open), "{text}");
+    }
+
+    #[test]
+    fn columns_meant_for_a_terminal_stay_in_line() {
+        let ran = json!({"command": "config", "args": ""});
+        let (_, t) = talk(&[answered("a   1\nbb  2", "local_command_run", ran)]);
+        assert!(matches!(&t.items[0].part, Part::Say { text, .. } if text == "```\na   1\nbb  2\n```"));
+    }
+
+    #[test]
+    fn a_reset_by_the_agent_leaves_a_blank_page() {
+        let said = answered("chào", "x", Value::Null);
+        let end = json!({"type": "result", "subtype": "success", "duration_ms": 1200});
+        let (_, t) = talk(&[said, json!({"type": "conversation_reset"}), end]);
+        assert!(t.items.is_empty(), "{:?}", t.items);
     }
 
     #[test]

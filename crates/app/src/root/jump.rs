@@ -14,6 +14,9 @@ pub(crate) enum Goal {
     /// Tính từ chỗ đang xem.
     File(PathBuf),
     Do(&'static Shortcut),
+    /// Bot của máy nào.
+    Bot(u16, u32),
+    Room(u16, u32),
     /// Đổi chỗ đang xem sang nhánh này.
     Switch {
         branch: String,
@@ -165,6 +168,16 @@ impl Root {
         }
         // Agent cần bạn đứng đầu, rồi tới agent vừa xong, đang làm, đang rảnh, cuối cùng là terminal thường.
         all.sort_by_key(|t| if let Goal::Term(id) = t.goal { self.jump_rank(id) } else { 9 });
+        for (&machine, known) in &self.bots {
+            let bots = known.view.state.bots.iter().map(|b| (Goal::Bot(machine, b.id), &b.name, t!("bot")));
+            let rooms =
+                known.view.state.rooms.iter().map(|r| (Goal::Room(machine, r.id), &r.name, t!("group")));
+            all.extend(bots.chain(rooms).map(|(goal, name, side)| Target {
+                goal,
+                name: name.clone(),
+                side: side.into(),
+            }));
+        }
         for p in &self.projects {
             let trees = p.worktrees.iter().map(|w| w.path.clone());
             for path in trees.chain((!p.git).then(|| p.path.clone())) {
@@ -319,6 +332,8 @@ impl Root {
         match goal {
             Goal::Term(id) => self.go_to(id, window, cx),
             Goal::Place(path) => self.select(path, window, cx),
+            Goal::Bot(machine, id) => self.open_bot(machine, id, window, cx),
+            Goal::Room(machine, id) => self.open_room(machine, id, window, cx),
             Goal::File(path) => {
                 if let Some(place) = self.layout.selected.clone() {
                     self.show_extra(Extra::File { path: place.join(path) }, window, cx);

@@ -268,7 +268,7 @@ fn as_admin(script: &str, why: &str) -> Result<(), String> {
 #[cfg(target_os = "macos")]
 pub fn delete_as_admin(paths: &[PathBuf]) -> Result<(), String> {
     let all: Vec<String> = paths.iter().map(|p| quoted(p)).collect();
-    as_admin(&format!("/bin/rm -rf -- {}", all.join(" ")), t!("x-agents wants to clean the system caches."))
+    as_admin(&format!("/bin/rm -rf -- {}", all.join(" ")), t!("X Agents wants to clean the system caches."))
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -292,7 +292,7 @@ pub(crate) fn trash_as_admin(paths: &[PathBuf], home: &Path) -> Result<(), Strin
         }
         script += &format!("/bin/mv -- {from} {to} && /usr/sbin/chown -R {me} {to}; ");
     }
-    as_admin(&script, t!("x-agents wants to remove the parts outside your folder."))
+    as_admin(&script, t!("X Agents wants to remove the parts outside your folder."))
 }
 
 pub fn is_runnable(path: &Path) -> bool {

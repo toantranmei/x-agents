@@ -27,7 +27,8 @@ impl Root {
             let places = self.terms.values().map(|t| (t.id, self.place_for(t))).collect();
             // Máy chưa nối được thì chưa biết gì về terminal của nó: giữ nguyên chỗ, đừng dọn.
             let away: Vec<u16> = self.hosts.iter().filter(|h| h.client().is_none()).map(|h| h.id).collect();
-            self.layout.reconcile(places, |id| away.contains(&machine_of_term(id)));
+            let quiet = |id| self.terms.get(&id).and_then(|t| t.role.as_ref()).is_some_and(bots::is_quiet);
+            self.layout.reconcile(places, |id| away.contains(&machine_of_term(id)), quiet);
         }
         let known = self.places();
         let away = |p: &PathBuf| {
@@ -222,8 +223,11 @@ impl Root {
 
     /// Thư mục có terminal nhưng không thuộc dự án nào.
     pub(crate) fn elsewhere(&self) -> Vec<PathBuf> {
-        let known = |path: &Path| place_of(&self.projects, path).is_some_and(|p| p == path);
-        self.layout.places.keys().filter(|p| !known(p)).cloned().collect()
+        self.layout.places.keys().filter(|p| self.is_stray(p)).cloned().collect()
+    }
+
+    pub(crate) fn is_stray(&self, path: &Path) -> bool {
+        place_of(&self.projects, path).is_none_or(|p| p != path)
     }
 
     pub(crate) fn title(&self) -> String {
@@ -282,7 +286,51 @@ impl Root {
         self.changed(window, cx);
     }
 
-    /// Phóng cả giao diện, chữ trong terminal to theo.
+    /// Phóng phần để đọc: file, chat, thay đổi.
+    pub(crate) fn zoom_reading(&mut self, to: f32, window: &mut Window, cx: &mut Context<Self>) {
+        self.layout.set_reading(to);
+        self.use_sizes(window, cx);
+        self.changed(window, cx);
+    }
+
+    /// Phóng thứ đang dùng: terminal, file hay chat; con trỏ ở ngoài các ô thì là cả app.
+    /// `by` là 1, -1, hoặc 0 để về cỡ gốc.
+    pub(crate) fn zoom_here(&mut self, by: i8, window: &mut Window, cx: &mut Context<Self>) {
+        let step = f32::from(by);
+        let here = |focus: FocusHandle, window: &Window, cx: &App| focus.contains_focused(window, cx);
+        let id = self.layout.focused();
+        let term = id.and_then(|id| self.views.get(&id)).map(|(v, _)| v.read(cx).focus.clone());
+        if term.is_some_and(|f| here(f, window, cx)) {
+            self.zoom(if by == 0 { FONT } else { self.layout.font_size + step }, window, cx);
+            return self.say(t!("Terminal text: {}", self.layout.font_size), cx);
+        }
+        let chat = id.and_then(|id| self.chats.get(&id)).map(|(p, _)| p.read(cx).focus(cx));
+        let mut read = chat.is_some_and(|f| here(f, window, cx));
+        if let Some((view, _)) = id.and_then(|id| self.extras.get(&id))
+            && !matches!(view, ExtraView::Web(_))
+            && here(view.focus(cx), window, cx)
+        {
+            // Ảnh và PDF có mức phóng riêng của chúng.
+            if let ExtraView::File(view) = view
+                && view.clone().update(cx, |v, cx| v.zoom_by(by, cx))
+            {
+                return;
+            }
+            read = true;
+        }
+        if read {
+            self.zoom_reading(if by == 0 { 1. } else { self.layout.reading + step / 10. }, window, cx);
+            return self.say(t!("Files and chats: {}%", (self.layout.reading * 100.).round()), cx);
+        }
+        self.zoom_app(by, window, cx);
+    }
+
+    pub(crate) fn zoom_app(&mut self, by: i8, window: &mut Window, cx: &mut Context<Self>) {
+        self.scale(if by == 0 { 1. } else { self.layout.scale + f32::from(by) / 10. }, window, cx);
+        self.say(t!("Whole app: {}%", (self.layout.scale * 100.).round()), cx);
+    }
+
+    /// Phóng cả giao diện. Chữ trong terminal giữ nguyên, nó có cỡ riêng.
     pub(crate) fn scale(&mut self, to: f32, window: &mut Window, cx: &mut Context<Self>) {
         self.layout.set_scale(to);
         self.use_sizes(window, cx);
@@ -291,7 +339,7 @@ impl Root {
 
     pub(crate) fn use_sizes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (scale, font) = (self.layout.scale, self.layout.font_size);
-        tokens::set_zoom(scale, font / FONT);
+        tokens::set_zoom(scale, self.layout.reading);
         window.set_rem_size(px(16. * scale));
         // Ba nút của macOS không to theo, nhưng vẫn phải nằm giữa thanh trên.
         #[cfg(target_os = "macos")]

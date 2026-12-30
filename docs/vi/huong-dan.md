@@ -1,4 +1,4 @@
-# Hướng dẫn dùng x-agents
+# Hướng dẫn dùng X Agents
 
 Mọi chức năng, phím tắt và những điều cần biết trước khi dùng. Cài đặt lần đầu xem ở [README](../../README.vi.md#cài).
 
@@ -85,7 +85,7 @@ Markdown: bấm liên kết `#mục` để nhảy tới mục, rê chuột vào 
 
 ## Hạn mức
 
-Thanh dưới hiện phần còn lại của Claude và Codex. x-agents không đọc mật khẩu hay token: Claude mở từ đây được kèm `--settings ~/.x-agents/claude.json` để tự báo con số, còn Codex ghi sẵn trong nhật ký phiên. Vì vậy phải dùng agent một lượt thì mới có số. Dòng trạng thái riêng của bạn trong Claude vẫn chạy bình thường.
+Thanh dưới hiện phần còn lại của Claude và Codex. X Agents không đọc mật khẩu hay token: Claude mở từ đây được kèm `--settings ~/.x-agents/claude.json` để tự báo con số, còn Codex ghi sẵn trong nhật ký phiên. Vì vậy phải dùng agent một lượt thì mới có số. Dòng trạng thái riêng của bạn trong Claude vẫn chạy bình thường.
 
 Trên mỗi thanh, vạch đứng là bây giờ, phần tô là đã dùng. Bấm vào để xem từng tài khoản, giờ làm mới, theo đà này hết lúc nào, và dùng lượt nạp lại (Codex hỏi qua `codex app-server`, Claude qua lệnh `/limit-reset` của chính nó).
 
@@ -94,9 +94,9 @@ Trên mỗi thanh, vạch đứng là bây giờ, phần tô là đã dùng. B�
 Bấm biểu tượng chổi cạnh chữ "Dự án". Trang này xem được cả máy này lẫn máy đã ghép, và chỉ đọc cỡ file cho tới khi bạn bấm xoá.
 
 - **Tổng quan**: quét toàn máy, thư mục nào nặng, bấm vào để đi sâu dần, và dọn được ngay bao nhiêu.
-- **Dọn rác**: kho tạm của mọi app (Chrome, Slack, VS Code, Spotify…), kho tải về của npm, pip, Cargo, Homebrew, Xcode…, nhật ký, Thùng rác, bộ cài cũ trong Downloads, model AI, bản sao lưu iPhone, và `node_modules`, `target`… của dự án. Thứ an toàn được chọn sẵn; thứ mất là tiếc thì không, và nói rõ sẽ mất gì. App đang mở thì không chọn sẵn; chọn thì x-agents nhờ nó đóng, dọn xong mở lại, và không bao giờ ép đóng. Docker và máy ảo iPhone được dọn bằng chính công cụ của chúng. Kho tạm của hệ thống thì máy hỏi mật khẩu quản trị, x-agents không thấy mật khẩu đó.
-- **Ứng dụng**: gỡ app kèm mọi file của nó, và file sót của app đã gỡ. Trên Mac khớp theo mã của app chứ không đoán theo tên, mọi thứ vào Thùng rác. Trên Windows thì chạy trình gỡ của chính app rồi dọn phần còn lại.
-- **Tự dọn** (nằm ở mục Dọn rác, mặc định tắt): mỗi tuần hoặc mỗi tháng, tự dọn kho tạm, nhật ký, và thư viện của dự án nghỉ hơn 7 ngày. Không đóng app nào, không hỏi mật khẩu, không đụng tới Thùng rác hay thứ có ghi chú; kho tải về của công cụ lập trình chỉ dọn khi ổ sắp đầy. Chạy lúc x-agents đang mở và không agent nào đang làm. Danh sách đã dọn lần gần nhất: `~/.x-agents/tu-don.txt`.
+- **Dọn rác**: kho tạm của mọi app (Chrome, Slack, VS Code, Spotify…), kho tải về của npm, pip, Cargo, Homebrew, Xcode…, nhật ký, Thùng rác, bộ cài cũ trong Downloads, model AI, bản sao lưu iPhone, và `node_modules`, `target`… của dự án. Thứ an toàn được chọn sẵn; thứ mất là tiếc thì không, và nói rõ sẽ mất gì. App đang mở thì không chọn sẵn; chọn thì X Agents nhờ nó đóng, dọn xong mở lại, và không bao giờ ép đóng. Docker và máy ảo iPhone được dọn bằng chính công cụ của chúng. Kho tạm của hệ thống thì máy hỏi mật khẩu quản trị, X Agents không thấy mật khẩu đó.
+- **Ứng dụng**: gỡ app kèm mọi file của nó, và file sót của app đã gỡ. Trên Mac khớp theo mã của app chứ không đoán theo tên, mọi thứ vào Thùng rác. Trên Windows thì chạy bộ gỡ của chính app ở chế độ im lặng nếu nó có, rồi dọn phần còn lại; app bắt buộc mở cửa sổ riêng được ghi rõ trước khi bạn chọn. App cài cho cả máy vẫn làm Windows hiện hộp xin quyền, trừ khi bạn bật "Không hỏi xin quyền" ở máy đó (Cài đặt › Máy khác, mặc định tắt).
+- **Tự dọn** (nằm ở mục Dọn rác, mặc định tắt): mỗi tuần hoặc mỗi tháng, tự dọn kho tạm, nhật ký, và thư viện của dự án nghỉ hơn 7 ngày. Không đóng app nào, không hỏi mật khẩu, không đụng tới Thùng rác hay thứ có ghi chú; kho tải về của công cụ lập trình chỉ dọn khi ổ sắp đầy. Chạy lúc X Agents đang mở và không agent nào đang làm. Danh sách đã dọn lần gần nhất: `~/.x-agents/tu-don.txt`.
 - **Homebrew**: bản cũ của các gói và gói không còn ai cần được dọn bằng chính `brew`. Gỡ app cài qua Homebrew thì ghi chép của nó đi theo, để sau này cài lại được; app bạn đã tự kéo vào Thùng rác mà Homebrew vẫn tưởng còn thì hiện ở "File sót của app đã gỡ".
 - **Windows**: gỡ được cả app từ Microsoft Store, và dọn Windows.old bằng Disk Cleanup của Windows (hỏi quyền quản trị, không chọn sẵn vì dọn rồi thì không quay lại bản cũ được).
 - **Dự án**: mỗi dự án nặng bao nhiêu và nằm ở đâu: mã nguồn, git, thư viện, worktree, và phiên của Claude, Codex, Gemini, Cursor, VS Code. Có cả phiên của những thư mục đã bị xoá. Chuột phải vào dự án › "Dung lượng dự án…" cũng tới đây.
@@ -105,7 +105,7 @@ Bấm biểu tượng chổi cạnh chữ "Dự án". Trang này xem được c�
 
 Xoá phiên agent thì không mở lại được cuộc trò chuyện đó. Phiên đang mở và thư mục `memory` của Claude luôn được giữ. Ở mục Dự án và File lớn, "Vào Thùng rác" lấy lại được, "Xoá hẳn" phải bấm hai lần. File của hệ thống và cài đặt của chương trình khác thì không chọn được.
 
-Trên Mac nên bật x-agents trong System Settings › Privacy & Security › Full Disk Access trước khi quét, để khỏi bị hỏi từng thư mục. Ổ còn dưới 10% và dưới 50 GB thì thanh dưới nhắc; x-agents không tự dọn.
+Trên Mac nên bật Toàn quyền truy cập ổ đĩa ở Cài đặt › Quyền trước khi quét, để khỏi bị hỏi từng thư mục. Ổ còn dưới 10% và dưới 50 GB thì thanh dưới nhắc; X Agents không tự dọn.
 
 Dung lượng lấy lại là mức tối đa: trên Windows, file dùng chung chỗ (như của pnpm) chưa nhận ra được.
 
@@ -115,7 +115,7 @@ Mỗi agent có một dòng riêng dưới worktree của nó: việc bạn giao
 
 Dấu của mỗi dòng: vòng quay là đang làm; nhịp tim là đã trả lời nhưng việc nó để chạy nền vẫn chạy; dấu hỏi là cần bạn; chấm than đỏ là dừng vì lỗi; ô vuông là bạn đã bấm dừng; dấu tích là xong (xanh khi bạn chưa xem); vòng đứt nét là đang rảnh.
 
-Trên tab: chấm xanh dương là đang làm, vàng là cần bạn, xanh lá là vừa xong mà bạn chưa xem. Khi bạn đang nhìn chỗ khác thì hệ điều hành báo (tắt được trong Cài đặt). Claude Code báo qua một plugin mà x-agents chỉ nạp cho Claude mở từ đây (`~/.x-agents/claude-plugin`), không sửa cấu hình của bạn. Agent khác thì đoán từ tiêu đề terminal.
+Trên tab: chấm xanh dương là đang làm, vàng là cần bạn, xanh lá là vừa xong mà bạn chưa xem. Khi bạn đang nhìn chỗ khác thì hệ điều hành báo (tắt được trong Cài đặt). Claude Code báo qua một plugin mà X Agents chỉ nạp cho Claude mở từ đây (`~/.x-agents/claude-plugin`), không sửa cấu hình của bạn. Agent khác thì đoán từ tiêu đề terminal.
 
 Kiểm tra tất cả trạng thái với Claude thật: `bash "scripts/mac/Thu trang thai.command"`. Nó mở 11 phiên cùng lúc trong một dự án nháp, tự đối chiếu rồi in bảng đạt/trượt.
 
@@ -139,7 +139,7 @@ Nội dung lưu ở `~/.x-agents/chats`; đóng tab là xoá bản đó, còn ph
 
 Bấm vào địa chỉ web, đường dẫn file hay ảnh để chọn cách mở. ⌘ hoặc Ctrl+bấm thì mở ngay; thêm Shift để dùng cách thứ hai. Đổi ở *Cài đặt › Terminal*.
 
-Claude Code tự hiện ảnh khi chạy trong x-agents. Nếu vừa cập nhật từ 0.1.4 trở về trước thì mở terminal mới: terminal đang mở sẵn không hiện được ảnh. Chương trình khác dùng chuẩn Kitty, iTerm2 hay Sixel cũng hiện được ảnh.
+Claude Code tự hiện ảnh khi chạy trong X Agents. Nếu vừa cập nhật từ 0.1.4 trở về trước thì mở terminal mới: terminal đang mở sẵn không hiện được ảnh. Chương trình khác dùng chuẩn Kitty, iTerm2 hay Sixel cũng hiện được ảnh.
 
 ## Nhiều tài khoản
 
@@ -153,9 +153,13 @@ Hàm của zsh, bash, fish, PowerShell và script trong `~/bin`, `~/.local/bin` 
 
 Dòng agent ở cột trái ghi tài khoản đang dùng. Mở lại phiên cũ, mở lại tab vừa đóng, hay bật lại sau khi tắt máy đều dùng đúng tài khoản đã mở phiên đó, kể cả khi bạn tự gõ lệnh. Hai lệnh dùng chung một thư mục cấu hình thì app không phân biệt được.
 
+### Tài khoản GitHub và GitLab
+
+Cài đặt › Tài khoản liệt kê các tài khoản đã đăng nhập trên từng máy, do `gh` và `glab` giữ. Thêm tài khoản ở đó, rồi chọn mỗi dự án dùng tài khoản nào. Terminal, chat, bot mở mới và git qua https trong dự án đó dùng đúng tài khoản ấy, dự án khác không đổi. Nếu tài khoản đã chọn bị đăng xuất thì dự án không có tài khoản nào, chứ không lặng lẽ dùng tài khoản khác. Dự án push qua SSH thì phần push vẫn theo khoá SSH. Trong terminal: `x-agents account`.
+
 ## Agent giao việc cho nhau
 
-Agent gõ `x-agents guide` để biết cách mở agent khác, tạo worktree, điều khiển Chrome. Claude mở từ x-agents có sẵn kỹ năng này.
+Agent gõ `x-agents guide` để biết cách mở agent khác, tạo worktree, điều khiển Chrome. Claude mở từ X Agents có sẵn kỹ năng này.
 
 ## Máy khác
 
@@ -163,7 +167,7 @@ Mọi thứ về nối máy nằm ở một trang: **Kết nối máy** ở đ�
 
 Nối qua SSH: đặt tên và gõ địa chỉ SSH (`toan@may-nha`, hoặc tên trong `~/.ssh/config`). Cần đăng nhập được bằng khoá, không hỏi mật khẩu. App tự chép lệnh `x-agents` sang; máy kia khác hệ thì cần file `may-khac/x-agents-<hệ>-<chip>` lúc đóng gói. Đứt mạng thì tự nối lại, terminal bên đó vẫn chạy.
 
-Nếu máy kia là Mac, mở x-agents ở đó một lần trước: phần chạy nền sinh ra từ SSH không đọc được Keychain, nên Claude có thể báo chưa đăng nhập.
+Nếu máy kia là Mac, mở X Agents ở đó một lần trước: phần chạy nền sinh ra từ SSH không đọc được Keychain, nên Claude có thể báo chưa đăng nhập.
 
 Ghép bằng mã, không cần VPN hay SSH, giữa hai máy bất kỳ chạy Mac, Windows hay Linux: trên máy muốn nối tới, bật **Cho máy khác nối vào máy này** (Windows hỏi quyền quản trị một lần), app hiện một mã ngắn. Trên máy kia mở cùng trang đó, nhập mã rồi bấm Ghép. Mã dùng một lần, sống 10 phút. Ghép là một chiều; muốn nối chiều ngược lại thì làm lại với hai máy đổi vai.
 
@@ -197,7 +201,7 @@ Khung trình duyệt ở mạng chậm: lúc trang chuyển động thì hình n
 
 Thanh dưới có hai nút: số terminal đang mở (số vàng trong ngoặc là chương trình không ai trông), và số cổng web đang mở. Bấm vào để mở bảng:
 
-- **Tài nguyên**: bộ nhớ chia theo x-agents, trình duyệt, agent và chương trình của bạn; bên dưới là dự án, worktree rồi từng terminal. Bấm tên cột để xếp, bấm một dòng để tới đó, rê chuột để hiện nút đóng. CPU tính theo một nhân, nên chương trình dùng hai nhân sẽ là 200%.
+- **Tài nguyên**: bộ nhớ chia theo X Agents, trình duyệt, agent và chương trình của bạn; bên dưới là dự án, worktree rồi từng terminal. Bấm tên cột để xếp, bấm một dòng để tới đó, rê chuột để hiện nút đóng. CPU tính theo một nhân, nên chương trình dùng hai nhân sẽ là 200%.
 - **Terminal**: mọi terminal của máy, bấm để xem thư mục và những gì đang chạy bên trong.
 - **Cổng**: bấm để mở web, bấm **Dừng** hai lần để dừng chương trình giữ cổng.
 - **Dọn dẹp**: dừng chương trình không ai trông, dọn worktree, dọn ổ đĩa.
@@ -212,7 +216,7 @@ Trình duyệt là một **plugin**: ai cần thì cài ở mục Plugins đầu
 
 - Đăng nhập được Google và các trang khác, và nhớ đăng nhập. Nút kiểu "Sign in with…" mở một cửa sổ thật, tên cửa sổ luôn là địa chỉ của trang đó.
 - Tab trống liệt kê server đang chạy trong dự án, bấm là mở. Gõ chữ ở thanh địa chỉ để tìm hoặc chọn trang từng vào.
-- Agent dùng chung trình duyệt này qua `x-agents web`. Mỗi worktree nó có trang riêng, hiện thành tab ở đúng worktree đó, không đè lên trang bạn đang xem. Chấm vàng trên biểu tượng là agent đang lái trang ấy.
+- Agent dùng chung trình duyệt này qua `x-agents web`. Mỗi worktree nó có trang riêng, hiện thành tab ở đúng worktree đó, không đè lên trang bạn đang xem. Con trỏ vàng nằm trên biểu tượng của tab là agent đang lái trang ấy; mở trang đó ra thì viền trang sáng lên và có con trỏ bay tới chỗ agent bấm.
 - Chặn quảng cáo và theo dõi (luật của EasyList, EasyPrivacy và ABPVN, tải về mỗi tuần). Trang trên máy bạn thì không chặn. Tắt cho một trang hoặc mọi trang ở nút ⋯.
 - Trang khuất 10 phút thì nhả bộ nhớ, bấm vào là tải lại; quá 4 trang khuất thì trang cũ nhất nhả sau 1 phút. Trang `localhost` và trang agent vừa dùng được giữ một tiếng. Trang đang phát tiếng hay còn chữ gõ dở thì không nhả. Khi mọi trang đã nhả, trình duyệt tự tắt và mở lại lúc bạn bấm vào một tab.
 - Nút con trỏ cạnh thanh địa chỉ: bấm vào một phần của trang rồi viết điều bạn muốn, hoặc vẽ lên trang, xong bấm **Đưa cho agent**. Agent nhận được lời dặn, selector, component React hay Vue, file nguồn (khi trang có) và hình chụp. Agent cũng tự đọc được bằng `x-agents web notes`.
@@ -234,8 +238,8 @@ Chưa cài plugin thì `x-agents web` vẫn chạy, bằng Chrome có sẵn trê
 - Kéo về theo `pull.rebase` và `pull.ff` của bạn; chưa đặt thì trộn. Vướng xung đột thì sửa rồi commit ngay trong ô này, hoặc bấm "Bỏ dở…" để quay về như trước.
 - Bỏ thay đổi: bấm chuột phải vào file, hoặc mũi tên cong cho các file đã chọn. Bản đang có được cất ở `~/.x-agents/discarded` 30 ngày; bấm "Lấy lại" ngay sau đó để trả về.
 - Lịch sử (⇧⌘H): chọn commit, chọn file trong đó, xem diff. Bấm chuột phải vào một file › "Các lần sửa" để xem riêng file đó, qua cả những lần đổi tên. Lần trộn thì so với nhánh nhận.
-- Đổi nhánh: bấm tên nhánh ở thanh dưới. Gõ tên chưa có là tạo nhánh mới từ chỗ đang đứng. Nhánh đang mở ở worktree khác thì chuyển tới đó. Nếu việc chưa commit sẽ bị đè thì git từ chối và x-agents nói file nào. Có agent đang làm ở đó thì hỏi lại trước.
-- x-agents không tự xem mạng theo giờ, vì có máy sẽ hỏi khoá SSH mỗi lần.
+- Đổi nhánh: bấm tên nhánh ở thanh dưới. Gõ tên chưa có là tạo nhánh mới từ chỗ đang đứng. Nhánh đang mở ở worktree khác thì chuyển tới đó. Nếu việc chưa commit sẽ bị đè thì git từ chối và X Agents nói file nào. Có agent đang làm ở đó thì hỏi lại trước.
+- X Agents không tự xem mạng theo giờ, vì có máy sẽ hỏi khoá SSH mỗi lần.
 
 ## Chuột phải
 
@@ -252,7 +256,7 @@ Terminal, tab, worktree, dự án, dòng agent, cây thư mục và danh sách t
 
 Bộ màu riêng dựa trên nghiên cứu nào, và nghiên cứu đó không nói gì: [mau.md](mau.md).
 
-Mở terminal thấy chậm thì chạy `x-agents time`: nó đo shell trơn, shell với cấu hình của bạn, và qua x-agents, rồi chỉ ra file cấu hình nào tốn thời gian nhất.
+Mở terminal thấy chậm thì chạy `x-agents time`: nó đo shell trơn, shell với cấu hình của bạn, và qua X Agents, rồi chỉ ra file cấu hình nào tốn thời gian nhất.
 
 ## Dữ liệu và dự án mới
 
@@ -260,7 +264,7 @@ Dữ liệu nằm ở `~/.x-agents` (đổi bằng biến `X_AGENTS_HOME`). Work
 
 Lần đầu mở app có màn chào bốn bước: agent hay dùng, màu, cách báo, dự án đầu tiên. Xem lại ở Cài đặt › Phiên bản. Dấu + cạnh chữ Dự án có ba cách thêm: mở thư mục có sẵn, tải về từ Git (dán địa chỉ, hoặc gõ `chủ/kho` cho GitHub), tạo dự án mới. Chưa mở tab nào thì vùng làm việc liệt kê những việc hay làm ở đó: agent, terminal, trình duyệt, thay đổi, worktree mới và các phiên cũ; chọn bằng chuột hoặc phím mũi tên. Agent chưa cài thì bấm vào là chạy lệnh cài chính thức của hãng trong một terminal.
 
-File mà git bỏ qua nhưng worktree mới cần: liệt kê trong `.worktreeinclude` ở gốc dự án, mỗi dòng một đường dẫn (không dùng được dấu `*`). Không có file đó thì x-agents tự chép các file `.env*` ở gốc.
+File mà git bỏ qua nhưng worktree mới cần: liệt kê trong `.worktreeinclude` ở gốc dự án, mỗi dòng một đường dẫn (không dùng được dấu `*`). Không có file đó thì X Agents tự chép các file `.env*` ở gốc.
 
 ## Giới hạn hiện tại
 

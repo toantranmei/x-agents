@@ -126,10 +126,24 @@ fn works_with_the_other_machine_and_its_ports() {
     assert_eq!(said, "xin chao");
     assert!(forward(me.clone(), &peer, 1).err().unwrap().contains("Nothing is running"));
 
+    // Phần chạy nền có khoá riêng: chưa giới thiệu thì là người lạ, giới thiệu rồi thì vào được mà không hiện thành
+    // một máy nữa.
+    let runner = Visitor { book: me.book.runner(), ..me.clone() };
+    assert!(office(&runner, &peer, true).is_err());
+    introduce(&me, &peer).unwrap();
+    let mut errand = office(&runner, &peer, true).unwrap();
+    errand.write_all(b"viec").unwrap();
+    let mut back = [0; 4];
+    errand.read_exact(&mut back).unwrap();
+    assert_eq!(&back, b"viec");
+    assert_eq!(host.view().peers.len(), 1);
+    // Khoá phụ không tự nhân lên được.
+    assert!(introduce(&runner, &peer).is_err());
+
     // Bị bỏ khỏi danh sách thì đang làm cũng phải dừng ngay.
     host.forget(&host.view().peers[0].id);
     let start = Instant::now();
     assert!(matches!(line.read(&mut [0; 8]), Ok(0) | Err(_)) && start.elapsed() < Duration::from_secs(3));
-    assert!(office(&me, &peer, false).is_err());
+    assert!(office(&me, &peer, false).is_err() && office(&runner, &peer, false).is_err());
     let _ = (std::fs::remove_dir_all(home), std::fs::remove_dir_all(away));
 }

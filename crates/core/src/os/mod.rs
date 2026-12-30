@@ -10,6 +10,8 @@ use unix as own;
 #[cfg(any(windows, test))]
 pub(crate) mod store;
 #[cfg(windows)]
+pub mod uninstall;
+#[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 use windows as own;
@@ -20,7 +22,7 @@ pub use own::{
     tool_dirs, tool_name, weigh_file,
 };
 #[cfg(windows)]
-pub(crate) use own::{OLD_WINDOWS, SYSTEM, clean_system, installed, program, uninstall};
+pub(crate) use own::{OLD_WINDOWS, SYSTEM, clean_system, installed, program};
 pub(crate) use own::{
     ask_to_quit, delete_as_admin, empty_trash, end_group, hidden_id, holder_of, is_alive, is_online_only,
     names_of, open_app, own_bytes, programs, same_file, to_trash, trash,

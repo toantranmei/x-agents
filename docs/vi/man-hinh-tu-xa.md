@@ -20,7 +20,7 @@ Chuột đi bằng gói rời, chỉ vị trí cuối là đáng kể. Bấm, cu
 
 Chỉ đọc để hiểu cách làm. Không chép dòng nào: Sunshine, Moonlight, Looking Glass theo GPL, RustDesk theo AGPL.
 
-| Ý tưởng | Thấy ở | Trong x-agents |
+| Ý tưởng | Thấy ở | Trong X Agents |
 | --- | --- | --- |
 | Gói dự phòng thay vì chờ gửi lại | Sunshine, Moonlight | Có, số lượng tự đổi theo mức rơi gói |
 | Mỗi hình không được phình quá mức | Sunshine (VBV một hình) | Có, một hình rưỡi |
@@ -38,7 +38,7 @@ QUIC mặc định coi mỗi gói rơi là nghẽn. Trên 4G rơi 0,5%, hình 30
 
 ## Những gì đổi tạm trên máy nhà
 
-Độ phân giải đổi kiểu tạm: Windows vẫn nhớ cỡ người dùng đặt, và tự về cỡ đó nếu x-agents bị tắt ngang. Cỡ được chọn theo hai
+Độ phân giải đổi kiểu tạm: Windows vẫn nhớ cỡ người dùng đặt, và tự về cỡ đó nếu X Agents bị tắt ngang. Cỡ được chọn theo hai
 tiêu chí, ít viền đen rồi tới số điểm ảnh; cỡ đang có được cộng thêm chút điểm để không đổi khi chỉ hơn kém chút đỉnh.
 
 Thôi xem thì trả lại độ phân giải và loa ngay, rồi khoá máy nếu đã chọn. Rớt mạng thì chờ khoảng 30 giây xem có nối lại không.
@@ -52,7 +52,7 @@ viên đã cấm thì thôi.
 ## Khi màn hình thật đang tắt
 
 Nhiều màn hình tắt nguồn thì máy coi như bị rút dây. Không còn màn hình nào thì Windows thôi vẽ, nên không có gì
-để chụp. Parsec giải quyết bằng "Fallback To Virtual Display"; x-agents làm cùng cách:
+để chụp. Parsec giải quyết bằng "Fallback To Virtual Display"; X Agents làm cùng cách:
 
 1. Không có màn hình thật, hoặc 2,5 giây mà chưa chụp được hình nào: bật màn hình ảo, đúng cỡ người xem muốn, và
    để nó làm màn hình chính.
@@ -107,7 +107,7 @@ Cách làm: đường hẹp thì hình nhỏ lại (1600 rồi 1280 điểm ản
 không nén hình mới; dưới 0,9 Mbit/s thì tạm tắt tiếng; gói nào tới cũng tính là còn sống.
 
 Muốn nối thẳng: máy nhà luôn dùng cổng UDP 47810 nếu còn trống, tự xin router mở cổng (UPnP, NAT-PMP), và khi bật "Dùng cả khi máy
-khoá" thì mở tường lửa Windows cho riêng x-agents. Nút **Đo** trong Cài đặt nói vì sao chưa nối thẳng được.
+khoá" thì mở tường lửa Windows cho riêng X Agents. Nút **Đo** trong Cài đặt nói vì sao chưa nối thẳng được.
 
 Chạy lại: `cargo build --release -p x-agents-meet --example do`, rồi `do nha <thư mục>` và `do xem <thư mục> <địa chỉ> <giây>`.
 

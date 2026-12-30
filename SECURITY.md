@@ -8,12 +8,12 @@ Include the version (*Cài đặt › Phiên bản*, or `x-agents --version`), y
 
 Only the latest release gets fixes. Installed copies update themselves.
 
-## What x-agents trusts
+## What X Agents trusts
 
 Knowing this helps you judge whether something is a vulnerability:
 
 - **A paired machine has full control.** It can run commands and, on Windows, see and control the screen. Pairing codes work once and expire after 10 minutes.
-- **Agents run as you.** x-agents does not sandbox them. Their own permission settings decide what they may do.
+- **Agents run as you.** X Agents does not sandbox them. Their own permission settings decide what they may do.
 - **Updates must be signed.** The app installs a release only if its ed25519 signature and every SHA-256 match.
 - **No credentials are stored by x-agents.** Claude, Codex and Cursor keep their own sign-in. Websites you sign in to through the browser plugin keep their cookies in `~/.x-agents/plugins/data`.
 

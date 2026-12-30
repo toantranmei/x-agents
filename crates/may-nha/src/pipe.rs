@@ -20,9 +20,34 @@ pub enum Ask {
     Look,
     Renew,
     Forget(String),
+    /// Chủ máy có cho gỡ app mà không hỏi không.
+    MayGo,
+    /// Bắt đầu gỡ app này, và: tới đâu rồi.
+    GoApp(String),
+    GoAppSao(String),
+}
+
+/// Câu trả lời cho ba câu hỏi cuối. `core::os::uninstall` đọc đúng dạng này.
+#[derive(Default, Serialize, Deserialize)]
+pub struct Going {
+    /// "tat", "co", "dang-go", "xong", "hong".
+    pub state: String,
+    pub why: String,
+}
+
+/// Hỏi về việc gỡ app. Dịch vụ bản cũ không hiểu thì coi như chưa cho.
+pub fn may_go() -> bool {
+    call(&Ask::MayGo)
+        .ok()
+        .and_then(|a| serde_json::from_slice::<Going>(&a).ok())
+        .is_some_and(|g| g.state == "co")
 }
 
 pub fn ask(ask: &Ask) -> Result<Seen, String> {
+    serde_json::from_slice(&call(ask)?).map_err(|e| e.to_string())
+}
+
+fn call(ask: &Ask) -> Result<Vec<u8>, String> {
     let said = serde_json::to_vec(ask).map_err(|e| e.to_string())?;
     let mut answer = vec![0u8; LONGEST];
     let mut length = 0;
@@ -41,7 +66,8 @@ pub fn ask(ask: &Ask) -> Result<Seen, String> {
     if done == 0 {
         return Err(why(t!("The service does not answer yet")));
     }
-    serde_json::from_slice(&answer[..length as usize]).map_err(|e| e.to_string())
+    answer.truncate(length as usize);
+    Ok(answer)
 }
 
 /// Trả lời mãi mãi. `owner` là mã của người dùng đã bật dịch vụ; người khác trên máy không hỏi được, vì ai xem
@@ -85,9 +111,16 @@ pub fn serve(host: &Result<Host, String>, owner: &str) -> String {
             }
             let mut length = 0;
             if ReadFile(pipe, said.as_mut_ptr(), LONGEST as u32, &mut length, null_mut()) != 0 {
+                let asked = serde_json::from_slice(&said[..length as usize]);
+                let going = match &asked {
+                    Ok(Ask::MayGo) => Some(crate::errand::may()),
+                    Ok(Ask::GoApp(key)) => Some(crate::errand::start(key)),
+                    Ok(Ask::GoAppSao(key)) => Some(crate::errand::how(key)),
+                    _ => None,
+                };
                 let seen = match host {
                     Ok(host) => {
-                        match serde_json::from_slice(&said[..length as usize]) {
+                        match asked {
                             Ok(Ask::Renew) => host.new_code(),
                             Ok(Ask::Forget(id)) => host.forget(&id),
                             _ => {}
@@ -96,7 +129,11 @@ pub fn serve(host: &Result<Host, String>, owner: &str) -> String {
                     }
                     Err(e) => Seen::of(View { error: Some(e.clone()), ..View::default() }, place::build()),
                 };
-                let answer = serde_json::to_vec(&seen).unwrap_or_default();
+                let answer = match going {
+                    Some(going) => serde_json::to_vec(&going),
+                    None => serde_json::to_vec(&seen),
+                };
+                let answer = answer.unwrap_or_default();
                 WriteFile(pipe, answer.as_ptr(), answer.len() as u32, null_mut(), null_mut());
                 FlushFileBuffers(pipe);
             }

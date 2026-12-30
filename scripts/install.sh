@@ -15,7 +15,7 @@ to=/Applications
 [ -w "$to" ] || { to=$HOME/Applications; mkdir -p "$to"; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-echo "Downloading x-agents…"
+echo "Downloading X Agents…"
 curl -fL --progress-bar --retry 5 --retry-delay 2 -o "$tmp/x.tgz" "$from/latest/download/x-agents-mac-arm64.tar.gz"
 tar -xzf "$tmp/x.tgz" -C "$tmp"
 codesign --verify --deep --strict "$tmp/x-agents.app" || { echo "The download is damaged. Please run the command again."; exit 1; }

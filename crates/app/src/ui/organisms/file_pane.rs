@@ -1,9 +1,12 @@
 //! Xem trước một file: Markdown, ảnh, chữ thường; video thì mở bằng trình phát của máy.
 
 use crate::ask::{Whole, ask, bring, paced, read_file, rest};
+use crate::clean::bytes;
 use crate::code::{Code, file_colors};
 use crate::launcher;
 use crate::markdown::{self, Block};
+use crate::office;
+use crate::plugins::{self, OFFICE, Plugins};
 use crate::root::{Confirm, Copy, SelectAll};
 use crate::syntax;
 use crate::ui::atoms::*;
@@ -17,6 +20,7 @@ use crate::ui::tokens::{px, text_px};
 use gpui::{prelude::*, *};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -49,6 +53,12 @@ enum Content {
     /// Hình vẽ từ chữ, nên xem được cả chữ gốc: SVG, Mermaid.
     Drawing(Arc<Image>),
     Table(Entity<TableView>),
+    /// Các trang tính của một file Excel, và đang xem trang nào.
+    Workbook(Vec<Leaf>, usize),
+    /// Phải cài plugin Office mới xem được.
+    NeedsOffice,
+    /// Không xem được ở đây, và vì sao; vẫn mở được bằng app khác.
+    Stuck(String),
     Book(Entity<BookView>),
     Video(Option<Arc<Image>>),
     /// PDF có mật khẩu: file đã đọc, ô để gõ, và lần vừa rồi có sai không.
@@ -66,6 +76,14 @@ impl Content {
     fn has_source(&self) -> bool {
         matches!(self, Self::Markdown(_) | Self::Drawing(_) | Self::Table(_))
     }
+}
+
+#[derive(Clone)]
+struct Leaf {
+    name: SharedString,
+    view: Entity<TableView>,
+    /// Trang quá lớn nên chỉ có phần đầu.
+    cut: bool,
 }
 
 pub struct FilePane {
@@ -112,6 +130,7 @@ enum Sort {
     Diagram,
     /// Cột cách nhau bằng tab, không phải dấu phẩy.
     Table(bool),
+    Office(office::Kind),
     Book,
     Picture(ImageFormat),
     Avif,
@@ -138,7 +157,7 @@ fn sort(path: &Path) -> Sort {
         "pdf" => Sort::Book,
         "mp4" | "mov" | "m4v" | "webm" | "mkv" | "avi" | "mp3" | "wav" | "m4a" | "aac" | "ogg" | "oga"
         | "opus" | "flac" => Sort::Video,
-        _ => Sort::Unknown,
+        end => office::kind(end).map_or(Sort::Unknown, Sort::Office),
     }
 }
 
@@ -162,6 +181,8 @@ enum Ready {
         code: Option<Code>,
     },
     Book(Book),
+    Workbook(Vec<office::Page>),
+    Stuck(String),
     Markdown {
         blocks: Vec<Block>,
         pictures: Pictures,
@@ -177,8 +198,33 @@ enum Ready {
 }
 
 /// Phần nặng: tách khối, tô màu. Chạy ở luồng nền.
-fn digest(bytes: Vec<u8>, sort: Sort, path: &Path, password: &str) -> (Ready, Option<String>) {
+fn digest(
+    bytes: Vec<u8>,
+    sort: Sort,
+    path: &Path,
+    password: &str,
+    office: Option<Command>,
+) -> (Ready, Option<String>) {
     match sort {
+        Sort::Office(kind) => {
+            let Some(tool) = office else { return (Ready::Other, None) };
+            let made = office::turn(tool, path, bytes).and_then(|made| match kind {
+                office::Kind::Tables => office::tables(&made).map(Ready::Workbook),
+                office::Kind::Pages => {
+                    Book::open(made, "").map(Ready::Book).map_err(|_| office::Trouble::Broken(String::new()))
+                }
+            });
+            let ready = made.unwrap_or_else(|why| {
+                Ready::Stuck(match why {
+                    office::Trouble::Locked => t!("This file is locked with a password.").into(),
+                    office::Trouble::Broken(why) if why.is_empty() => {
+                        t!("This file could not be read.").into()
+                    }
+                    office::Trouble::Broken(why) => t!("This file could not be read: {why}"),
+                })
+            });
+            return (ready, None);
+        }
         Sort::Picture(format) if format != ImageFormat::Svg => {
             return (Ready::Picture(Arc::new(Image::from_bytes(format, bytes))), None);
         }
@@ -296,8 +342,11 @@ async fn show(
     cx: &mut AsyncApp,
 ) -> Result<()> {
     let (Whole { bytes, stamp }, of) = (whole, path.clone());
-    let password = this.read_with(cx, |this, _| this.password.clone())?;
-    let (ready, rest) = cx.background_spawn(async move { digest(bytes, sort, &of, &password) }).await;
+    let (password, office) = this.read_with(cx, |this, cx| {
+        let office = matches!(sort, Sort::Office(_)).then(|| plugins::command(OFFICE, cx)).flatten();
+        (this.password.clone(), office)
+    })?;
+    let (ready, rest) = cx.background_spawn(async move { digest(bytes, sort, &of, &password, office) }).await;
     this.update(cx, |this, cx| this.loaded(stamp, ready, cx))?;
     let Some(text) = rest else { return Ok(()) };
     if let Some(colors) = cx.background_spawn(async move { file_colors(&text, &path) }).await {
@@ -311,7 +360,7 @@ const MOST_PICTURE: u64 = 64 * 1024 * 1024;
 
 fn most(sort: Sort) -> u64 {
     match sort {
-        Sort::Picture(_) | Sort::Avif | Sort::Book => MOST_PICTURE,
+        Sort::Picture(_) | Sort::Avif | Sort::Book | Sort::Office(_) => MOST_PICTURE,
         Sort::Table(_) | Sort::Notebook => 32 * 1024 * 1024,
         _ => MOST_TEXT,
     }
@@ -326,9 +375,10 @@ impl FilePane {
                 };
                 if let Some((client, path, stamp, sort)) = work {
                     let most = most(sort);
+                    let ready = this.update(cx, |this, cx| this.has_office(sort, cx));
                     if sort == Sort::Video {
                         let _ = this.update(cx, |this, cx| this.show_video(cx));
-                    } else {
+                    } else if ready.unwrap_or(false) {
                         let tell = paced(|got, whole| {
                             let _ = this.update(cx, |this, cx| this.coming(got, whole, cx));
                         });
@@ -389,6 +439,18 @@ impl FilePane {
         (self.client.clone(), self.path.clone(), self.stamp, sort(&self.path))
     }
 
+    /// File Office cần plugin: chưa cài thì mời cài, khỏi tải file về làm gì.
+    fn has_office(&mut self, sort: Sort, cx: &mut Context<Self>) -> bool {
+        if !matches!(sort, Sort::Office(_)) || plugins::has(OFFICE, cx) {
+            return true;
+        }
+        if matches!(self.content, Content::Coming) {
+            self.content = Content::NeedsOffice;
+            cx.notify();
+        }
+        false
+    }
+
     /// Đang hiện bản cũ thì cứ để yên, chỉ lần mở đầu mới cần cho thấy.
     fn coming(&mut self, got: u64, whole: u64, cx: &mut Context<Self>) {
         if matches!(self.content, Content::Coming) {
@@ -430,6 +492,30 @@ impl FilePane {
                     Content::Book(view)
                 }
             },
+            Ready::Workbook(pages) => {
+                let (old, at) = match &self.content {
+                    Content::Workbook(leaves, at) => (leaves.clone(), *at),
+                    _ => (Vec::new(), 0),
+                };
+                let leaves: Vec<_> = pages
+                    .into_iter()
+                    .map(|(name, sheet, cut)| {
+                        let name = SharedString::from(name);
+                        // Trang cũ thì giữ khung cũ, để vẫn đứng ở chỗ đang xem.
+                        let view = match old.iter().find(|l| l.name == name) {
+                            Some(leaf) => {
+                                leaf.view.update(cx, |v, cx| v.show(sheet, cx));
+                                leaf.view.clone()
+                            }
+                            None => cx.new(|cx| TableView::new(sheet, cx)),
+                        };
+                        Leaf { name, view, cut }
+                    })
+                    .collect();
+                let at = at.min(leaves.len().saturating_sub(1));
+                Content::Workbook(leaves, at)
+            }
+            Ready::Stuck(why) => Content::Stuck(why),
             Ready::Picture(image) => Content::Picture(image),
             Ready::Empty => Content::Note(t!("Empty file.").into()),
             Ready::Other => Content::Other,
@@ -571,9 +657,30 @@ impl FilePane {
         cx.notify();
     }
 
+    /// Phóng ảnh hoặc PDF đang xem; loại khác thì trả về `false` để chữ to lên.
+    pub fn zoom_by(&mut self, by: i8, cx: &mut Context<Self>) -> bool {
+        match &self.content {
+            Content::Book(view) => view.update(cx, |v, cx| v.zoom_by(by, cx)),
+            Content::Picture(_) | Content::Drawing(_) if !self.source => {
+                self.zoom = if by == 0 { 1. } else { (self.zoom * 1.25f32.powi(by.into())).clamp(1., 8.) };
+                cx.notify();
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// Tìm chữ làm việc trên mã nguồn, nên đang xem bản dựng thì chuyển sang.
     pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Content::Book(view) = &self.content {
+            return view.update(cx, |v, cx| v.open_find(window, cx));
+        }
+        if let Content::Workbook(leaves, at) = &self.content {
+            return leaves[*at].view.update(cx, |v, cx| v.open_find(window, cx));
+        }
+        if let Content::Table(view) = &self.content
+            && (self.bare || !self.source)
+        {
             return view.update(cx, |v, cx| v.open_find(window, cx));
         }
         if matches!(self.content, Content::Text) || self.content.has_source() && !self.bare {
@@ -678,6 +785,85 @@ impl FilePane {
     }
 }
 
+impl FilePane {
+    /// Mời cài plugin Office ngay tại chỗ.
+    fn invitation(&self, cx: &mut Context<Self>) -> Div {
+        let own = cx.global::<Plugins>();
+        let offer = own.offers.iter().find(|o| o.id == OFFICE);
+        let size = offer.map(|o| own.to_fetch(o));
+        let doing = own.doing.get(OFFICE).cloned();
+        let act = match (size, super::plugins::plugin_progress(OFFICE, cx)) {
+            (_, Some(progress)) => progress,
+            (Some(size), None) => {
+                button("cai-office", t!("Install ({})", bytes(size)), Some(tokens::accent()))
+                    .on_click(|_, _, cx| plugins::bring(OFFICE, cx))
+                    .into_any_element()
+            }
+            // Chưa lấy được danh sách plugin.
+            (None, None) => button("hoi-lai", t!("Look for the plugin again"), None)
+                .on_click(|_, _, cx| plugins::look(cx))
+                .into_any_element(),
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .px_4()
+            .child(strong(t!("Word, Excel and PowerPoint files open with the Office plugin")))
+            .child(note(t!("It runs on this machine and only while opening a file. You do not need Office.")))
+            .when(size.is_none(), |d| {
+                d.child(
+                    note(t!("The plugin list could not be loaded. Check the internet connection.")).text_xs(),
+                )
+            })
+            .child(
+                div().flex().flex_wrap().items_center().justify_center().gap_2().child(act).child(
+                    button("mo-ngoai", t!("Open in the default app"), None)
+                        .on_click(cx.listener(|this, _, _, cx| this.open_outside(cx))),
+                ),
+            )
+            .children(match doing {
+                Some(plugins::Doing::Failed(why)) => Some(error(why).text_xs()),
+                _ => None,
+            })
+    }
+
+    /// Bảng của trang đang xem, dưới là tên các trang như Excel.
+    fn workbook(&self, leaves: &[Leaf], at: usize, cx: &mut Context<Self>) -> Div {
+        let tabs = leaves.iter().enumerate().map(|(i, leaf)| {
+            chip(("trang", i), leaf.name.clone(), i == at).flex_none().text_xs().on_click(cx.listener(
+                move |this, _, _, cx| {
+                    if let Content::Workbook(_, at) = &mut this.content {
+                        *at = i;
+                    }
+                    cx.notify();
+                },
+            ))
+        });
+        let leaf = &leaves[at];
+        div().size_full().flex().flex_col().child(div().flex_1().min_h_0().child(leaf.view.clone())).child(
+            div()
+                .id("cac-trang")
+                .flex_none()
+                .h(px(34.))
+                .px_2()
+                .flex()
+                .items_center()
+                .gap_1()
+                .overflow_x_scroll()
+                .border_t_1()
+                .border_color(tokens::line())
+                .children(tabs)
+                .when(leaf.cut, |d| {
+                    d.child(note(t!("Too large to show in full, this is the first part.")).text_xs())
+                }),
+        )
+    }
+}
+
 impl Render for FilePane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Ô mật khẩu vừa hiện: gõ được luôn, không phải bấm vào.
@@ -739,6 +925,16 @@ impl Render for FilePane {
                         .on_click(cx.listener(|this, _, _, cx| this.open_outside(cx))),
                 )
                 .into_any_element(),
+            Content::Stuck(why) => middle()
+                .px_4()
+                .child(note(why.clone()))
+                .child(
+                    button("mo-ngoai", t!("Open in the default app"), None)
+                        .on_click(cx.listener(|this, _, _, cx| this.open_outside(cx))),
+                )
+                .into_any_element(),
+            Content::NeedsOffice => self.invitation(cx).into_any_element(),
+            Content::Workbook(leaves, at) => self.workbook(leaves, *at, cx).into_any_element(),
             Content::Text => self.code.clone().into_any_element(),
             _ if mark && self.source => self.code.clone().into_any_element(),
             Content::Table(view) => view.clone().into_any_element(),

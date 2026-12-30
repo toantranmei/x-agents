@@ -801,6 +801,33 @@ fn colons(word: &str) -> Option<(String, u32, Option<u32>)> {
     None
 }
 
+/// Đường dẫn agent viết trong `![…](…)`, thành đường dẫn mở được từ máy này. `None` là ảnh trên mạng hoặc không phải
+/// ảnh. Ảnh trên mạng thì không tự tải: chỉ cần hiện câu trả lời mà đã gọi ra ngoài là lộ được những gì nằm trong địa
+/// chỉ ấy.
+pub fn picture(near: &std::path::Path, written: &str) -> Option<std::path::PathBuf> {
+    let own = written.starts_with("file://");
+    if !own && (written.contains("://") || written.starts_with("data:")) {
+        return None;
+    }
+    let name = if own { file_name(written) } else { unescape(written) };
+    let whole = |n: &str| n.starts_with(['/', '\\']) || n.as_bytes().get(1) == Some(&b':');
+    let end = name.rsplit('.').next().unwrap_or_default().to_lowercase();
+    if !["png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "bmp", "ico"].contains(&end.as_str()) {
+        return None;
+    }
+    if whole(&name) {
+        let there = x_agents_core::scope::Scope { machine: x_agents_core::scope::machine_of_path(near) };
+        return Some(there.path(&x_agents_core::os::slashed(std::path::Path::new(&name))));
+    }
+    match name.strip_prefix("~/") {
+        Some(rest) if x_agents_core::scope::machine_of_path(near) == 0 => {
+            x_agents_core::os::home().map(|h| h.join(rest))
+        }
+        Some(_) => None,
+        None => Some(near.join(name.trim_start_matches("./"))),
+    }
+}
+
 /// `file://máy/đường%20dẫn?mtime=1:7:31` thành `/đường dẫn:7:31`.
 fn file_name(uri: &str) -> String {
     let rest = uri.strip_prefix("file://").unwrap_or(uri);
@@ -809,6 +836,13 @@ fn file_name(uri: &str) -> String {
     let (path, mark) = path.split_once('#').map_or((path, String::new()), |(p, m)| (p, format!("#{m}")));
     let (path, query) = path.split_once('?').unwrap_or((path, ""));
     let place = query.find(':').map_or("", |at| &query[at..]);
+    let path = unescape(path);
+    let drive = matches!(path.as_bytes(), [b'/', letter, b':', ..] if letter.is_ascii_alphabetic());
+    format!("{}{place}{mark}", if drive { &path[1..] } else { &path })
+}
+
+/// `%20` thành dấu cách.
+fn unescape(path: &str) -> String {
     let mut bytes = Vec::with_capacity(path.len());
     let mut left = path.as_bytes();
     while let [first, rest @ ..] = left {
@@ -824,9 +858,7 @@ fn file_name(uri: &str) -> String {
             }
         }
     }
-    let path = String::from_utf8_lossy(&bytes).into_owned();
-    let drive = matches!(path.as_bytes(), [b'/', letter, b':', ..] if letter.is_ascii_alphabetic());
-    format!("{}{place}{mark}", if drive { &path[1..] } else { &path })
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 #[cfg(test)]

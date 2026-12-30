@@ -6,22 +6,28 @@ pub mod face;
 mod guard;
 mod junk;
 pub mod known;
+mod memo;
+pub mod owner;
 mod remove;
 mod running;
 mod scan;
+#[cfg(any(windows, test))]
+pub(crate) mod silent;
 mod tidy;
 mod tools;
 mod usage;
 
 #[cfg(unix)]
 pub(crate) use junk::weight;
+pub use memo::Kept;
 pub use remove::{How, raze, sweep};
 pub use tidy::Tidy;
 
 use crate::proto::Project;
 use crate::{git, os};
 use apps::App;
-use scan::{Node, Scan};
+use owner::{Fate, Names};
+use scan::{Before, Node, Scan};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -36,8 +42,8 @@ pub const IDLE: u64 = 7 * 86400;
 /// Nhỏ hơn thì không kể, cho đỡ rối.
 const MB: u64 = 1_000_000;
 const WORTH: u64 = MB;
-/// Không ai xem nữa thì trả lại bộ nhớ.
-const FORGET: Duration = Duration::from_secs(10 * 60);
+/// Không ai xem nữa thì trả lại bộ nhớ: đã có sổ trên ổ, mở lại là đọc ra ngay.
+const FORGET: Duration = Duration::from_secs(3 * 60);
 
 /// Ổ đĩa chứa một đường dẫn.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -63,6 +69,31 @@ pub struct Part {
     pub kind: Option<known::Kind>,
     /// Vì sao không xoá được từ đây.
     pub locked: Option<String>,
+    /// Của app hay dự án nào.
+    #[serde(default)]
+    pub owner: Option<String>,
+    /// Mất nó thì sao. Trống là chưa xét, hoặc máy kia chạy bản cũ.
+    #[serde(default)]
+    pub fate: Option<Fate>,
+    /// Là gì, và nên xoá bằng cách nào.
+    #[serde(default)]
+    pub advice: String,
+}
+
+impl Part {
+    fn new(path: PathBuf, bytes: u64, touched: u64, locked: Option<String>) -> Self {
+        Self {
+            path,
+            bytes,
+            touched,
+            dir: false,
+            kind: None,
+            locked,
+            owner: None,
+            fate: None,
+            advice: String::new(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -79,6 +110,12 @@ pub struct Look {
     pub here: PathBuf,
     pub here_bytes: u64,
     pub parts: Vec<Part>,
+    /// Số đang xem là của lúc nào. Trống là máy kia chạy bản chưa biết ghi sổ.
+    #[serde(default)]
+    pub at: Option<u64>,
+    /// Đang xem lại những chỗ đã đổi, trong lúc vẫn hiện số cũ.
+    #[serde(default)]
+    pub checking: bool,
 }
 
 /// Thư viện hoặc bản build xoá được mà không mất gì.
@@ -194,6 +231,14 @@ pub struct Finds {
 #[derive(Default)]
 struct Seat {
     scan: Option<Arc<Scan>>,
+    /// Lần quét đang chạy phía sau, xong thì thay cho `scan`.
+    fresh: Option<Arc<Scan>>,
+    /// Đã xoá trong lúc `fresh` đang chạy.
+    gone: Vec<PathBuf>,
+    /// Có xoá thứ gì từ lần ghi sổ trước.
+    dirty: bool,
+    /// Đã có luồng ngồi chờ để trả bộ nhớ.
+    watched: bool,
     finds: Option<Finds>,
     asked: Option<Instant>,
     apps: Vec<App>,
@@ -240,60 +285,128 @@ impl Disks {
         Self { home, seat: Arc::default() }
     }
 
+    fn memo(&self) -> PathBuf {
+        self.home.join("quet-may.bin")
+    }
+
+    fn kept(&self) -> PathBuf {
+        self.home.join("quet-app.json")
+    }
+
     /// Quét từ đầu. `root` trống là cả máy. `busy` là những chỗ đang có terminal mở.
     pub fn scan(&self, root: Option<PathBuf>, busy: Vec<PathBuf>) -> Res<()> {
         let root =
             os::real(&root.unwrap_or_else(whole)).map_err(|e| t!("Could not open this folder: {e}"))?;
-        let scan = Arc::new(Scan::new(root));
+        let scan = Arc::new(Scan::new(root, None));
         let old = {
             let mut seat = lock(&self.seat);
             seat.asked = Some(Instant::now());
             seat.finds = None;
-            seat.scan.replace(scan.clone())
+            [seat.fresh.take(), seat.scan.replace(scan.clone())]
         };
-        old.iter().for_each(|s| s.stop());
-        let seat = self.seat.clone();
-        std::thread::Builder::new()
-            .name("disk scan".into())
-            .spawn(move || {
-                // Để lại một nửa máy cho agent đang chạy.
-                let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-                if !scan.run((cores / 2).clamp(2, 8)) {
+        old.iter().flatten().for_each(|s| s.stop());
+        self.start(scan, busy)
+    }
+
+    /// Xem lại những chỗ đã đổi từ lần quét trước; số cũ vẫn hiện cho tới khi xong.
+    pub fn refresh(&self, busy: Vec<PathBuf>) -> Res<()> {
+        // Quá cũ thì đọc lại hết, vì có những thay đổi mà thư mục không cho biết.
+        const TRUST: u64 = 7 * 86400;
+        self.save();
+        let Some(memo) = memo::load(&self.memo()) else { return Ok(()) };
+        let root = PathBuf::from(&memo.root);
+        let trusted = memo.at + TRUST > crate::status::now();
+        let before = trusted.then(|| Before::new(memo.at, memo.nodes, &memo.big));
+        let scan = Arc::new(Scan::new(root, before));
+        {
+            let mut seat = lock(&self.seat);
+            // Đang quét, hoặc đang xem một thư mục khác, thì thôi.
+            let same = seat.scan.as_ref().is_some_and(|s| s.root == scan.root && s.is_done());
+            if seat.fresh.is_some() || !same {
+                return Ok(());
+            }
+            seat.asked = Some(Instant::now());
+            (seat.fresh, seat.gone) = (Some(scan.clone()), Vec::new());
+        }
+        self.start(scan, busy)
+    }
+
+    fn start(&self, scan: Arc<Scan>, busy: Vec<PathBuf>) -> Res<()> {
+        let (seat, memo) = (self.seat.clone(), self.memo());
+        let work = move || {
+            // Để lại một nửa máy cho agent đang chạy.
+            let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+            let done = scan.run((cores / 2).clamp(2, 8));
+            let found = done.then(|| finds(&scan, &busy));
+            let is = |other: &Option<Arc<Scan>>| other.as_ref().is_some_and(|s| Arc::ptr_eq(s, &scan));
+            {
+                let mut seat = lock(&seat);
+                let Some(mut found) = found else {
+                    if is(&seat.fresh) {
+                        seat.fresh = None;
+                    }
+                    return;
+                };
+                if is(&seat.fresh) {
+                    seat.scan = seat.fresh.take();
+                    for path in std::mem::take(&mut seat.gone) {
+                        found.forget(&path);
+                        scan.forget(&path);
+                    }
+                }
+                if !is(&seat.scan) {
                     return;
                 }
-                let finds = finds(&scan, &busy);
-                {
-                    let mut seat = lock(&seat);
-                    if seat.scan.as_ref().is_none_or(|s| !Arc::ptr_eq(s, &scan)) {
-                        return;
-                    }
-                    seat.finds = Some(finds);
+                if scan.root == whole() {
+                    let _ = memo::save(&memo, &scan, &found);
+                    seat.dirty = false;
                 }
-                drop(scan);
-                loop {
-                    std::thread::sleep(Duration::from_secs(60));
-                    let mut seat = lock(&seat);
-                    if seat.asked.is_none_or(|at| at.elapsed() > FORGET) {
-                        *seat = Seat::default();
-                        return;
-                    }
+                seat.finds = Some(found);
+                if std::mem::replace(&mut seat.watched, true) {
+                    return;
                 }
-            })
-            .map_err(|e| e.to_string())?;
+            }
+            drop(scan);
+            watch(&seat, &memo);
+        };
+        std::thread::Builder::new().name("disk scan".into()).spawn(work).map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    /// Ghi lại sổ nếu vừa xoá thứ gì.
+    fn save(&self) {
+        save(&mut lock(&self.seat), &self.memo());
+    }
+
+    /// Chưa có gì trong bộ nhớ thì lấy từ sổ ra.
+    fn restore(&self) {
+        let mut seat = lock(&self.seat);
+        if seat.scan.is_some() {
+            return;
+        }
+        let Some(memo) = memo::load(&self.memo()).filter(|m| Path::new(&m.root) == whole()) else { return };
+        let scan = Scan::restored(memo.root.into(), memo.at, memo.nodes, memo.big, memo.refused);
+        (seat.scan, seat.finds, seat.dirty) = (Some(Arc::new(scan)), Some(memo.finds), false);
+        seat.watched = true;
+        seat.asked = Some(Instant::now());
+        drop(seat);
+        let (seat, memo) = (self.seat.clone(), self.memo());
+        let _ = std::thread::Builder::new().name("disk rest".into()).spawn(move || watch(&seat, &memo));
     }
 
     /// Đóng trang: thôi quét, trả bộ nhớ.
     pub fn close(&self) {
+        self.save();
         let old = std::mem::take(&mut *lock(&self.seat));
-        old.scan.iter().for_each(|s| s.stop());
+        old.scan.iter().chain(&old.fresh).for_each(|s| s.stop());
     }
 
     pub fn look(&self, path: Option<PathBuf>) -> Look {
-        let (scan, ready) = {
+        self.restore();
+        let (scan, ready, checking) = {
             let mut seat = lock(&self.seat);
             seat.asked = Some(Instant::now());
-            (seat.scan.clone(), seat.finds.is_some())
+            (seat.scan.clone(), seat.finds.is_some(), seat.fresh.is_some())
         };
         let Some(scan) = scan else {
             return Look { volume: os::volume(&user()).unwrap_or_default(), ..Look::default() };
@@ -307,6 +420,8 @@ impl Disks {
             files: sum.files,
             refused: sum.refused,
             here: scan.root.clone(),
+            at: Some(scan.at),
+            checking,
             ..Look::default()
         };
         let user = user();
@@ -388,13 +503,12 @@ impl Disks {
     fn forget(&self, path: &Path) {
         let scan = {
             let mut seat = lock(&self.seat);
+            seat.dirty = true;
+            if seat.fresh.is_some() {
+                seat.gone.push(path.to_owned());
+            }
             if let Some(finds) = &mut seat.finds {
-                finds.light.retain(|l| !l.path.starts_with(path));
-                finds.big.retain(|b| !b.path.starts_with(path));
-                finds.junk.retain_mut(|j| {
-                    j.paths.retain(|p| !p.starts_with(path));
-                    !j.paths.is_empty() || j.kept.is_some()
-                });
+                finds.forget(path);
             }
             seat.scan.clone()
         };
@@ -407,7 +521,21 @@ impl Disks {
     pub fn apps(&self) -> Vec<App> {
         let all = apps::all(&user(), crate::status::now());
         lock(&self.seat).apps = all.clone();
+        Kept::change(&self.kept(), |k| k.apps = Some(all.clone()));
         all
+    }
+
+    /// Danh sách app và dự án của lần trước, để hiện ngay trong lúc tính lại.
+    pub fn last(&self) -> Kept {
+        let kept = Kept::load(&self.kept());
+        let mut seat = lock(&self.seat);
+        if seat.apps.is_empty() {
+            seat.apps = kept.apps.clone().unwrap_or_default();
+        }
+        if seat.listed.is_empty() {
+            seat.listed = listed(kept.projects.iter().flatten());
+        }
+        kept
     }
 
     /// Gỡ app và những phần đi kèm đã chọn. Mọi thứ vào Thùng rác, kể cả phần phải hỏi mật khẩu.
@@ -456,7 +584,10 @@ impl Disks {
 
     #[cfg(windows)]
     fn drop_app(&self, app: &App, _: &Path, _: &Held, _: &mut Vec<PathBuf>) -> Res<()> {
-        os::uninstall(&app.id)
+        match app.id.strip_prefix("s:") {
+            Some(full) => os::store::remove(full),
+            None => os::uninstall::uninstall(&app.id),
+        }
     }
 
     #[cfg(not(windows))]
@@ -488,8 +619,8 @@ impl Disks {
     /// Từng dự án nặng bao nhiêu, nằm ở đâu. Chậm: phải đi hết các thư mục.
     pub fn projects(&self, projects: &[Project], live: &[String]) -> Vec<ProjectUse> {
         let all = usage::measure(projects, &user(), &self.home.join("worktrees"), live, crate::status::now());
-        let listed = all.iter().flat_map(|p| &p.places).flat_map(|p| p.paths.clone()).collect();
-        lock(&self.seat).listed = listed;
+        lock(&self.seat).listed = listed(all.iter());
+        Kept::change(&self.kept(), |k| k.projects = Some(all.clone()));
         all
     }
 
@@ -544,13 +675,59 @@ impl Disks {
         if let Some(why) = guard::locked(path, &user()) {
             return Err(why.into());
         }
+        // Trang File lớn đã nói file này là một phần của app.
+        let owned = |f: &Finds| f.big.iter().find(|b| b.path == path).and_then(|b| b.locked.clone());
+        if let Some(why) = lock(&self.seat).finds.as_ref().and_then(owned) {
+            return Err(why);
+        }
         if held.places.iter().any(|p| p.starts_with(path)) {
-            return Err(t!("contains a project open in x-agents").into());
+            return Err(t!("contains a project open in X Agents").into());
         }
         if how == How::Forever && meta.is_dir() && holds_repo(path) {
             return Err(t!("has a git repository inside, can only go to the Trash").into());
         }
         Ok(how)
+    }
+}
+
+impl Finds {
+    fn forget(&mut self, path: &Path) {
+        self.light.retain(|l| !l.path.starts_with(path));
+        self.big.retain(|b| !b.path.starts_with(path));
+        self.junk.retain_mut(|j| {
+            j.paths.retain(|p| !p.starts_with(path));
+            !j.paths.is_empty() || j.kept.is_some()
+        });
+    }
+}
+
+fn listed<'a>(all: impl Iterator<Item = &'a ProjectUse>) -> HashSet<PathBuf> {
+    all.flat_map(|p| &p.places).flat_map(|p| p.paths.clone()).collect()
+}
+
+fn save(seat: &mut Seat, memo: &Path) {
+    if let (true, Some(scan), Some(finds)) = (seat.dirty, &seat.scan, &seat.finds)
+        && scan.root == whole()
+        && scan.is_done()
+    {
+        let _ = memo::save(memo, scan, finds);
+        seat.dirty = false;
+    }
+}
+
+/// Chờ tới khi không ai xem nữa thì ghi sổ và trả bộ nhớ.
+fn watch(seat: &Mutex<Seat>, memo: &Path) {
+    loop {
+        std::thread::sleep(Duration::from_secs(60));
+        let mut seat = lock(seat);
+        if seat.scan.is_none() {
+            return;
+        }
+        if seat.fresh.is_none() && seat.asked.is_none_or(|at| at.elapsed() > FORGET) {
+            save(&mut seat, memo);
+            *seat = Seat::default();
+            return;
+        }
     }
 }
 
@@ -565,12 +742,12 @@ pub struct Held {
 fn part(path: PathBuf, node: &Node, user: &Path) -> Part {
     let locked = guard::locked(&path, user).map(str::to_owned);
     let path = os::slashed(&path);
-    Part { path, bytes: node.bytes, touched: node.touched, dir: !node.package, kind: node.kind, locked }
+    Part { dir: !node.package, kind: node.kind, ..Part::new(path, node.bytes, node.touched, locked) }
 }
 
 /// File không được nhớ lúc quét, nên đọc lại một thư mục khi có người xem nó.
 fn files_in(dir: &Path, parts: &mut Vec<Part>, user: &Path) {
-    let mut small = Part { path: dir.to_owned(), bytes: 0, touched: 0, dir: false, kind: None, locked: None };
+    let mut small = Part::new(dir.to_owned(), 0, 0, None);
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let Some(meta) = entry.metadata().ok().filter(std::fs::Metadata::is_file) else { continue };
         let (bytes, touched) = (os::weigh_file(&meta), git::touched(&meta));
@@ -580,7 +757,7 @@ fn files_in(dir: &Path, parts: &mut Vec<Part>, user: &Path) {
         }
         let path = os::slashed(&entry.path());
         let locked = guard::locked(&path, user).map(str::to_owned);
-        parts.push(Part { path, bytes, touched, dir: false, kind: None, locked });
+        parts.push(Part::new(path, bytes, touched, locked));
     }
     if small.bytes >= WORTH {
         small.locked = Some(t!("many small files").into());
@@ -636,6 +813,7 @@ fn finds(scan: &Scan, busy: &[PathBuf]) -> Finds {
         std::thread::spawn(move || [tools::docker(&user), tools::simulators(), tools::homebrew()].concat())
     };
     let apps = running::list();
+    let names = Names::here(&user);
     let raw = scan.look(|nodes, files| {
         let mut light: BTreeMap<PathBuf, Vec<Light>> = BTreeMap::new();
         for (id, node) in (0u32..).zip(nodes) {
@@ -654,8 +832,24 @@ fn finds(scan: &Scan, busy: &[PathBuf]) -> Finds {
         }
         let big = files.iter().map(|f| {
             let path = os::slashed(&scan::path_of(nodes, &scan.root, f.dir).join(&*f.name));
-            let locked = guard::locked(&path, &user).map(str::to_owned);
-            Part { path, bytes: f.bytes, touched: f.touched, dir: false, kind: None, locked }
+            let locked = guard::locked(&path, &user);
+            let repo = std::iter::once(f.dir).chain(scan::up(nodes, f.dir)).find(|i| nodes[*i as usize].repo);
+            let repo = repo.filter(|i| *i != 0).map(|i| &*nodes[i as usize].name);
+            let told = owner::tell(&path, locked, repo, &user, &names);
+            // Nằm ở ổ khác nên `guard` không biết, nhưng vẫn là ruột của một app.
+            let owned = matches!(told.fate, Fate::App | Fate::System).then(|| told.advice.clone());
+            let locked = locked.map(str::to_owned).or(owned);
+            // `guard` không cho xoá thì đừng nói là xoá được.
+            let (fate, advice) = match &locked {
+                Some(why) if told.fate < Fate::App => (Fate::System, why.clone()),
+                _ => (told.fate, told.advice),
+            };
+            Part {
+                owner: told.owner,
+                fate: Some(fate),
+                advice,
+                ..Part::new(path, f.bytes, f.touched, locked)
+            }
         });
         let junk = junk::find(nodes, &scan.root, &user, &apps, crate::status::now());
         (light, big.collect::<Vec<_>>(), junk)
@@ -690,6 +884,12 @@ fn is_workplace(repo: &Path, user: &Path) -> bool {
     let ours = (first == ".x-agents" || first == crate::paths::OLD_HOME)
         && rel.iter().nth(1).is_some_and(|n| n == "worktrees");
     ours || !(first.starts_with('.') || first == "Library" || first == "AppData" || first.is_empty())
+}
+
+/// Chính app này, theo tên hiện ra ("X Agents") hay tên file ("x-agents").
+fn is_us(name: &str) -> bool {
+    let name = name.to_lowercase();
+    ["x-agents", "x agents"].iter().any(|own| name.starts_with(own))
 }
 
 #[cfg(all(test, unix))]
@@ -782,5 +982,96 @@ mod tests {
         }
         assert!(fs::read_dir(dir.join(".x-agents/dang-xoa")).unwrap().next().is_none(), "must really delete");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Sổ đọc ra phải y như lúc ghi, và xem lại phần đã đổi phải ra đúng như quét lại từ đầu.
+    #[test]
+    fn a_second_look_only_reads_what_changed() {
+        let dir = std::env::temp_dir().join(format!("x-agents-thu-so-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let root = dir.join("goc");
+        for i in 0..30 {
+            put(&root.join(format!("a{i}/b/c.txt")), 5000 + i);
+        }
+        put(&root.join("web/package.json"), 10);
+        put(&root.join("web/node_modules/x.js"), 9000);
+        put(&root.join("phim.mp4"), 60_000_000);
+        let old = std::time::SystemTime::now() - Duration::from_secs(30 * 86400);
+        let age = |p: &Path| fs::File::open(p).unwrap().set_modified(old).unwrap();
+        for i in 0..30 {
+            age(&root.join(format!("a{i}/b/c.txt")));
+        }
+        age(&root.join("web/package.json"));
+        age(&root.join("web/node_modules/x.js"));
+        let tree = |scan: &Scan| {
+            scan.look(|nodes, big| {
+                let name = |id| scan::path_of(nodes, &scan.root, id);
+                let live = (0u32..).zip(nodes).filter(|(_, n)| !n.name.is_empty());
+                let mut all: Vec<_> =
+                    live.map(|(i, n)| (name(i), n.bytes, n.files, n.touched, n.kind, n.own)).collect();
+                all.sort_by(|a, b| a.0.cmp(&b.0));
+                (all, big.iter().map(|f| (name(f.dir), f.name.clone(), f.bytes)).collect::<Vec<_>>())
+            })
+            .unwrap()
+        };
+        let first = Scan::new(root.clone(), None);
+        assert!(first.run(3));
+        let memo = dir.join("so.bin");
+        memo::save(&memo, &first, &Finds::default()).unwrap();
+        let load = || {
+            let m = memo::load(&memo).unwrap();
+            (Scan::restored(m.root.clone().into(), m.at, m.nodes, m.big, m.refused), m.at)
+        };
+        assert_eq!(tree(&load().0), tree(&first));
+
+        // Thêm, xoá, và đổi bên trong một thư mục đã lâu không ai đụng.
+        put(&root.join("a3/b/moi/x"), 70_000);
+        fs::remove_dir_all(root.join("a4")).unwrap();
+        fs::remove_file(root.join("phim.mp4")).unwrap();
+        // File cũ lớn lên mà thư mục không hay: chỗ này được phép còn số cũ, tới lần quét đủ.
+        let before = || {
+            let m = memo::load(&memo).unwrap();
+            Before::new(m.at, m.nodes, &m.big)
+        };
+        let again = Scan::new(root.clone(), Some(before()));
+        assert!(again.run(3));
+        let whole = Scan::new(root.clone(), None);
+        assert!(whole.run(3));
+        assert_eq!(tree(&again), tree(&whole));
+
+        fs::write(&memo, &fs::read(&memo).unwrap()[..200]).unwrap();
+        assert!(memo::load(&memo).is_none(), "a damaged file counts as no file");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Đo trên máy thật: `X_AGENTS_DO=/ cargo test --release -- --ignored how_fast --nocapture`.
+    #[test]
+    #[ignore = "a measurement"]
+    fn how_fast() {
+        let root = PathBuf::from(std::env::var_os("X_AGENTS_DO").unwrap_or_else(|| "/".into()));
+        let memo = std::env::temp_dir().join("x-agents-do.bin");
+        for round in 0..2 {
+            let start = Instant::now();
+            let full = Scan::new(root.clone(), None);
+            full.run(2);
+            let took = start.elapsed();
+            let start = Instant::now();
+            memo::save(&memo, &full, &Finds::default()).unwrap();
+            let saved = start.elapsed();
+            let start = Instant::now();
+            let m = memo::load(&memo).unwrap();
+            let (loaded, count) = (start.elapsed(), m.nodes.len());
+            let start = Instant::now();
+            let quick = Scan::new(root.clone(), Some(Before::new(m.at, m.nodes, &m.big)));
+            quick.run(2);
+            println!(
+                "{round}: {count} folders, full {took:?}, save {saved:?} ({} KB), load {loaded:?}, again {:?}; {} {}",
+                memo.metadata().unwrap().len() / 1000,
+                start.elapsed(),
+                full.sum().bytes,
+                quick.sum().bytes
+            );
+        }
+        fs::remove_file(memo).unwrap();
     }
 }

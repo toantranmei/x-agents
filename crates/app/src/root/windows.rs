@@ -126,7 +126,7 @@ pub(crate) fn open(paths: Paths, from: Option<Layout>, cx: &mut App) -> Result<(
         window_min_size: Some(size(px(420.), px(300.))),
         // Thanh tiêu đề do app tự vẽ, liền màu với phần còn lại.
         titlebar: Some(TitlebarOptions {
-            title: Some("x-agents".into()),
+            title: Some("X Agents".into()),
             appears_transparent: true,
             traffic_light_position: Some(point(px(14.), px(11.))),
         }),
@@ -321,7 +321,8 @@ impl Root {
         self.common = news.clone();
         self.layout = news.beside(&old);
         self.extras.retain(|id, _| self.layout.extras.contains_key(id));
-        if (old.font_size, old.scale) != (self.layout.font_size, self.layout.scale) {
+        let sizes = |l: &Layout| (l.font_size, l.reading, l.scale);
+        if sizes(&old) != sizes(&self.layout) {
             self.use_sizes(window, cx);
         }
         if old.theme != self.layout.theme {

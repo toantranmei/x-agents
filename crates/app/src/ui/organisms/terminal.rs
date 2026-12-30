@@ -415,6 +415,11 @@ impl TermView {
         cx.notify();
     }
 
+    /// Chỗ của terminal trong cửa sổ, ở lần vẽ gần nhất.
+    pub fn bounds(&self) -> Bounds<Pixels> {
+        self.metrics.bounds
+    }
+
     pub fn set_font_size(&mut self, size: f32, cx: &mut Context<Self>) {
         self.font_size = size;
         cx.notify();
@@ -1394,7 +1399,7 @@ impl Element for TermElement {
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let mut font = font(tokens::mono());
         font.features = FontFeatures::disable_ligatures();
-        let mut font_size = tokens::px(self.0.read(cx).font_size);
+        let mut font_size = gpui::px(self.0.read(cx).font_size);
         let text_system = window.text_system().clone();
         let font_id = text_system.resolve_font(&font);
         // Tròn theo điểm ảnh thật, nếu không nền màu giữa hai ô sẽ hở một vạch mảnh.

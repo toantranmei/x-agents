@@ -1,19 +1,23 @@
-//! Bảng của file CSV hay TSV: hàng đầu đứng yên, bấm một ô để xem trọn chữ và chép.
+//! Bảng của file CSV, TSV hay một trang tính: hàng đầu đứng yên, bấm một ô để xem trọn chữ và chép, tìm chữ.
 
-use crate::root::Copy;
+use crate::input::Changed;
+use crate::root::{Cancel, Copy, FindNext, FindPrevious};
 use crate::ui::atoms::*;
+use crate::ui::molecules::find_bar;
 use crate::ui::tokens;
 // Ô phải lớn theo cỡ chữ người dùng chọn.
 use crate::ui::tokens::text_px as px;
 use gpui::{prelude::*, *};
 use std::ops::Range;
+use std::sync::Arc;
+use x_agents_core::fold::fold;
 use x_agents_lang::t;
 use x_agents_view::table;
 
 /// Bảng đã đọc xong. Tính ở luồng nền.
 pub struct Sheet {
     head: Vec<SharedString>,
-    rows: Vec<Vec<SharedString>>,
+    rows: Arc<Vec<Vec<SharedString>>>,
     /// Bề rộng từng cột, và cột nào toàn số.
     columns: Vec<(f32, bool)>,
 }
@@ -22,8 +26,16 @@ impl Sheet {
     pub fn read(text: &str, tabs: bool) -> Option<Self> {
         let mut rows = table::rows(text, table::separator(text, tabs), usize::MAX).into_iter();
         let head = rows.next()?;
-        let neat = |row: Vec<String>| row.into_iter().map(SharedString::from).collect::<Vec<_>>();
-        let rows: Vec<_> = rows.map(neat).collect();
+        Some(Self::of(neat(head), rows.map(neat).collect()))
+    }
+
+    /// Trang tính: hàng đầu là A, B, C để số dòng khớp với Excel.
+    pub fn plain(rows: Vec<Vec<String>>) -> Self {
+        let count = rows.iter().map(Vec::len).max().unwrap_or(0);
+        Self::of((0..count).map(|i| letters(i).into()).collect(), rows.into_iter().map(neat).collect())
+    }
+
+    fn of(head: Vec<SharedString>, rows: Vec<Vec<SharedString>>) -> Self {
         let count = rows.iter().map(Vec::len).max().unwrap_or(0).max(head.len());
         let columns = (0..count).map(|at| {
             // Vài trăm dòng đầu là đủ biết cột rộng chừng nào.
@@ -34,9 +46,37 @@ impl Sheet {
             ((longest as f32 * 7.4 + 26.).clamp(56., 380.), numbers)
         });
         let columns = columns.collect();
-        Some(Self { head: neat(head), rows, columns })
+        Self { head, rows: Arc::new(rows), columns }
     }
 }
+
+fn neat(row: Vec<String>) -> Vec<SharedString> {
+    row.into_iter().map(SharedString::from).collect()
+}
+
+/// Tên cột như Excel: A tới Z rồi AA, AB…
+fn letters(mut at: usize) -> String {
+    let mut name = Vec::new();
+    loop {
+        name.push(b'A' + (at % 26) as u8);
+        if at < 26 {
+            break;
+        }
+        at = at / 26 - 1;
+    }
+    name.iter().rev().map(|b| *b as char).collect()
+}
+
+struct Find {
+    input: Entity<TextInput>,
+    /// Hàng và cột, hàng đầu của bảng là 0.
+    found: Vec<(usize, usize)>,
+    now: usize,
+    _typed: Subscription,
+    _seeking: Task<()>,
+}
+
+const MOST_FOUND: usize = 10_000;
 
 pub struct TableView {
     pub focus: FocusHandle,
@@ -44,19 +84,119 @@ pub struct TableView {
     scroll: UniformListScrollHandle,
     /// Hàng và cột đang chọn; hàng 0 là hàng đầu của bảng.
     picked: Option<(usize, usize)>,
+    find: Option<Find>,
 }
 
 const ROW: f32 = 26.;
 
 impl TableView {
     pub fn new(sheet: Sheet, cx: &mut Context<Self>) -> Self {
-        Self { focus: cx.focus_handle(), sheet, scroll: UniformListScrollHandle::new(), picked: None }
+        Self {
+            focus: cx.focus_handle(),
+            sheet,
+            scroll: UniformListScrollHandle::new(),
+            picked: None,
+            find: None,
+        }
     }
 
     /// File vừa đổi: thay nội dung, vẫn đứng ở chỗ đang xem.
     pub fn show(&mut self, sheet: Sheet, cx: &mut Context<Self>) {
         self.sheet = sheet;
+        self.seek(cx);
         cx.notify();
+    }
+
+    pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.is_none() {
+            let input = cx.new(|cx| TextInput::new(t!("Find in table"), cx).bare());
+            let typed = cx.subscribe(&input, |this, _, _: &Changed, cx| {
+                this.seek(cx);
+            });
+            let _seeking = Task::ready(());
+            self.find = Some(Find { input, found: Vec::new(), now: 0, _typed: typed, _seeking });
+        }
+        let Some(find) = &self.find else { return };
+        find.input.clone().update(cx, |i, cx| i.select_all(cx));
+        window.focus(&find.input.read(cx).focus.clone(), cx);
+        cx.notify();
+    }
+
+    fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find = None;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// Không phân biệt hoa thường và dấu. Bảng lớn mất một lúc nên làm ở luồng nền.
+    fn seek(&mut self, cx: &mut Context<Self>) {
+        let Some(find) = &mut self.find else { return };
+        let wanted = fold(find.input.read(cx).text().trim());
+        if wanted.is_empty() {
+            (find.found, find.now, find._seeking) = (Vec::new(), 0, Task::ready(()));
+            return cx.notify();
+        }
+        let rows = self.sheet.rows.clone();
+        let work = cx.background_spawn(async move {
+            let cells =
+                rows.iter().enumerate().flat_map(|(r, row)| row.iter().enumerate().map(move |c| (r, c)));
+            let hits = cells.filter(|(_, (_, text))| fold(text).contains(&wanted));
+            hits.map(|(r, (c, _))| (r + 1, c)).take(MOST_FOUND).collect::<Vec<_>>()
+        });
+        find._seeking = cx.spawn(async move |this, cx| {
+            let found = work.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(find) = &mut this.find else { return };
+                (find.found, find.now) = (found, 0);
+                this.step(0, cx);
+            });
+        });
+    }
+
+    fn step(&mut self, by: isize, cx: &mut Context<Self>) {
+        let Some(find) = &mut self.find else { return };
+        find.now = crate::root::turn(find.now, find.found.len(), by);
+        if let Some(&(row, column)) = find.found.get(find.now) {
+            self.picked = Some((row, column));
+            self.reveal(row, column);
+        }
+        cx.notify();
+    }
+
+    /// Cuộn dọc rồi ngang, chỉ khi ô chưa nằm trong khung.
+    fn reveal(&self, row: usize, column: usize) {
+        self.scroll.scroll_to_item(row - 1, ScrollStrategy::Center);
+        let handle = self.scroll.0.borrow().base_handle.clone();
+        let from: f32 = self.sheet.columns[..column].iter().map(|c| c.0).sum();
+        let (left, right) = (px(from), px(from + self.sheet.columns[column].0 + 80.));
+        let (at, wide) = (handle.offset(), handle.bounds().size.width);
+        if left < -at.x || right > wide - at.x {
+            handle.set_offset(point((wide / 3. - left).min(Pixels::ZERO), at.y));
+        }
+    }
+
+    fn finder(&self, find: &Find, cx: &mut Context<Self>) -> Div {
+        let count = match (find.input.read(cx).text().trim().is_empty(), find.found.len()) {
+            (true, _) => String::new(),
+            (_, 0) => t!("none").into(),
+            (_, all) => format!("{}/{all}{}", find.now + 1, if all == MOST_FOUND { "+" } else { "" }),
+        };
+        find_bar(find.input.clone(), count)
+            .key_context("FindFile")
+            .on_action(cx.listener(|this, _: &Cancel, window, cx| this.close_find(window, cx)))
+            .on_action(cx.listener(|this, _: &FindNext, _, cx| this.step(1, cx)))
+            .on_action(cx.listener(|this, _: &FindPrevious, _, cx| this.step(-1, cx)))
+            .child(
+                quiet_icon_button("len", icon::UP).on_click(cx.listener(|this, _, _, cx| this.step(-1, cx))),
+            )
+            .child(
+                quiet_icon_button("xuong", icon::DOWN)
+                    .on_click(cx.listener(|this, _, _, cx| this.step(1, cx))),
+            )
+            .child(
+                quiet_icon_button("dong-tim", icon::CLOSE)
+                    .on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))),
+            )
     }
 
     fn cell(&self, (row, column): (usize, usize)) -> Option<&SharedString> {
@@ -162,6 +302,7 @@ impl Render for TableView {
         let picked = self.picked.and_then(|at| self.cell(at)).cloned();
         div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .key_context("Code")
@@ -194,5 +335,6 @@ impl Render for TableView {
                         None => note(t!("{rows} rows, {columns} columns")).text_xs().into_any_element(),
                     }),
             )
+            .children(self.find.as_ref().map(|f| self.finder(f, cx)))
     }
 }

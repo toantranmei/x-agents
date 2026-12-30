@@ -18,7 +18,7 @@ use x_agents_lang::t;
 type Res<T> = Result<T, String>;
 
 fn not_there() -> &'static str {
-    t!("The other machine only has remote control so far. Install the full x-agents app there \
+    t!("The other machine only has remote control so far. Install the full X Agents app there \
  to see its projects and terminals.")
 }
 

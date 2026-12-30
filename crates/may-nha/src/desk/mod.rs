@@ -43,14 +43,14 @@ const WAKING: Duration = Duration::from_millis(1500);
 
 fn no_screen() -> &'static str {
     t!("The other machine has no screen turned on. Turn one on, or install the virtual \
- display in x-agents on that machine.")
+ display in X Agents on that machine.")
 }
 fn no_picture() -> &'static str {
     t!("The other machine sends no picture, perhaps because its screen is off. Trying another way…")
 }
 fn locked() -> &'static str {
     t!("The other machine is locked or asking for administrator rights. To see it even then, \
- turn on \"Use while locked\" in x-agents on that machine.")
+ turn on \"Use while locked\" in X Agents on that machine.")
 }
 
 pub struct Screen {

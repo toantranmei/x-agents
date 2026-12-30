@@ -1,6 +1,7 @@
 //! Giữ các cuộc chat và tiến trình agent của chúng.
 
 use super::*;
+use crate::bots::Gear;
 use crate::os;
 use crate::paths::Paths;
 use crate::proto::{Event, TermId, TermInfo};
@@ -26,6 +27,23 @@ pub trait Watcher: Send + Sync {
 
 type Tell = Arc<dyn Fn(Event) + Send + Sync>;
 
+/// Lời dặn và tuỳ chọn riêng cho cuộc chat có vai.
+#[derive(Default)]
+pub struct Brief {
+    pub text: String,
+    /// Tuỳ chọn thêm cho Claude.
+    pub flags: Vec<String>,
+    /// Công cụ MCP thêm cho cuộc này.
+    pub tools: Vec<crate::bots::Gear>,
+}
+
+/// Ai lo các cuộc chat có vai. Gọi khi đang giữ khoá của cuộc chat, nên không được gọi ngược lại nó.
+pub trait Keeper: Send + Sync {
+    fn brief(&self, term: TermId, info: &Info, cwd: &Path) -> Brief;
+    /// Vừa hết việc, hoặc vừa dừng để hỏi.
+    fn settled(&self, term: TermId);
+}
+
 pub struct Chats {
     paths: Paths,
     all: Mutex<BTreeMap<TermId, Arc<Chat>>>,
@@ -33,9 +51,11 @@ pub struct Chats {
     tell: Tell,
     /// Danh sách model và lệnh lần gần nhất của từng loại, để cuộc mới có ngay.
     menus: Arc<Mutex<Vec<(Kind, Menu)>>>,
+    keeper: Arc<dyn Keeper>,
 }
 
 pub struct Chat {
+    keeper: Arc<dyn Keeper>,
     id: TermId,
     cwd: PathBuf,
     paths: Paths,
@@ -95,12 +115,18 @@ pub struct Opening {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub mode: Mode,
+    pub role: Option<crate::bots::Role>,
 }
 
 impl Chats {
     /// Đọc lại các cuộc chat đã lưu. Trả về số lớn nhất đã dùng.
-    pub fn open(paths: Paths, tell: impl Fn(Event) + Send + Sync + 'static) -> (Self, TermId) {
-        let chats = Self { paths, all: Mutex::default(), tell: Arc::new(tell), menus: Arc::default() };
+    pub fn open(
+        paths: Paths,
+        keeper: Arc<dyn Keeper>,
+        tell: impl Fn(Event) + Send + Sync + 'static,
+    ) -> (Self, TermId) {
+        let all = Mutex::default();
+        let chats = Self { paths, all, tell: Arc::new(tell), menus: Arc::default(), keeper };
         let mut last = 0;
         for entry in std::fs::read_dir(chats.root()).into_iter().flatten().flatten() {
             let id = entry.file_name().to_str().and_then(|n| n.parse::<TermId>().ok());
@@ -125,6 +151,7 @@ impl Chats {
             own: own.clone(),
             tell: self.tell.clone(),
             menus: self.menus.clone(),
+            keeper: self.keeper.clone(),
             inner: Mutex::new(Inner {
                 talk,
                 loaded,
@@ -170,6 +197,7 @@ impl Chats {
             model: opening.model,
             effort: opening.effort,
             mode: opening.mode,
+            role: opening.role,
             ..Info::default()
         });
         if let (Kind::Claude, Some(session)) = (opening.kind, &talk.info.session) {
@@ -241,6 +269,25 @@ impl Chats {
         all.iter().filter_map(root).collect()
     }
 
+    /// Tên của những cuộc có vai, và câu nó đang dừng lại để hỏi.
+    pub fn signs(&self) -> Vec<(TermId, String, String)> {
+        let all: Vec<_> = lock(&self.all).values().cloned().collect();
+        let sign = |c: &Arc<Chat>| {
+            let inner = lock(&c.inner);
+            let info = &inner.talk.info;
+            info.role.as_ref()?;
+            let asks = if info.phase == Phase::Waiting { inner.talk.agent().note } else { String::new() };
+            Some((c.id, info.title.clone(), asks))
+        };
+        all.iter().filter_map(sign).collect()
+    }
+
+    /// Mọi cuộc có vai.
+    pub fn cast(&self) -> Vec<(TermId, crate::bots::Role)> {
+        let all: Vec<_> = lock(&self.all).values().cloned().collect();
+        all.iter().filter_map(|c| Some((c.id, lock(&c.inner).talk.info.role.clone()?))).collect()
+    }
+
     pub fn is_running(&self) -> bool {
         let all: Vec<_> = lock(&self.all).values().cloned().collect();
         all.iter().any(|c| lock(&c.inner).live.is_some())
@@ -279,6 +326,28 @@ pub enum Done {
 }
 
 impl Chat {
+    /// Trạng thái, câu trả lời gần nhất, và vì sao hỏng.
+    pub fn report(&self) -> (Info, String, String) {
+        let inner = &mut *lock(&self.inner);
+        self.load(inner);
+        (inner.talk.info.clone(), inner.talk.answer(), inner.talk.trouble())
+    }
+
+    /// Những câu người dùng tự gõ sau giây `since`, mới nhất đứng cuối.
+    pub fn typed(&self, since: u64) -> Vec<String> {
+        let inner = &mut *lock(&self.inner);
+        self.load(inner);
+        let all = inner.talk.items.iter().filter(|i| i.at > since).filter_map(|i| match &i.part {
+            Part::User { text, .. } if !text.starts_with("[X Agents: ") => Some(text.clone()),
+            _ => None,
+        });
+        all.collect()
+    }
+
+    pub fn cwd(&self) -> &Path {
+        &self.cwd
+    }
+
     /// Đang làm dở thì tên của nó, để hỏi lại trước khi đóng.
     pub fn busy(&self) -> Option<String> {
         let info = &lock(&self.inner).talk.info;
@@ -305,6 +374,7 @@ impl Chat {
             agent: Some(talk.agent()),
             chat: Some(talk.info.kind),
             resting: false,
+            role: talk.info.role.clone(),
         }
     }
 
@@ -312,7 +382,7 @@ impl Chat {
         if !std::mem::replace(&mut inner.loaded, true) {
             keep::load_items(&self.dir, &mut inner.talk);
             if std::mem::take(&mut inner.cut) {
-                let text = t!("x-agents or the machine was turned off while the agent was working. \
+                let text = t!("X Agents or the machine was turned off while the agent was working. \
                  Choose Try again to resend the last message.");
                 inner.talk.note(Tone::Warn, text, Some(Fix::Retry));
             }
@@ -350,6 +420,11 @@ impl Chat {
                 agent.since = old.since;
             }
             let now = (agent.clone(), term.title.clone());
+            let was = inner.told.as_ref().map(|(a, _)| a.state);
+            let rests = |s: State| !matches!(s, State::Running | State::Ready | State::Monitoring);
+            if was.is_some_and(|s| !rests(s)) && rests(agent.state) {
+                self.keeper.settled(self.id);
+            }
             if inner.told.as_ref() != Some(&now) {
                 inner.told = Some(now);
                 (self.tell)(Event::TermChanged { term: TermInfo { agent: Some(agent), ..term } });
@@ -425,7 +500,14 @@ impl Chat {
                 live.write(&out);
             }
             Act::SetModel(model) => {
-                inner.talk.info(|i| i.model = model);
+                inner.talk.info(|i| {
+                    // Tên agent báo là của model cũ, dùng model mới rồi nó sẽ báo lại. Riêng khi về mặc định, chỉ
+                    // Claude thật sự đổi về; hai agent kia chạy tiếp bằng model đang dùng.
+                    if model.is_some() || i.kind == Kind::Claude {
+                        i.using.clear();
+                    }
+                    i.model = model;
+                });
                 self.with(inner, |b, t| b.set_model(t));
             }
             Act::SetEffort(effort) => {
@@ -445,7 +527,7 @@ impl Chat {
                 }
             }
             Act::Draft(text) => inner.talk.info(|i| i.draft = text),
-            Act::Rename(title) => inner.talk.info(|i| i.title = title),
+            Act::Rename(title) => inner.talk.info(|i| (i.title, i.named) = (title, true)),
             Act::Image(name) => {
                 let plain = !name.is_empty()
                     && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
@@ -456,6 +538,27 @@ impl Chat {
                     std::fs::read(self.dir.join(name)).map_err(|e| t!("Could not read the image: {e}"))?;
                 return Ok(Done::Bytes(bytes));
             }
+            Act::Look(subject) => {
+                self.wake(inner)?;
+                self.with(inner, |b, t| b.look(subject, t));
+            }
+            Act::Clear => {
+                if inner.talk.info.phase != Phase::Idle {
+                    return Err(t!("The agent is still working, stop it first").into());
+                }
+                end_shells(inner);
+                self.sleep(inner, false);
+                inner.back = None;
+                inner.talk.wipe();
+                inner.talk.info(|i| {
+                    (i.session, i.back) = (None, None);
+                    // Tên lấy từ câu đầu tiên thì đi theo câu đó; tên của bot thì giữ.
+                    if i.role.is_none() {
+                        i.title.clear();
+                        i.named = false;
+                    }
+                });
+            }
             Act::Rewind { item, files } => self.rewind(inner, item, files)?,
             Act::Release => {
                 if inner.talk.info.phase != Phase::Idle {
@@ -463,6 +566,7 @@ impl Chat {
                 }
                 self.sleep(inner, true);
             }
+            Act::Move { kind, command, why } => self.move_to(inner, kind, command, why)?,
         }
         inner.touched = Instant::now();
         Ok(Done::Nothing)
@@ -548,7 +652,9 @@ impl Chat {
 
     /// Chạy ngay ở thư mục của cuộc chat, kể cả khi agent đang bận. Agent được nghe kể ở câu bạn gửi kế tiếp.
     fn shell(&self, inner: &mut Inner, line: &str) -> Result<(), String> {
-        let mut run = os::talk_to(&os::shell_line(line), &[], crate::daemon::plain_env());
+        let mut env = crate::daemon::plain_env();
+        crate::forges::env_at(&self.cwd).lay_over(&mut env);
+        let mut run = os::talk_to(&os::shell_line(line), &[], env);
         run.current_dir(&self.cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = run.spawn().map_err(|e| t!("Could not run the command: {e}"))?;
         let (Some(output), Some(errors)) = (child.stdout.take(), child.stderr.take()) else {
@@ -724,6 +830,59 @@ impl Chat {
         self.deliver(inner, &new, &said, &images)
     }
 
+    /// Cùng loại agent thì mang cả phiên theo; khác loại thì đưa lại bằng chữ những gì đã nói.
+    fn move_to(&self, inner: &mut Inner, kind: Kind, command: String, why: String) -> Result<(), String> {
+        if inner.talk.info.phase != Phase::Idle {
+            return Err(t!("The agent is still working, stop it first").into());
+        }
+        let user = os::home().unwrap_or_default();
+        let same = kind == inner.talk.info.kind;
+        let own = crate::settings::Settings::load(&self.paths.settings()).shell;
+        let shell = if own.is_empty() { os::login_shell() } else { own };
+        // Không mang được phiên theo thì vẫn nói tiếp được, bằng bản ghi.
+        let whole = same
+            && match &inner.talk.info.session {
+                None => true,
+                Some(session) => {
+                    let accounts = crate::accounts::all(&user, &shell);
+                    crate::accounts::home_of(&accounts, &user, kind, &command)
+                        .is_some_and(|to| import::carry(&user, kind, session, &to).is_ok())
+                }
+            };
+        let letter = match whole {
+            true => {
+                "[X Agents: moved to another account]\nThe account you were running on reached its usage \
+                     limit or was changed by your owner. Nothing else changed. Continue what you \
+                     were doing when it stopped."
+                    .to_owned()
+            }
+            false => {
+                let file = self.dir.join("ban-giao.md");
+                std::fs::create_dir_all(&self.dir)
+                    .and_then(|()| std::fs::write(&file, inner.talk.transcript()))
+                    .map_err(|e| t!("Could not write {}: {e}", file.display()))?;
+                inner.talk.handover(&file)
+            }
+        };
+        self.sleep(inner, false);
+        inner.talk.info(|i| {
+            if !whole {
+                (i.session, i.back, i.context) = (None, None, (0, 0));
+            }
+            if !same {
+                (i.model, i.effort) = (None, None);
+                i.using.clear();
+            }
+            (i.kind, i.command, i.failed, i.until) = (kind, command, false, 0);
+        });
+        let menu = lock(&self.menus).iter().find(|(k, _)| *k == kind).map(|(_, m)| m.clone());
+        if !same {
+            inner.talk.menu(menu.unwrap_or_default());
+        }
+        inner.talk.note(Tone::Info, why, None);
+        self.send(inner, letter, &[])
+    }
+
     fn renew(&self, inner: &mut Inner) {
         if inner.renew && inner.talk.info.phase == Phase::Idle && inner.talk.info.children.is_empty() {
             inner.renew = false;
@@ -741,6 +900,7 @@ impl Chat {
         let info = inner.talk.info.clone();
         let cwd = self.cwd.to_string_lossy().into_owned();
         let folders = crate::store::folders_at(&self.paths, &self.cwd);
+        let brief = self.keeper.brief(self.id, &info, &self.cwd);
         let mut session = None;
         let (mut brain, args): (Box<dyn Brain>, Vec<String>) = match info.kind {
             Kind::Claude => {
@@ -757,12 +917,36 @@ impl Chat {
                 for folder in &folders {
                     flags.extend(["--add-dir".into(), folder.display().to_string()]);
                 }
+                if !brief.text.is_empty() {
+                    // Qua file: dòng lệnh trên Windows không chứa nổi chừng ấy chữ.
+                    let file = self.dir.join("dan-do.md");
+                    std::fs::create_dir_all(&self.dir)
+                        .and_then(|()| std::fs::write(&file, &brief.text))
+                        .map_err(|e| t!("Could not write {}: {e}", file.display()))?;
+                    flags.extend(["--append-system-prompt-file".into(), file.display().to_string()]);
+                }
+                if !brief.tools.is_empty() {
+                    let file = self.dir.join("cong-cu.json");
+                    let body = Gear::claude(&brief.tools).to_string();
+                    std::fs::create_dir_all(&self.dir)
+                        .and_then(|()| std::fs::write(&file, body))
+                        .map_err(|e| t!("Could not write {}: {e}", file.display()))?;
+                    flags.extend(["--mcp-config".into(), file.display().to_string()]);
+                }
+                flags.extend(brief.flags);
                 (Box::new(claude::Claude::new(&cwd)), flags)
             }
-            Kind::Cursor => (Box::new(cursor::Cursor::new(&cwd)), vec!["acp".into()]),
-            Kind::Codex => (Box::new(codex::Codex::new(&cwd, &folders)), vec!["app-server".into()]),
+            Kind::Cursor => (
+                Box::new(cursor::Cursor::new(&cwd).briefed(&brief.text, Gear::acp(&brief.tools))),
+                vec!["acp".into()],
+            ),
+            Kind::Codex => {
+                let mut flags = Gear::codex(&brief.tools);
+                flags.push("app-server".into());
+                (Box::new(codex::Codex::new(&cwd, &folders).briefed(&brief.text)), flags)
+            }
         };
-        let mut child = start(&info.command, &args, &self.cwd)
+        let mut child = start(&info.command, &args, &self.cwd, self.id, &self.paths)
             .map_err(|e| t!("Could not start {}: {e}", info.kind.label()))?;
         let (Some(input), Some(output), Some(errors)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
@@ -1031,14 +1215,43 @@ fn wait(child: &mut Process, limit: Duration) -> Option<i32> {
     }
 }
 
-fn start(command: &str, args: &[String], cwd: &Path) -> std::io::Result<Process> {
+/// Shell của người dùng trên Unix tự hiểu alias. `cmd` của Windows thì không.
+fn runnable(command: &str, paths: &Paths) -> String {
+    if !cfg!(windows) {
+        return command.to_owned();
+    }
+    let own = crate::settings::Settings::load(&paths.settings()).shell;
+    let shell = if own.is_empty() { os::login_shell() } else { own };
+    let user = os::home().unwrap_or_default();
+    let all = crate::accounts::all(&user, &shell);
+    crate::agents::KINDS
+        .into_iter()
+        .map(|kind| crate::accounts::plain(&all, &user, kind, command))
+        .find(|line| line != command)
+        .unwrap_or_else(|| command.to_owned())
+}
+
+fn start(command: &str, args: &[String], cwd: &Path, id: TermId, paths: &Paths) -> std::io::Result<Process> {
     if !cwd.is_dir() {
         return Err(std::io::Error::other(t!("{} is gone", cwd.display())));
     }
     let mut env = crate::daemon::plain_env();
+    // Lệnh `x-agents` gọi từ trong cuộc chat biết mình là ai và nói với đúng daemon này.
+    env.push(("X_AGENTS_CHAT".into(), id.to_string()));
+    env.push(("X_AGENTS_HOME".into(), paths.home.display().to_string()));
+    if let Some((_, path)) = env.iter_mut().find(|(k, _)| k == "PATH") {
+        let dirs = std::env::split_paths(path).chain([paths.home.join("bin")]).collect::<Vec<_>>();
+        *path = os::join_dirs(dirs);
+    }
     // Claude giữ bản cũ của file nó sửa, để trả về được khi bạn quay ngược.
     env.push(("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING".into(), "1".into()));
-    let mut run = os::talk_to(command, args, env);
+    // Bot có sổ nhớ riêng trong nhà nó. Để Claude ghi vào sổ của Claude thì điều cần nhớ nằm lạc ở chỗ khác.
+    if os::real(&crate::bots::homes(paths)).is_ok_and(|homes| cwd.starts_with(homes)) {
+        env.push(("CLAUDE_CODE_DISABLE_AUTO_MEMORY".into(), "1".into()));
+    }
+    crate::forges::env_at(cwd).lay_over(&mut env);
+    let command = runnable(command, paths);
+    let mut run = os::talk_to(&command, args, env);
     run.current_dir(cwd);
     run.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
 }

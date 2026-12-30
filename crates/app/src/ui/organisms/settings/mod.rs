@@ -3,6 +3,9 @@
 mod about;
 mod groups;
 mod home;
+mod logins;
+#[cfg(target_os = "macos")]
+mod permits;
 mod remote;
 
 use crate::root::*;
@@ -20,6 +23,9 @@ pub enum Section {
     Look,
     Terminal,
     Agent,
+    Logins,
+    #[cfg(target_os = "macos")]
+    Permits,
     Remote,
     Notify,
     Keys,
@@ -27,14 +33,27 @@ pub enum Section {
 }
 
 impl Section {
-    const ALL: &[Section] =
-        &[Self::Look, Self::Terminal, Self::Agent, Self::Remote, Self::Notify, Self::Keys, Self::About];
+    const ALL: &[Section] = &[
+        Self::Look,
+        Self::Terminal,
+        Self::Agent,
+        Self::Logins,
+        Self::Remote,
+        Self::Notify,
+        #[cfg(target_os = "macos")]
+        Self::Permits,
+        Self::Keys,
+        Self::About,
+    ];
 
     fn name(self) -> &'static str {
         match self {
             Self::Look => t!("Appearance"),
             Self::Terminal => "Terminal",
             Self::Agent => t!("Agents"),
+            Self::Logins => t!("Accounts"),
+            #[cfg(target_os = "macos")]
+            Self::Permits => t!("Permissions"),
             Self::Notify => t!("Notifications"),
             Self::Keys => t!("Shortcuts"),
             Self::Remote => t!("Remote machines"),
@@ -47,6 +66,9 @@ impl Section {
             Self::Look => icon::PALETTE,
             Self::Terminal => icon::TERMINAL,
             Self::Agent => icon::BOLT,
+            Self::Logins => icon::PEOPLE,
+            #[cfg(target_os = "macos")]
+            Self::Permits => icon::LOCK,
             Self::Notify => icon::BELL,
             Self::Keys => icon::KEYBOARD,
             Self::Remote => icon::SCREEN,
@@ -81,6 +103,20 @@ pub struct SettingsPage {
     pub error: Option<String>,
     /// `None` khi chưa biết.
     pub awake: Option<bool>,
+    /// Tài khoản GitHub, GitLab trên từng máy, và dự án nào nối với kho nào.
+    pub logins: Vec<(u16, Vec<x_agents_core::forges::Desk>)>,
+    pub ties: std::collections::HashMap<String, x_agents_core::forges::Tie>,
+    /// Đang bảo đăng xuất tài khoản nào, chờ bấm lần nữa.
+    pub leaving: Option<(u16, x_agents_core::forges::Login)>,
+    /// Phần chạy nền có đọc được mọi chỗ trên ổ không; nó giữ câu trả lời từ lúc khởi động.
+    #[cfg(target_os = "macos")]
+    pub behind: Option<bool>,
+    /// Lỗi của lần đổi tài khoản vừa rồi.
+    pub login_error: Option<String>,
+    /// Chương trình cần tới trên từng máy.
+    pub tools: Vec<(u16, Vec<x_agents_core::tools::Tool>)>,
+    /// Agent nào đã được cài hướng dẫn, ở từng máy đang nối.
+    pub guides: Vec<(u16, Vec<x_agents_core::guide::Guide>)>,
     /// Đang chờ phím mới cho việc nào; giữ luôn chỗ bắt phím.
     pub recording: Option<(&'static str, Subscription)>,
     pub key_error: Option<(&'static str, String)>,

@@ -220,6 +220,7 @@ pub(super) fn kept(paths: &Paths) -> Vec<WebTab> {
             asleep: true,
             ..TabMore::default()
         },
+        drive: None,
     };
     saved.iter().filter_map(|s| s["tabs"].as_array()).flatten().map(one).collect()
 }

@@ -124,10 +124,17 @@ impl Request {
             | UsageAsk { .. }
             | UsageRefill { .. }
             | DiskFinds
+            | DiskRefresh
+            | DiskLast
             | DiskProjects
             | DiskApps
             | DiskClose
             | AwakeSet { .. }
+            | GuidesGet
+            | ToolsFind
+            | LoginsFind
+            | LoginDo { .. }
+            | GuideSet { .. }
             | TidyGet
             | TidySet { .. }
             | ColorsSet { .. }
@@ -143,8 +150,12 @@ impl Request {
             | Upgrade { .. }
             | Shutdown { .. } => {}
             Web { aim, .. } => path(&mut aim.place),
-            WebStateGet | WebWatch { .. } | WebSize { .. } | WebUnwatch { .. } | WebSeen
+            WebStateGet | WebWatch { .. } | WebSize { .. } | WebUnwatch { .. } | WebSeen | WebSaw { .. }
             | WebInput { .. } => {}
+            Bot { act, from } => {
+                from.iter_mut().for_each(&mut *term);
+                act.visit(term, path);
+            }
             ChatOpen { cwd, .. } => path(cwd),
             Chat { term: id, .. } => term(id),
             TermOpen { cwd, .. } | TermPrepare { cwd, .. } | AgentSessions { cwd, .. } => path(cwd),
@@ -167,7 +178,11 @@ impl Request {
                 project(id);
                 path(p);
             }
-            ProjectForget { project: id } | ProjectSetup { project: id, .. } | BranchList { project: id } => {
+            ProjectForget { project: id }
+            | ProjectSetup { project: id, .. }
+            | ProjectLogin { project: id, .. }
+            | ProjectTie { project: id }
+            | BranchList { project: id } => {
                 project(id);
             }
             WorktreeCreate { project: id, .. } | ProjectGit { project: id } => project(id),
@@ -223,6 +238,10 @@ impl Reply {
             Done
             | Hello { .. }
             | Settings { .. }
+            | Guides { .. }
+            | Tools { .. }
+            | Logins { .. }
+            | Tie { .. }
             | Tidy { .. }
             | Dirs { .. }
             | Weight { .. }
@@ -251,6 +270,7 @@ impl Reply {
                     f.path = whole.display().to_string();
                 }
             }
+            Bot { said } => said.visit(term, path),
             Web { state } => state.visit(path),
             Term { term: t } => {
                 term(&mut t.id);
@@ -289,6 +309,20 @@ impl Reply {
                 for junk in &mut finds.junk {
                     path(&mut junk.path);
                     junk.paths.iter_mut().for_each(&mut *path);
+                }
+            }
+            DiskLast { kept } => {
+                for one in kept.projects.iter_mut().flatten() {
+                    one.project.iter_mut().for_each(&mut *project);
+                    one.path.iter_mut().for_each(&mut *path);
+                    for place in &mut one.places {
+                        path(&mut place.path);
+                        place.paths.iter_mut().for_each(&mut *path);
+                    }
+                }
+                for app in kept.apps.iter_mut().flatten() {
+                    app.path.iter_mut().for_each(&mut *path);
+                    app.pieces.iter_mut().for_each(|p| path(&mut p.path));
                 }
             }
             DiskProjects { projects } => {
@@ -355,7 +389,99 @@ impl Event {
             | TermCopy { term: id, .. } => term(id),
             Cloning { into, .. } => path(into),
             WebChanged { state } => state.visit(path),
-            ProjectsChanged => {}
+            ProjectsChanged | BotsChanged => {}
+        }
+    }
+}
+
+impl crate::bots::Act {
+    fn visit(&mut self, term: OnTerm, path: OnPath) {
+        use crate::bots::Act::*;
+        match self {
+            New { bot } | Set { bot } => bot.visit(term, path),
+            ItemAdd { item } => item.visit(term, path),
+            ItemSet(change) => change.files.iter_mut().for_each(path),
+            ItemSay { files, .. } => files.iter_mut().for_each(path),
+            ItemLink { links, .. } => links.iter_mut().for_each(|l| l.visit(path)),
+            RoutineSave { routine } => routine.visit(term, path),
+            WorkerStart { worker, .. } | Errand { worker, .. } => worker.visit(term, path),
+            Bring { folder, .. } => path(folder),
+            RoomSave { room } => room.members.iter_mut().filter_map(|m| m.term.as_mut()).for_each(term),
+            _ => {}
+        }
+    }
+}
+
+impl crate::bots::Said {
+    fn visit(&mut self, term: OnTerm, path: OnPath) {
+        use crate::bots::Said::*;
+        match self {
+            Term(id) => term(id),
+            View(view) => {
+                path(&mut view.root);
+                view.chats.iter_mut().for_each(|c| term(&mut c.term));
+                let state = &mut view.state;
+                state.bots.iter_mut().for_each(|b| b.visit(term, path));
+                state.items.iter_mut().for_each(|i| i.visit(term, path));
+                state.routines.iter_mut().for_each(|r| r.visit(term, path));
+                state.workers.iter_mut().for_each(|w| w.visit(term, path));
+                let seats = state.rooms.iter_mut().flat_map(|r| {
+                    r.members.iter_mut().chain(r.threads.iter_mut().flat_map(|t| &mut t.members))
+                });
+                seats.filter_map(|m| m.term.as_mut()).for_each(&mut *term);
+            }
+            Errands(all) => all.iter_mut().for_each(|(w, _)| w.visit(term, path)),
+            Olds(all) => all.iter_mut().for_each(|o| path(&mut o.folder)),
+            Number(_) | Text(_) | Plan(_) | Done => {}
+        }
+    }
+}
+
+impl crate::bots::Bot {
+    fn visit(&mut self, term: OnTerm, path: OnPath) {
+        self.home.iter_mut().for_each(term);
+        self.project.iter_mut().for_each(path);
+    }
+}
+
+impl crate::bots::Item {
+    fn visit(&mut self, term: OnTerm, path: OnPath) {
+        self.chat.iter_mut().for_each(term);
+        self.links.iter_mut().for_each(|l| l.visit(path));
+        for event in &mut self.events {
+            match &mut event.what {
+                crate::bots::What::Said { files, .. } => files.iter_mut().for_each(&mut *path),
+                crate::bots::What::Linked(link) => link.visit(path),
+                _ => {}
+            }
+        }
+    }
+}
+
+impl crate::bots::Link {
+    fn visit(&mut self, path: OnPath) {
+        if let Self::File(file) = self {
+            path(file);
+        }
+    }
+}
+
+impl crate::bots::Routine {
+    fn visit(&mut self, term: OnTerm, path: OnPath) {
+        match &mut self.place {
+            crate::bots::Place::Chat(id) => term(id),
+            crate::bots::Place::Folder(folder) => path(folder),
+            _ => {}
+        }
+        self.runs.iter_mut().filter_map(|r| r.term.as_mut()).for_each(term);
+    }
+}
+
+impl crate::bots::Worker {
+    fn visit(&mut self, term: OnTerm, path: OnPath) {
+        self.by.iter_mut().chain(&mut self.term).for_each(term);
+        if !self.place.as_os_str().is_empty() {
+            path(&mut self.place);
         }
     }
 }

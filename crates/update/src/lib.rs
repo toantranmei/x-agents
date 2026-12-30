@@ -7,6 +7,8 @@
 
 #[cfg(feature = "net")]
 mod fetch;
+#[cfg(feature = "net")]
+pub mod newest;
 pub mod news;
 #[cfg(feature = "pack")]
 pub mod pack;

@@ -34,7 +34,7 @@ use x_agents_meet::{Book, Host};
 type Res<T> = Result<T, String>;
 
 const NAME: &str = "XAgentsMayNha";
-const SHOWN: &str = "x-agents · Host";
+const SHOWN: &str = "X Agents · Host";
 fn about() -> &'static str {
     t!("Lets paired machines view and control this machine, even while the screen is locked.")
 }
@@ -45,6 +45,9 @@ pub const TURN_ON: &str = "--bat-dich-vu";
 pub const TURN_OFF: &str = "--tat-dich-vu";
 pub const ADD_SPARE: &str = "--cai-man-hinh-ao";
 pub const DROP_SPARE: &str = "--go-man-hinh-ao";
+/// Cho hoặc thôi cho gỡ app mà không hỏi quyền quản trị.
+pub const GO_ON: &str = "--cho-go-app";
+pub const GO_OFF: &str = "--thoi-cho-go-app";
 /// App nhờ xin quyền quản trị rồi làm việc đi sau lời này.
 pub const ASK: &str = "--xin";
 
@@ -70,12 +73,12 @@ unsafe fn read_wide(text: *const u16) -> String {
     }
 }
 
-fn program() -> PathBuf {
+pub fn program() -> PathBuf {
     home().join("x-agents-may-nha.exe")
 }
 
 /// Nằm dưới Program Files nên người dùng thường không dựng sẵn thư mục giả ở đây được.
-fn data() -> PathBuf {
+pub fn data() -> PathBuf {
     home().join("du-lieu")
 }
 
@@ -85,7 +88,7 @@ pub fn spare_folder() -> PathBuf {
 }
 
 /// Tay nắm của hệ thống, tự đóng.
-struct Handle(HANDLE);
+pub struct Handle(pub HANDLE);
 
 impl Drop for Handle {
     fn drop(&mut self) {
@@ -229,8 +232,10 @@ fn is_user(owner: &str) -> bool {
 fn open_wall(open: bool) {
     let name = format!("name={SHOWN}");
     wall(&["delete", "rule", &name]);
-    // Tên cũ của luật này, tới bản 0.1.3.
-    wall(&["delete", "rule", "name=x-agents · Máy nhà"]);
+    // Tên cũ của luật này, tới bản 0.1.3 và 0.1.8.
+    for old in ["name=x-agents · Máy nhà", "name=x-agents · Host"] {
+        wall(&["delete", "rule", old]);
+    }
     if open {
         let program = format!("program={}", program().display());
         if !wall(&["add", "rule", &name, "dir=in", "action=allow", "protocol=udp", &program]) {
@@ -457,6 +462,8 @@ pub fn admin(words: &[String]) -> i32 {
         TURN_ON => turn_on(word(1), Path::new(word(2))),
         ADD_SPARE => desk::spare::install(&spare_folder()),
         DROP_SPARE => desk::spare::remove(&spare_folder()),
+        GO_ON => crate::errand::allow(true),
+        GO_OFF => crate::errand::allow(false),
         _ => turn_off(),
     };
     match done {
@@ -614,7 +621,7 @@ fn policy() -> Option<u32> {
 /// Nhờ dịch vụ bấm Ctrl+Alt+Del, vì Windows chỉ nhận từ dịch vụ.
 pub fn secure() -> Res<()> {
     if !is_hand() {
-        return Err(t!("To send Ctrl+Alt+Del, turn on \"Use while locked\" in x-agents on the \
+        return Err(t!("To send Ctrl+Alt+Del, turn on \"Use while locked\" in X Agents on the \
              other machine.")
         .into());
     }

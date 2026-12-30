@@ -203,7 +203,7 @@ impl Root {
         let total: u64 = parts.iter().sum();
         // Phần dùng chung giữa các chương trình được đếm nhiều lần, nên tổng có thể vượt RAM thật.
         let whole = load.memory.max(total).max(1) as f32;
-        let mut names = ["x-agents", t!("Browser"), "Agent", t!("Your programs")].into_iter().zip(parts);
+        let mut names = ["X Agents", t!("Browser"), "Agent", t!("Your programs")].into_iter().zip(parts);
         let parts = std::array::from_fn(|_| {
             let (name, size) = names.next().expect("all four parts");
             (name, bytes(size), size as f32 / whole)
@@ -435,7 +435,7 @@ impl Root {
             .border_color(tokens::line())
             .cursor_pointer()
             .child(fold_mark(folded))
-            .child(strong("x-agents").flex_1())
+            .child(strong("X Agents").flex_1())
             .child(cells(whole, None))
             .on_click(self.folds("x-agents".into(), cx));
         let mut rows = vec![head.into_any_element()];

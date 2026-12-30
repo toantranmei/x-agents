@@ -1,8 +1,8 @@
 # Tốc độ so với Orca
 
-Đo ngày 24/12/2026 trên cùng một máy Linux 2 nhân, bản release của x-agents và Orca 1.4.214 (commit 406348a4) tự build phần máy chủ `orcad`. Số giữa của nhiều lần đo.
+Đo ngày 24/12/2026 trên cùng một máy Linux 2 nhân, bản release của X Agents và Orca 1.4.214 (commit 406348a4) tự build phần máy chủ `orcad`. Số giữa của nhiều lần đo.
 
-| Việc | Orca | x-agents | Nhanh hơn / nhẹ hơn |
+| Việc | Orca | X Agents | Nhanh hơn / nhẹ hơn |
 |---|---|---|---|
 | Phần nền khởi động tới lúc nhận lệnh | 3.653 ms | 3,1 ms | khoảng 1.100 lần |
 | Bộ nhớ phần nền, không có terminal (PSS) | 262 MB | khoảng 7 MB | 37 lần |
@@ -64,7 +64,7 @@ Phần app tự làm cho một khung hình (dựng cây, xếp chỗ, sơn), ch�
 
 Đo trên máy 2 nhân, chưa đo trên Mac hay Windows thật.
 
-| Việc | x-agents | `du` |
+| Việc | X Agents | `du` |
 | --- | --- | --- |
 | 147 nghìn file, lần đầu | 2,15 đến 2,5 s | 3,5 đến 4,0 s |
 | 147 nghìn file, lần sau | 0,32 s | khoảng 0,32 s |
@@ -84,7 +84,7 @@ Trên Mac của bạn, zsh không cấu hình mở mất 27 ms, có cấu hình 
 
 ## Chỗ không thể đạt 10 lần
 
-- `cat` qua terminal: hệ điều hành chỉ chuyển được khoảng 81 MB/s qua PTY dù không xử lý gì. x-agents đã ở khoảng 65 MB/s.
+- `cat` qua terminal: hệ điều hành chỉ chuyển được khoảng 81 MB/s qua PTY dù không xử lý gì. X Agents đã ở khoảng 65 MB/s.
 - Mở terminal: phần lớn là thời gian của chính shell.
 - Độ trễ gõ phím: bị chặn bởi nhịp màn hình (8 đến 17 ms) và mạng khi làm từ xa.
 

@@ -14,6 +14,9 @@ pub struct Peer {
     /// Máy đó cho xem màn hình, không chỉ dự án và terminal.
     #[serde(default = "yes")]
     pub desk: bool,
+    /// Khoá phụ của máy này: phần chạy nền của nó dùng để giao việc khi app không mở.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<String>,
 }
 
 pub(crate) fn yes() -> bool {
@@ -38,6 +41,16 @@ impl Book {
         std::fs::read(self.list()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
 
+    /// Những máy để hiện ra; khoá phụ thì đi theo máy của nó.
+    pub fn guests(&self) -> Vec<Peer> {
+        self.peers().into_iter().filter(|p| p.of.is_none()).collect()
+    }
+
+    /// Khoá riêng cho phần chạy nền. Dùng chung khoá với app thì hai bên giành nhau một chỗ ở trạm trung gian.
+    pub fn runner(&self) -> Self {
+        Self { dir: self.dir.join("giao-viec") }
+    }
+
     /// Ghép lại một máy cũ thì chỉ đổi tên nó.
     pub(crate) fn remember(&self, peer: Peer) -> Res<()> {
         let mut all = self.peers();
@@ -48,7 +61,7 @@ impl Book {
 
     pub fn forget(&self, id: &str) -> Res<()> {
         let mut all = self.peers();
-        all.retain(|p| p.id != id);
+        all.retain(|p| p.id != id && p.of.as_deref() != Some(id));
         self.save(&all)
     }
 

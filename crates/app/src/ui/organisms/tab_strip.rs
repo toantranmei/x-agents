@@ -21,10 +21,12 @@ pub(super) fn extra_icon(extra: &Extra) -> &'static str {
         Extra::Web | Extra::Page { .. } => icon::GLOBE,
         Extra::Search => icon::SEARCH,
         Extra::History { .. } => icon::CLOCK,
+        Extra::Bots | Extra::Bot { .. } => icon::BOT,
+        Extra::Room { .. } => icon::PEOPLE,
     }
 }
 
-/// Biểu tượng của trang web, kèm dấu nhỏ khi agent đang dùng nó hoặc trang đang chờ bạn trả lời.
+/// Biểu tượng của trang web. Agent đang lái thì con trỏ của nó nằm đè lên, biểu tượng mờ đi mà vẫn nhận ra trang.
 pub(super) fn page_sign(page: &WebTab, here: bool) -> AnyElement {
     let tint = if here { tokens::text() } else { tokens::dim() };
     let plain = move || glyph(icon::GLOBE, tint).into_any_element();
@@ -37,12 +39,15 @@ pub(super) fn page_sign(page: &WebTab, here: bool) -> AnyElement {
             .with_fallback(plain)
             .into_any_element(),
     };
+    let driven = page.drive.is_some();
     div()
         .relative()
         .flex_none()
-        .when(page.loading, |d| d.opacity(0.5))
-        .child(sign)
-        .when(page.more.agent, |d| d.child(corner_dot(tokens::accent())))
+        .child(div().when(page.loading, |d| d.opacity(0.5)).when(driven, |d| d.opacity(0.35)).child(sign))
+        .when(driven, |d| {
+            let pointer = glyph(icon::ARROW, tokens::accent()).size(px(13.));
+            d.child(pointer.absolute().left(px(2.)).top(px(2.)))
+        })
         .into_any_element()
 }
 

@@ -592,6 +592,18 @@ impl Root {
         if let Some(branch) = branch {
             menu = menu.item(icon::COPY, t!("Copy branch name"), copy(branch));
         }
+        if self.is_stray(path) {
+            let (add, close) = (path.to_owned(), path.to_owned());
+            menu = menu
+                .line()
+                .item(icon::PLUS, t!("Add to projects"), move |this, w, cx| {
+                    this.add_folder(add.clone(), w, cx);
+                })
+                .item(icon::CLOSE, t!("Close everything here"), move |this, w, cx| {
+                    this.close_place(&close, w, cx);
+                })
+                .danger();
+        }
         if let Some((project, tree)) = tree.filter(|(_, w)| !w.main) {
             menu = menu
                 .line()

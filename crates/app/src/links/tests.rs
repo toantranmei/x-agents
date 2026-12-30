@@ -1,5 +1,20 @@
 use super::*;
 
+#[test]
+fn finds_the_picture_an_agent_wrote_about() {
+    let at =
+        |near: &str, name: &str| picture(std::path::Path::new(near), name).map(|p| p.display().to_string());
+    assert_eq!(at("/du/an", "/Users/a/Downloads/1.png").as_deref(), Some("/Users/a/Downloads/1.png"));
+    assert_eq!(at("/du/an", "file:///Users/a/hai%20ba.JPG").as_deref(), Some("/Users/a/hai ba.JPG"));
+    assert_eq!(at("/du/an", "./anh/%C4%91%E1%BA%A3o.webp").as_deref(), Some("/du/an/anh/đảo.webp"));
+    // Dự án ở máy khác thì ảnh cũng ở máy đó.
+    assert_eq!(at("/ssh:2/C:/an", "C:/Users/a/1.png").as_deref(), Some("/ssh:2/C:/Users/a/1.png"));
+    assert_eq!(at("/ssh:2/home/a", "ra/1.png").as_deref(), Some("/ssh:2/home/a/ra/1.png"));
+    for no in ["https://x.vn/1.png", "data:image/png;base64,AAAA", "/etc/passwd", "ghi-chu.md"] {
+        assert_eq!(at("/du/an", no), None, "{no}");
+    }
+}
+
 /// Mỗi dòng là một hàng; `⏎` ở cuối là terminal tự xuống hàng. Hàng rộng `cols` ô.
 fn rows(text: &str, cols: usize) -> Vec<Row> {
     text.lines()

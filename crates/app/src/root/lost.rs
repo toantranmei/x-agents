@@ -125,6 +125,10 @@ impl Root {
 
     /// Thẻ nổi ở giữa phía trên chỗ làm việc. Không đẩy gì đi chỗ khác, để terminal bên dưới giữ nguyên cỡ.
     pub(crate) fn render_lost(&self, cx: &mut Context<Self>) -> Option<Div> {
+        // Đang ở trang Ổ đĩa, Cài đặt hay Plugins thì tấm này chỉ che mất chỗ bấm; cột trái vẫn báo.
+        if self.clean.is_some() || self.settings.is_some() || self.plugins.is_some() {
+            return None;
+        }
         let machine = machine_of_path(self.layout.selected.as_ref()?);
         let host = self.host(machine).filter(|h| h.id != 0)?;
         let stalled = host.client().is_some() && host.signal.stuck;

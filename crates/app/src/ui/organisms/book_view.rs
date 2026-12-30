@@ -129,6 +129,11 @@ impl BookView {
         cx.notify();
     }
 
+    /// `by` là 1, -1, hoặc 0 để vừa khung.
+    pub fn zoom_by(&mut self, by: i8, cx: &mut Context<Self>) {
+        self.set_zoom(if by == 0 { 1. } else { self.zoom * 1.25f32.powi(by.into()) }, cx);
+    }
+
     fn set_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
         self.zoom = zoom.clamp(0.25, 4.);
         self.list.remeasure_items(0..self.book.sizes.len());

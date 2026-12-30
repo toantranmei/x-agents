@@ -306,7 +306,30 @@ pub(crate) struct Installed {
     pub bytes: u64,
     pub folder: Option<PathBuf>,
     pub icon: Option<PathBuf>,
-    command: String,
+    pub command: String,
+    /// Dòng lệnh gỡ im lặng, nếu hãng có khai.
+    pub quiet: Option<String>,
+}
+
+pub(super) fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
+/// Thư mục của hệ thống, hỏi thẳng Windows: biến môi trường thì người dùng thường cũng đặt lại được.
+pub(super) fn slashed_known(which: &windows_sys::core::GUID) -> Option<PathBuf> {
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::SHGetKnownFolderPath;
+    let mut text = std::ptr::null_mut();
+    // SAFETY: hệ thống cấp chuỗi kết thúc bằng 0; đọc xong thì trả lại.
+    unsafe {
+        let found = SHGetKnownFolderPath(which, 0, std::ptr::null_mut(), &mut text);
+        let path = (found >= 0).then(|| {
+            let long = (0..).take_while(|i| *text.add(*i) != 0).count();
+            PathBuf::from(String::from_utf16_lossy(std::slice::from_raw_parts(text, long)))
+        });
+        CoTaskMemFree(text.cast());
+        path
+    }
 }
 
 pub(crate) fn installed() -> Vec<Installed> {
@@ -332,7 +355,10 @@ pub(crate) fn installed() -> Vec<Installed> {
         };
         let text =
             (code == 0).then(|| String::from_utf16_lossy(&room[..(size as usize / 2).saturating_sub(1)]))?;
-        let text = text.trim().trim_matches('"').to_owned();
+        let text = text.trim();
+        // Bọc nháy cả chuỗi thì bỏ; còn `"C:\\A B\\u.exe" /x` thì cặp nháy là của riêng tên chương trình.
+        let inside = text.strip_prefix('"').and_then(|t| t.strip_suffix('"')).filter(|t| !t.contains('"'));
+        let text = inside.unwrap_or(text).to_owned();
         (!text.is_empty()).then_some(text)
     };
     let number = |root: HKEY, key: &str, name: &str| -> u32 {
@@ -369,6 +395,11 @@ pub(crate) fn installed() -> Vec<Installed> {
             else {
                 continue;
             };
+            let folder = text(root, &key, "InstallLocation").map(PathBuf::from);
+            // Game vừa được xoá: Steam chỉ dọn mục này khi mở lại.
+            if name.starts_with("Steam App ") && folder.as_ref().is_some_and(|f| !f.exists()) {
+                continue;
+            }
             let icon = text(root, &key, "DisplayIcon")
                 .map(|i| i.rsplit_once(',').map_or(i.clone(), |(p, _)| p.trim_matches('"').to_owned()))
                 .filter(|i| i.to_lowercase().ends_with(".exe"));
@@ -378,9 +409,10 @@ pub(crate) fn installed() -> Vec<Installed> {
                 maker: text(root, &key, "Publisher"),
                 version: text(root, &key, "DisplayVersion").unwrap_or_default(),
                 bytes: u64::from(number(root, &key, "EstimatedSize")) * 1024,
-                folder: text(root, &key, "InstallLocation").map(PathBuf::from),
+                folder,
                 icon: icon.map(PathBuf::from),
                 command,
+                quiet: text(root, &key, "QuietUninstallString"),
             });
         }
     }
@@ -417,45 +449,6 @@ fn subkeys(root: windows_sys::Win32::System::Registry::HKEY, path: &str) -> Vec<
         RegCloseKey(key);
     }
     out
-}
-
-/// Mở trình gỡ của chính app và chờ tới khi nó biến mất khỏi danh sách. Trình gỡ có thể tự hỏi thêm vài câu.
-pub(crate) fn uninstall(key: &str) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-    if let Some(full) = key.strip_prefix("s:") {
-        return super::store::remove(full);
-    }
-    let find = || installed().into_iter().find(|i| i.key == key);
-    let app = find().ok_or(t!("no longer in the list"))?;
-    let shell = std::env::var_os("ComSpec").unwrap_or_else(|| "cmd.exe".into());
-    // Chuỗi này viết cho dòng lệnh của Windows, tách ra là sai dấu nháy.
-    let line = if app.command.to_lowercase().ends_with(".exe") && Path::new(&app.command).is_file() {
-        format!("\"{}\"", app.command)
-    } else {
-        // `/I` là sửa bản cài, `/X` mới là gỡ.
-        app.command.replace("MsiExec.exe /I", "MsiExec.exe /X")
-    };
-    let mut child = Command::new(shell)
-        .raw_arg(format!("/s /c \"{line}\""))
-        .creation_flags(0x0800_0000)
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    let start = std::time::Instant::now();
-    let mut ended = None;
-    while start.elapsed().as_secs() < 900 {
-        if find().is_none() {
-            return Ok(());
-        }
-        // Nhiều trình gỡ tự chép mình ra chỗ khác rồi thoát ngay, nên còn phải chờ thêm.
-        if ended.is_none() && matches!(child.try_wait(), Ok(Some(_))) {
-            ended = Some(std::time::Instant::now());
-        }
-        if ended.is_some_and(|at| at.elapsed().as_secs() > 120) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(500));
-    }
-    Err(t!("the app's uninstaller did not finish, or you canceled it").into())
 }
 
 pub fn weigh_file(meta: &std::fs::Metadata) -> u64 {
@@ -724,7 +717,7 @@ pub fn foreground(session: &PtySession) -> Option<Foreground> {
     Some(Foreground { id, at_shell: others.is_empty(), name: others.last().and_then(|p| program(*p)) })
 }
 
-struct Open(HANDLE);
+pub(super) struct Open(pub(super) HANDLE);
 
 impl Drop for Open {
     fn drop(&mut self) {

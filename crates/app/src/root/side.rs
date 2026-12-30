@@ -163,12 +163,13 @@ impl Root {
 
     /// Hỏi lại hạn mức của những máy đang có agent.
     pub(crate) fn ask_usage(&mut self, machine: u16, window: &mut Window, cx: &mut Context<Self>) {
-        self.ask_on(machine, Request::Usage, window, cx, move |this, result, _, cx| {
-            if let Ok(Reply::Usage { accounts }) = result
-                && this.usage.get(&machine) != Some(&accounts)
-            {
-                this.usage.insert(machine, accounts);
-                cx.notify();
+        self.ask_on(machine, Request::Usage, window, cx, move |this, result, window, cx| {
+            if let Ok(Reply::Usage { accounts }) = result {
+                if this.usage.get(&machine) != Some(&accounts) {
+                    this.usage.insert(machine, accounts);
+                    cx.notify();
+                }
+                this.ask_live_quotas(machine, window, cx);
             }
         });
     }

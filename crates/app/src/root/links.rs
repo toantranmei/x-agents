@@ -265,10 +265,10 @@ impl Root {
                 this.open_inside(there.clone(), w, cx);
             })
         });
-        let tab = Way::new(icon::GLOBE, t!("x-agents browser"), move |this, w, cx| {
+        let tab = Way::new(icon::GLOBE, t!("X Agents browser"), move |this, w, cx| {
             show(this, tab.clone(), w, cx);
         });
-        let side = Way::new(icon::SPLIT_RIGHT, t!("x-agents browser, side by side"), move |this, w, cx| {
+        let side = Way::new(icon::SPLIT_RIGHT, t!("X Agents browser, side by side"), move |this, w, cx| {
             this.beside(w, cx, |this, w, cx| show(this, side.clone(), w, cx));
         });
         let inside = self.layout.links_inside || machine != 0 && launcher::web_of(url).is_some();

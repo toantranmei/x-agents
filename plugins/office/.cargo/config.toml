@@ -1,0 +1,4 @@
+# office2pdf also builds itself as a DLL. Without this, mingw exports every symbol of Typst from it, and a DLL has room for
+# only 65,535.
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-Clink-arg=-Wl,--exclude-all-symbols"]

@@ -3,7 +3,7 @@
   {
    "id": "browser",
    "name": "Browser",
-   "summary": "Open web pages inside x-agents. You and your agents share it, sign-ins work, and developer tools are included.",
+   "summary": "Open web pages inside X Agents. You and your agents share it, sign-ins work, and developer tools are included.",
    "version": "0.4.2",
    "needs": "0.1.0",
    "systems": {
@@ -96,6 +96,45 @@
      "args": [
       "{1}"
      ]
+    }
+   }
+  },
+  {
+   "id": "office",
+   "name": "Office",
+   "summary": "See Word, Excel and PowerPoint files inside X Agents, without Office installed. Runs only while a file is opening.",
+   "version": "0.1.0",
+   "needs": "0.1.9",
+   "systems": {
+    "mac-arm64": {
+     "parts": [
+      {
+       "kind": "zip",
+       "from": "https://github.com/toantranmei/x-agents/releases/download/office-0.1.0/office-mac-arm64.zip"
+      }
+     ],
+     "exe": "{0}/x-agents-office",
+     "args": []
+    },
+    "linux-x64": {
+     "parts": [
+      {
+       "kind": "zip",
+       "from": "https://github.com/toantranmei/x-agents/releases/download/office-0.1.0/office-linux-x64.zip"
+      }
+     ],
+     "exe": "{0}/x-agents-office",
+     "args": []
+    },
+    "windows-x64": {
+     "parts": [
+      {
+       "kind": "zip",
+       "from": "https://github.com/toantranmei/x-agents/releases/download/office-0.1.0/office-windows-x64.zip"
+      }
+     ],
+     "exe": "{0}/x-agents-office.exe",
+     "args": []
     }
    }
   }

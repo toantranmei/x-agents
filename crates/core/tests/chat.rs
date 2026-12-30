@@ -7,7 +7,9 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use x_agents_core::agents::Kind;
-use x_agents_core::chat::{Act, Answer, Does, Fix, Item, Mirror, Mode, Part, Phase, Ran, Sent, Tone, What};
+use x_agents_core::chat::{
+    Act, Answer, Does, Fix, Item, Mirror, Mode, Part, Phase, Ran, Sent, Subject, Tone, What,
+};
 use x_agents_core::client::{Client, Incoming};
 use x_agents_core::daemon::{Options, run};
 use x_agents_core::paths::Paths;
@@ -294,6 +296,79 @@ fn real(name: &str) -> Option<String> {
 fn the_real_claude() {
     let Some(command) = real("X_AGENTS_THU_CLAUDE") else { return };
     everything(Kind::Claude, &command);
+}
+
+/// Các con số `/usage`, `/context`, `/mcp` cho xem, rồi `/clear`.
+fn tells_about_itself(name: &str, command: &str) {
+    let rig = Rig::new(name);
+    let mut chat = rig.open(Kind::Claude, command, None);
+    for subject in [Subject::Usage, Subject::Context, Subject::Mcp] {
+        chat.act(Act::Look(subject)).unwrap();
+    }
+    chat.until("các con số", |c| {
+        c.looks.spent.is_some() && c.looks.filled.is_some() && c.looks.servers.is_some()
+    });
+    assert!(chat.copy.looks.trouble.is_empty(), "{:?}", chat.copy.looks);
+    let filled = chat.copy.looks.filled.clone().unwrap();
+    assert!(filled.all >= 100_000 && filled.used > 0 && filled.folds > filled.used, "{filled:?}");
+    let sum: u64 = filled.parts.iter().map(|p| p.tokens).sum();
+    assert!(sum > 0 && sum <= filled.used + filled.used / 10, "{filled:?}");
+
+    chat.say("xin chào");
+    chat.until("trả lời", |c| {
+        c.info.phase == Phase::Idle && matches!(c.items.last(), Some(i) if i.id > 0)
+    });
+    let before = chat.copy.info.session.clone();
+    chat.act(Act::Rename("tên tôi đặt".into())).unwrap();
+    let Reply::Terms { terms } = rig.client.call(Request::TermList).unwrap() else { panic!() };
+    assert_eq!(terms[0].agent.as_ref().unwrap().task, "tên tôi đặt");
+    chat.act(Act::Clear).unwrap();
+    chat.until("trang trắng", |c| c.items.is_empty() && c.info.title.is_empty() && c.looks.spent.is_none());
+    assert_eq!((chat.copy.info.context.0, chat.copy.info.cost), (0, 0.));
+    assert!(chat.copy.info.session.is_none());
+    chat.say("lần hai");
+    chat.until("câu mới", |c| c.info.phase == Phase::Idle && c.items.len() > 1);
+    assert_ne!(chat.copy.info.session, before);
+    // Người mở lại sau cũng chỉ thấy cuộc mới.
+    let (other, events) = Rig::join(&rig.paths);
+    other.call(Request::Chat { term: chat.term, act: Act::Watch }).unwrap();
+    let mut copy = Mirror::default();
+    while copy.items.len() < chat.copy.items.len() {
+        if let Event::Chat { changes, .. } = events.recv_timeout(Duration::from_secs(5)).unwrap() {
+            changes.into_iter().for_each(|c| _ = copy.apply(c));
+        }
+    }
+    assert_eq!(copy.items, chat.copy.items);
+}
+
+#[test]
+fn claude_tells_about_itself() {
+    let rig = Rig::new("ke-gia");
+    let id = r#"id=$(sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p' <<<"$line")"#;
+    let tell = |what: &str, body: &str| {
+        let line = format!(
+            r#"{{"type":"control_response","response":{{"subtype":"success","request_id":"$id","response":{body}}}}}"#
+        );
+        format!("*'\"{what}\"'*) {id}; echo \"{}\";;\n", line.replace('"', "\\\""))
+    };
+    let own = [
+        tell("get_usage", r#"{"session":{"total_cost_usd":1},"rate_limits":null}"#),
+        tell(
+            "get_context_usage",
+            r#"{"totalTokens":900,"maxTokens":200000,"autoWindowAhead":160000,"categories":[{"id":"messages","name":"Messages","tokens":900,"kind":"used"}]}"#,
+        ),
+        tell("mcp_status", r#"{"mcpServers":[]}"#),
+    ];
+    let command =
+        rig.fake(&ECHO.replacen("case \"$line\" in\n", &format!("case \"$line\" in\n{}", own.concat()), 1));
+    tells_about_itself("ke", &command);
+}
+
+/// `X_AGENTS_THU_KE`: lệnh gọi Claude thật. Khoá giả cũng được, vì không câu hỏi nào ở đây cần tới máy chủ.
+#[test]
+fn the_real_claude_tells_about_itself() {
+    let Some(command) = real("X_AGENTS_THU_KE") else { return };
+    tells_about_itself("ke-that", &command);
 }
 
 #[test]

@@ -116,7 +116,7 @@ pub fn install(folder: &Path) -> Res<()> {
     }
     if find().is_some() {
         return Err(t!("This machine already has a Virtual Display Driver from another program, \
-             so x-agents leaves it alone. Remove it and try again.")
+             so X Agents leaves it alone. Remove it and try again.")
         .into());
     }
     let done = put_in(folder);

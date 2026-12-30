@@ -13,9 +13,108 @@ use crate::ui::tokens;
 use gpui::{prelude::*, *};
 use x_agents_core::agents;
 use x_agents_core::fold::fold;
+use x_agents_core::guide::GuideState;
 use x_agents_lang::t;
 
 impl Root {
+    /// Mỗi chương trình một dòng: có chưa, đăng nhập chưa, và nút làm việc còn thiếu.
+    fn tool_rows(&self, page: &SettingsPage, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let many = page.tools.len() > 1;
+        let mut out = Vec::new();
+        for (machine, tools) in &page.tools {
+            let machine = *machine;
+            let whose =
+                self.host(machine).filter(|_| many).map(|h| format!("{} · ", h.name)).unwrap_or_default();
+            for tool in tools {
+                let name = tool.program.label();
+                let state = match (tool.installed, tool.signed) {
+                    (false, _) => t!("Not found on this machine"),
+                    (true, Some(false)) => t!("Installed, not signed in"),
+                    (true, Some(true)) => t!("Installed and signed in"),
+                    (true, None) => t!("Installed"),
+                };
+                let newest = tool.version.as_ref().and_then(|own| {
+                    let there = self.newest.all.get(tool.program.command())?;
+                    x_agents_update::newest::is_later(there, own).then_some(there)
+                });
+                let state = match (&tool.version, newest) {
+                    (Some(own), Some(there)) => format!("{state} · {own} · {}", t!("version {there} is out")),
+                    (Some(own), None) => format!("{state} · {own}"),
+                    _ => state.to_owned(),
+                };
+                let id = SharedString::from(format!("cong-cu-{machine}-{}", tool.program.command()));
+                let run = |what: &str, label: String, line: String, main: bool, cx: &mut Context<Self>| {
+                    let id = SharedString::from(format!("{id}-{what}"));
+                    button(id, label.clone(), main.then(tokens::accent)).on_click(cx.listener(
+                        move |this, _, w, cx| {
+                            this.run_for_tool(machine, format!("{label} {name}"), line.clone(), w, cx)
+                        },
+                    ))
+                };
+                let act = match (tool.installed, &tool.install, &tool.login) {
+                    (false, Some(line), _) => Some(run("cai", t!("Install").into(), line.clone(), true, cx)),
+                    (false, None, _) => {
+                        let page = tool.page.clone();
+                        let open = button(id.clone(), t!("Open the download page"), None);
+                        Some(open.on_click(move |_, _, cx| cx.open_url(&page)))
+                    }
+                    (true, _, Some(line)) if tool.signed != Some(true) => {
+                        Some(run("vao", t!("Sign in").into(), line.clone(), tool.signed == Some(false), cx))
+                    }
+                    _ => None,
+                };
+                let renew = match (newest, &tool.update) {
+                    (Some(_), Some(line)) => Some(run("moi", t!("Update").into(), line.clone(), true, cx)),
+                    _ => None,
+                };
+                out.push(
+                    setting_line(
+                        name,
+                        format!("{whose}{state}"),
+                        div().flex().gap_2().children(act).children(renew),
+                    )
+                    .into_any_element(),
+                );
+            }
+        }
+        if !out.is_empty() {
+            let again = button("do-lai", t!("Check again"), None)
+                .on_click(cx.listener(|this, _, w, cx| this.look_at_tools(w, cx)));
+            out.push(div().flex().child(again).into_any_element());
+        }
+        out
+    }
+
+    /// Mỗi agent một dòng, ghi rõ file nào sẽ được viết và ở máy nào.
+    fn guide_rows(&self, page: &SettingsPage, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let many = page.guides.len() > 1;
+        let mut out = Vec::new();
+        for (machine, guides) in &page.guides {
+            let machine = *machine;
+            let whose =
+                self.host(machine).filter(|_| many).map(|h| format!("{} · ", h.name)).unwrap_or_default();
+            for guide in guides {
+                let kind = guide.kind;
+                let path = guide.path.display();
+                let (about, action) = match guide.state {
+                    GuideState::Absent => (t!("Will write {path}"), Some((t!("Install"), true))),
+                    GuideState::Installed => (t!("Written to {path}"), Some((t!("Remove"), false))),
+                    GuideState::Foreign => {
+                        (t!("{path} was changed or written by something else, so it is left alone."), None)
+                    }
+                };
+                let act = action.map(|(label, on)| {
+                    let id = SharedString::from(format!("huong-dan-{machine}-{}", kind.name()));
+                    button(id, label, None)
+                        .on_click(cx.listener(move |this, _, w, cx| this.set_guide(machine, kind, on, w, cx)))
+                });
+                let line = setting_line(kind.label(), format!("{whose}{about}"), div().children(act));
+                out.push(line.into_any_element());
+            }
+        }
+        out
+    }
+
     fn pair_rows(
         &self,
         list: List,
@@ -148,7 +247,21 @@ impl Root {
 
     pub(crate) fn font_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let size = self.layout.font_size;
-        self.stepper(t!("Text size"), "chu", format!("{size:.0}"), [size - 1., size + 1.], Self::zoom, cx)
+        self.stepper(
+            t!("Terminal text size"),
+            "chu",
+            format!("{size:.0}"),
+            [size - 1., size + 1.],
+            Self::zoom,
+            cx,
+        )
+    }
+
+    fn reading_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let now = self.layout.reading;
+        let shown = format!("{:.0}%", now * 100.);
+        let steps = [now - 0.1, now + 0.1];
+        self.stepper(t!("Files and chats"), "doc", shown, steps, Self::zoom_reading, cx)
     }
 
     /// Những phông chữ đều nét đang có trong máy. Dấu nhắc nhiều biểu tượng cần một phông Nerd Font.
@@ -359,7 +472,7 @@ impl Root {
         };
         let by_browser = segmented()
             .child(inside("mo-ngoai", t!("System browser"), false, cx))
-            .child(inside("mo-trong", t!("x-agents browser"), true, cx));
+            .child(inside("mo-trong", t!("X Agents browser"), true, cx));
         let pace = |id: &'static str, label: &'static str, pace: Pace, cx: &mut Context<Self>| {
             chip(id, label, self.layout.scroll == pace).px_2p5().on_click(cx.listener(
                 move |this, _, w, cx| {
@@ -381,7 +494,7 @@ impl Root {
             .into_any_element(),
             setting_line(
                 t!("Open web pages in"),
-                t!("Without the browser plugin, the x-agents browser is a live picture of Chrome."),
+                t!("Without the browser plugin, the X Agents browser is a live picture of Chrome."),
                 by_browser,
             )
             .into_any_element(),
@@ -408,10 +521,10 @@ impl Root {
             group(
                 Section::Look,
                 t!("Size"),
-                t!("Text size applies to terminals, files and changes. Interface size \
+                t!("Terminals and reading each have their own text size. Interface size \
                  scales everything."),
                 t!("font cỡ chữ terminal phóng to thu nhỏ zoom scale"),
-                vec![self.font_row(cx), self.scale_row(cx), self.family_row(cx)],
+                vec![self.font_row(cx), self.reading_row(cx), self.scale_row(cx), self.family_row(cx)],
             ),
             group(
                 Section::Terminal,
@@ -448,6 +561,25 @@ impl Root {
                  it empty to hide the agent from the menu."),
                 "claude codex cursor lệnh alias command",
                 agents.collect(),
+            ),
+            group(
+                Section::Agent,
+                t!("Programs X Agents works with"),
+                t!(
+                    "Install runs the official command in a terminal, so you see what it does. GitHub CLI is \
+                 for pull requests, issues and CI."
+                ),
+                "cài install gh github git claude codex cursor đăng nhập sign in login",
+                self.tool_rows(page, cx),
+            ),
+            group(
+                Section::Agent,
+                t!("Teach agents the x-agents command"),
+                t!("So they open other agents, make worktrees and use the browser the right way. Claude \
+                 already knows. Codex and Cursor only read a file in your home folder, written when you \
+                 choose Install and kept up to date after that."),
+                "skill hướng dẫn guide worktree codex cursor instructions",
+                self.guide_rows(page, cx),
             ),
             group(
                 Section::Agent,
@@ -513,7 +645,7 @@ impl Root {
                                     crate::bell::ask();
                                     crate::bell::ring(
                                         "thu".into(),
-                                        "x-agents".into(),
+                                        "X Agents".into(),
                                         t!("Notifications work. Click one to go to its agent.").into(),
                                         cx,
                                     );
@@ -521,7 +653,7 @@ impl Root {
                             ))
                         })
                         .when(self.layout.notify && crate::bell::is_blocked(), |d| {
-                            d.child(note(t!("macOS has not allowed x-agents to send notifications."))).child(
+                            d.child(note(t!("macOS has not allowed X Agents to send notifications."))).child(
                                 button("mo-bao", t!("Open System Settings"), Some(tokens::accent()))
                                     .on_click(|_, _, cx| cx.open_url(crate::bell::SWITCH)),
                             )
@@ -547,6 +679,9 @@ impl Root {
                 self.meet_rows(page, cx),
             ),
         ];
+        #[cfg(target_os = "macos")]
+        all.extend(self.permit_groups(page, cx));
+        all.extend(self.login_groups(page, cx));
         all.extend(self.home_groups(page, cx));
         all.extend([
             group(
@@ -562,7 +697,7 @@ impl Root {
             group(
                 Section::Remote,
                 t!("Remote screen: keyboard and mouse"),
-                t!("Turn on input methods on the Windows machine: x-agents sends keys, \
+                t!("Turn on input methods on the Windows machine: X Agents sends keys, \
                  not finished text."),
                 "phím command ctrl windows cuộn chuột tab unikey keyboard mouse scroll",
                 self.hand_rows(cx),

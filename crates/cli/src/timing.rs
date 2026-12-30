@@ -44,8 +44,8 @@ pub fn run(paths: &Paths) -> Res<()> {
     };
     line(t!("bare shell, no config loaded"), middle(|| direct(&shell, bare)));
     line(t!("shell with your config"), middle(|| direct(&shell, &["-l"])));
-    line(t!("opened in x-agents, nothing prepared yet"), middle(|| through(paths, false)));
-    line(t!("opened in x-agents, with a shell ready"), middle(|| through(paths, true)));
+    line(t!("opened in X Agents, nothing prepared yet"), middle(|| through(paths, false)));
+    line(t!("opened in X Agents, with a shell ready"), middle(|| through(paths, true)));
     if name == "zsh" {
         println!(
             "{}",

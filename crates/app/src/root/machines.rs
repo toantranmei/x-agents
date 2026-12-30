@@ -47,6 +47,11 @@ fn peer(paths: &Paths, key: &str) -> Result<x_agents_meet::Peer, String> {
     known.ok_or_else(|| t!("This machine is no longer in the paired list.").into())
 }
 
+/// Nhờ máy đã ghép nhận khoá của phần chạy nền ở đây.
+pub(super) fn introduce(paths: &Paths, key: &str) -> Result<(), String> {
+    x_agents_meet::introduce(&visitor(paths), &peer(paths, key)?)
+}
+
 /// File chạy phần nền. Trên Windows app không có cửa sổ lệnh, nên phần nền là file riêng nằm cạnh nó.
 fn daemon_exe() -> PathBuf {
     let own = crate::fresh::own_exe().to_owned();
@@ -70,7 +75,7 @@ fn renew(paths: &Paths, remote: Option<&Machine>, old: &Client) -> bool {
 }
 
 /// Bản không tự nói số phiên bản là bản từ trước khi có câu trả lời này.
-fn is_older(theirs: &str, ours: &str) -> bool {
+pub(super) fn is_older(theirs: &str, ours: &str) -> bool {
     theirs.is_empty() || x_agents_update::news::is_newer(ours, theirs)
 }
 
@@ -213,6 +218,7 @@ impl Root {
         self.use_theme(window, cx);
         self.ask_usage(machine, window, cx);
         self.watch_volume(machine, window, cx);
+        self.look_at_bots(machine, window, cx);
         self.settle(window, cx);
         if machine != 0 {
             self.measure(machine, cx);
@@ -397,7 +403,7 @@ impl Root {
             self.projects.iter().find(|p| machine_of_project(&p.id) == machine).map(|p| p.path.clone());
         let Some(cwd) = place else {
             let name = self.host(machine).map_or(String::new(), |h| h.name.clone());
-            return self.say(t!("Open x-agents on {name} and update it there."), cx);
+            return self.say(t!("Open X Agents on {name} and update it there."), cx);
         };
         if let Some(host) = self.host_mut(machine) {
             host.later = true;

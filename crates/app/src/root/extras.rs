@@ -3,6 +3,7 @@
 use super::*;
 use crate::ask::ask;
 use crate::layout::{CHROME, Extra, LOCAL};
+use crate::ui::organisms::bots::{BotsPane, Page as BotsPage};
 use crate::ui::organisms::changes_pane::{ChangesEvent, ChangesPane};
 use crate::ui::organisms::file_pane::{FileEvent, FilePane};
 use crate::ui::organisms::history_pane::{HistoryEvent, HistoryPane};
@@ -20,6 +21,7 @@ pub(crate) enum ExtraView {
     Web(Entity<WebPane>),
     Search(Entity<SearchPane>),
     History(Entity<HistoryPane>),
+    Bots(Entity<BotsPane>),
 }
 
 impl ExtraView {
@@ -30,6 +32,7 @@ impl ExtraView {
             ExtraView::Web(v) => v.read(cx).focus.clone(),
             ExtraView::Search(v) => v.read(cx).input.read(cx).focus.clone(),
             ExtraView::History(v) => v.read(cx).focus.clone(),
+            ExtraView::Bots(v) => v.read(cx).focus.clone(),
         }
     }
 
@@ -44,6 +47,7 @@ impl ExtraView {
             ExtraView::Web(v) => v.clone().into(),
             ExtraView::Search(v) => v.clone().into(),
             ExtraView::History(v) => v.clone().into(),
+            ExtraView::Bots(v) => v.clone().into(),
         }
     }
 
@@ -54,6 +58,7 @@ impl ExtraView {
             ExtraView::Web(v) => v.update(cx, |v, cx| v.set_visible(visible, cx)),
             ExtraView::Search(v) => v.update(cx, |v, cx| v.set_visible(visible, cx)),
             ExtraView::History(v) => v.update(cx, |v, _| v.visible = visible),
+            ExtraView::Bots(v) => v.update(cx, |v, cx| v.set_visible(visible, cx)),
         }
     }
 }
@@ -488,6 +493,23 @@ impl Root {
                 }));
                 ExtraView::History(view)
             }
+            Extra::Bots | Extra::Bot { .. } | Extra::Room { .. } => {
+                let page = match extra {
+                    Extra::Bot { bot } => BotsPage::Bot(bot),
+                    Extra::Room { room } => BotsPage::Room(room),
+                    _ => BotsPage::Board,
+                };
+                let known = self.bots.get(&machine).map(|b| b.view.clone()).unwrap_or_default();
+                let projects = self.projects_of(machine);
+                let whose = self.host(machine).filter(|_| self.hosts.len() > 1).map(|h| h.name.clone());
+                let whose = whose.unwrap_or_default();
+                let around = self.around_bots(machine);
+                let view = cx.new(|cx| BotsPane::new(page, client, known, projects, whose, around, cx));
+                kept.push(cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
+                    this.bots_said(machine, event, window, cx);
+                }));
+                ExtraView::Bots(view)
+            }
             Extra::Web | Extra::Page { .. } => {
                 let page = if let Extra::Page { id, .. } = extra { Some(id) } else { None };
                 let page = page.filter(|id| id != CHROME);
@@ -568,6 +590,10 @@ impl Root {
             Extra::File { path } => folder_name(path),
             Extra::Changes => t!("Changes").into(),
             Extra::Search => t!("Search").into(),
+            Extra::Bots => t!("Bots").into(),
+            // Tên bot đã có ở tab chat của nó ngay bên cạnh.
+            Extra::Bot { .. } => t!("Overview").into(),
+            Extra::Room { room } => self.room_named(id, *room).unwrap_or_else(|| t!("Group").into()),
             Extra::History { file: None } => t!("History").into(),
             Extra::History { file: Some(file) } => t!("History of {}", folder_name(Path::new(file))),
             Extra::Page { id: page, .. } if page != CHROME => {

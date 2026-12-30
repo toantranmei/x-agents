@@ -103,10 +103,11 @@ pub fn machine_header(
         .hover(|s| s.bg(tokens::hover()))
         .flex()
         .items_center()
-        .gap_1p5()
+        .gap_2()
         .cursor_pointer()
         .text_color(tint)
-        .child(glyph(sign, tint))
+        // Rộng bằng ô chữ của dự án, để hình và tên thẳng cột với các dòng bên dưới.
+        .child(div().flex_none().w(px(18.)).flex().justify_center().child(glyph(sign, tint)))
         .child(strong(name.to_owned()).min_w_0().truncate())
         .child(div().flex_1().min_w(px(58.)).overflow_hidden().flex().items_center().text_xs().child(about))
         .child(

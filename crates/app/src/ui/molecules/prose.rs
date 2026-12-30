@@ -2,6 +2,7 @@
 
 use crate::highlight::{self, Inks};
 use crate::markdown::{Block, Rich};
+use crate::pictures::Look;
 use crate::ui::atoms::{Looks, back, icon, icon_button, ink_color, looks_of, note};
 use crate::ui::molecules::coming_line;
 use crate::ui::pick::Pick;
@@ -48,6 +49,7 @@ pub struct Prose<'a> {
     pick: &'a Pick,
     on_touch: OnTouch,
     coming: Option<&'a HashMap<String, Far>>,
+    looks: Option<&'a HashMap<String, Look>>,
     /// Số của đoạn kế tiếp.
     next: usize,
 }
@@ -60,13 +62,54 @@ impl<'a> Prose<'a> {
         pick: &'a Pick,
         on_touch: OnTouch,
     ) -> Self {
-        Self { images, inks, pick, on_touch, coming: None, next: part(block, 0) }
+        Self { images, inks, pick, on_touch, coming: None, looks: None, next: part(block, 0) }
     }
 
     /// Những ảnh còn đang tải.
     pub fn coming(mut self, coming: &'a HashMap<String, Far>) -> Self {
         self.coming = Some(coming);
         self
+    }
+
+    /// Ảnh lấy từ kho chung, bấm vào thì mở. Dành cho lời agent: ảnh nằm rải rác trên máy của nó.
+    pub fn looks(mut self, looks: &'a HashMap<String, Look>) -> Self {
+        self.looks = Some(looks);
+        self
+    }
+
+    /// Ảnh trong lời agent. Chưa hiện được thì chữ thay cho nó vẫn bấm được.
+    fn shot(&mut self, looks: &HashMap<String, Look>, path: &str, alt: &str) -> AnyElement {
+        let id = self.next;
+        self.next += 1;
+        // Đường dẫn đủ thì viết kiểu `file://`, để `%20` trong đó được hiểu là dấu cách.
+        let url = if path.starts_with('/') { format!("file://{path}") } else { path.to_owned() };
+        let open = self.on_touch.clone();
+        let shell = div()
+            .id(("anh", id))
+            .cursor_pointer()
+            .on_click(move |_, window, cx| open(Touch::Link(url.clone()), window, cx));
+        match looks.get(path) {
+            Some(Look::Ready(image)) => {
+                // Hình chụp màn hình dài thì thu cho vừa mắt, bấm vào mới xem đủ.
+                let size = image.size(0);
+                // GPUI vẽ SVG to gấp đôi cho nét.
+                let dense = if path.to_lowercase().ends_with(".svg") { 2. } else { 1. };
+                let side = |px: DevicePixels| (px.0 as f32 / dense).max(1.);
+                let (w, h) = (side(size.width), side(size.height));
+                let fit = (640. / w).min(420. / h).min(1.);
+                let mut room = shell.max_w_full().w(px(w * fit));
+                room.style().aspect_ratio = Some(w / h);
+                room.child(
+                    img(image.clone()).size_full().object_fit(ObjectFit::Contain).rounded(tokens::radius()),
+                )
+                .into_any_element()
+            }
+            Some(Look::Loading(far)) => waiting(*far),
+            _ => shell
+                .text_color(tokens::busy())
+                .child(t!("[image: {}]", if alt.is_empty() { path } else { alt }))
+                .into_any_element(),
+        }
     }
 
     fn all(&mut self, blocks: &[Block]) -> Vec<AnyElement> {
@@ -217,22 +260,30 @@ impl<'a> Prose<'a> {
                 }
                 table.into_any_element()
             }
+            Block::Image(path, alt) if let Some(looks) = self.looks => self.shot(looks, path, alt),
             Block::Image(path, alt) => match self.images.get(path) {
                 Some(image) => img(image.clone()).max_w_full().into_any_element(),
-                None if self.coming.is_some_and(|c| c.contains_key(path)) => div()
-                    .max_w_full()
-                    .w(px(320.))
-                    .h(px(140.))
-                    .rounded(tokens::radius())
-                    .bg(tokens::panel())
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(coming_line(self.coming.and_then(|c| c.get(path).copied().flatten())))
-                    .into_any_element(),
+                None if self.coming.is_some_and(|c| c.contains_key(path)) => {
+                    waiting(self.coming.and_then(|c| c.get(path).copied().flatten()))
+                }
                 None => note(t!("[image: {}]", if alt.is_empty() { path } else { alt })).into_any_element(),
             },
             Block::Rule => div().h(px(1.)).my_1().bg(tokens::line()).into_any_element(),
         }
     }
+}
+
+/// Chỗ của một ảnh còn đang tải.
+fn waiting(far: Far) -> AnyElement {
+    div()
+        .max_w_full()
+        .w(px(320.))
+        .h(px(140.))
+        .rounded(tokens::radius())
+        .bg(tokens::panel())
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(coming_line(far))
+        .into_any_element()
 }

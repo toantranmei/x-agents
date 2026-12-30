@@ -162,6 +162,17 @@ fn attribute(tag: &str, name: &str) -> Option<String> {
 }
 
 impl Block {
+    /// Đường dẫn của mọi ảnh trong khối này.
+    pub fn pictures(&self) -> Vec<&str> {
+        match self {
+            Block::Image(path, _) => vec![path],
+            Block::Item(_, _, inside) | Block::Quote(inside) => {
+                inside.iter().flat_map(Block::pictures).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// Chữ của từng đoạn bên trong, đúng thứ tự vẽ.
     pub fn texts<'a>(&'a self, out: &mut Vec<&'a str>) {
         match self {

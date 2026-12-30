@@ -2,6 +2,7 @@
 
 use super::claude::Claude;
 use super::{Brain, Talk};
+use crate::agents::Kind;
 use serde_json::{Value, json};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -13,7 +14,68 @@ const TAIL: u64 = 12 * 1024 * 1024;
 
 /// Phiên này nằm ở file nào, trong mọi thư mục cấu hình của người dùng.
 pub fn find(user: &Path, id: &str) -> Option<PathBuf> {
-    crate::accounts::homes(user, crate::agents::Kind::Claude).iter().find_map(|home| inside(home, id))
+    // Phiên đã chuyển tài khoản thì có ở vài nơi; bản ghi sau cùng mới là bản đang dùng.
+    let written = |f: &PathBuf| f.metadata().and_then(|m| m.modified()).ok();
+    let homes = crate::accounts::homes(user, crate::agents::Kind::Claude);
+    homes.iter().filter_map(|home| inside(home, id)).max_by_key(written)
+}
+
+/// Chép phiên `id` sang thư mục cấu hình `to` để tài khoản ở đó nói tiếp được. Bản cũ để nguyên.
+pub fn carry(user: &Path, kind: Kind, id: &str, to: &Path) -> std::io::Result<()> {
+    let missing = || std::io::Error::from(std::io::ErrorKind::NotFound);
+    let (file, root) = match kind {
+        Kind::Claude => {
+            let file = find(user, id).ok_or_else(missing)?;
+            let root = file.ancestors().nth(3).map(Path::to_path_buf);
+            (file, root.ok_or_else(missing)?)
+        }
+        Kind::Codex => {
+            let homes = crate::accounts::homes(user, kind);
+            let own = |home: &PathBuf| Some((rollout(&home.join("sessions"), id, 0)?, home.clone()));
+            let written = |(f, _): &(PathBuf, PathBuf)| f.metadata().and_then(|m| m.modified()).ok();
+            homes.iter().filter_map(own).max_by_key(written).ok_or_else(missing)?
+        }
+        Kind::Cursor => return Ok(()),
+    };
+    if root == to {
+        return Ok(());
+    }
+    let place = to.join(file.strip_prefix(&root).map_err(|_| missing())?);
+    std::fs::create_dir_all(place.parent().ok_or_else(missing)?)?;
+    std::fs::copy(&file, &place)?;
+    // Việc của agent con và kết quả dài của công cụ nằm trong thư mục cùng tên.
+    let beside = file.with_extension("");
+    if kind == Kind::Claude && beside.is_dir() {
+        copy_all(&beside, &place.with_extension(""))?;
+    }
+    Ok(())
+}
+
+fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let (kind, to) = (entry.file_type()?, to.join(entry.file_name()));
+        if kind.is_dir() {
+            copy_all(&entry.path(), &to)?;
+        } else if kind.is_file() {
+            std::fs::copy(entry.path(), to)?;
+        }
+    }
+    Ok(())
+}
+
+/// `sessions/năm/tháng/ngày/rollout-…-<mã>.jsonl`.
+fn rollout(dir: &Path, id: &str, depth: u32) -> Option<PathBuf> {
+    let mut all: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).collect();
+    all.sort();
+    all.into_iter().rev().find_map(|path| {
+        if depth < 3 {
+            return path.is_dir().then(|| rollout(&path, id, depth + 1)).flatten();
+        }
+        let name = path.file_name()?.to_string_lossy().into_owned();
+        (name.starts_with("rollout-") && name.ends_with(&format!("{id}.jsonl"))).then_some(path)
+    })
 }
 
 /// Bản ghi phiên `id` trong thư mục cấu hình `home` của một tài khoản.

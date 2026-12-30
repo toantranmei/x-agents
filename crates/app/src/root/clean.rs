@@ -67,7 +67,7 @@ impl Root {
         let looking = looking.collect();
         let here = self.layout.selected.as_ref().map_or(0, |p| machine_of_path(p));
         let here = if self.client_on(here).is_some() { here } else { 0 };
-        let disk = Disk::new(tab, here);
+        let disk = self.new_disk(tab, here);
         self.clean = Some(CleanPage { focus, disk, all, sure: false, deleting: 0, _looking: looking });
         self.poll_disk(cx);
         self.measure_again(false, cx);

@@ -6,7 +6,7 @@ use crate::desk::{self, Desk};
 use crate::work::{self, Office};
 use crate::{LONGEST, PAIR, PATIENCE, PORT, PROBE, Res, fail, open, probe, runtime};
 use iroh::endpoint::Connection;
-use iroh::{Endpoint, SecretKey};
+use iroh::{Endpoint, EndpointId, SecretKey};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -158,7 +158,7 @@ impl Host {
     ) -> Res<Self> {
         // Lấy khoá một lần ở đây: hai cửa cùng tự lấy thì lần chạy đầu sẽ tạo ra hai khoá.
         let key = book.key()?;
-        let view = View { peers: book.peers(), ..View::default() };
+        let view = View { peers: book.guests(), ..View::default() };
         let shared = Arc::new(Shared {
             book,
             name,
@@ -196,6 +196,8 @@ impl Host {
 
     /// Máy này không vào được nữa, cho tới khi ghép lại.
     pub fn forget(&self, id: &str) {
+        let own = |p: &Peer| p.id == id || p.of.as_deref() == Some(id);
+        let ids: Vec<String> = self.shared.book.peers().into_iter().filter(own).map(|p| p.id).collect();
         let result = self.shared.book.forget(id);
         // Đang điều khiển thì ngắt ngay.
         let mut driving = self.shared.driving();
@@ -203,10 +205,10 @@ impl Host {
             driving.take().inspect(|c| c.close(1u32.into(), b"stranger"));
         }
         drop(driving);
-        for line in self.shared.working().iter().filter(|c| c.remote_id().to_string() == id) {
+        for line in self.shared.working().iter().filter(|c| ids.contains(&c.remote_id().to_string())) {
             line.close(1u32.into(), b"stranger");
         }
-        let peers = self.shared.book.peers();
+        let peers = self.shared.book.guests();
         self.shared.change(|v| (v.peers, v.error) = (peers, result.err()));
     }
 
@@ -264,11 +266,23 @@ async fn welcome(shared: &Arc<Shared>, key: SecretKey) -> Res<()> {
     Ok(())
 }
 
+/// Khách đã ghép xin cho khoá phụ của chính nó. Khoá phụ thì không xin thêm được khoá nào nữa.
+fn trust(shared: &Shared, connection: &Connection) -> work::Trust {
+    let (book, of) = (shared.book.clone(), connection.remote_id().to_string());
+    Arc::new(move |id: EndpointId| {
+        let guest = book.peers().into_iter().find(|p| p.id == of && p.of.is_none());
+        let guest =
+            guest.ok_or(t!("The other machine removed this one from its list. Please pair again."))?;
+        book.remember(Peer { id: id.to_string(), of: Some(of.clone()), ..guest })
+    })
+}
+
 /// Làm việc thì nhiều máy cùng lúc cũng được, và không chiếm chỗ của người đang điều khiển màn hình.
 async fn labour(shared: &Shared, connection: Connection) {
     let Some(office) = shared.office.clone() else { return connection.close(5u32.into(), b"") };
     shared.working().push(connection.clone());
-    work::serve(connection.clone(), office).await;
+    let trust = trust(shared, &connection);
+    work::serve(connection.clone(), office, trust).await;
     shared.working().retain(|c| c.stable_id() != connection.stable_id());
 }
 
@@ -319,7 +333,7 @@ async fn greet(shared: &Shared, endpoint: &Endpoint, secret: &Secret, own: &str)
                 // Máy kia đọc xong thì tự đóng.
                 let _ = tokio::time::timeout(Duration::from_secs(5), connection.closed()).await;
                 let saved = shared.book.remember(peer);
-                let peers = shared.book.peers();
+                let peers = shared.book.guests();
                 // Mã này hết dùng được ngay từ lúc máy kia hiện trong danh sách.
                 shared.change(|v| (v.peers, v.error, v.code) = (peers, saved.err(), None));
                 return;
@@ -353,7 +367,7 @@ async fn admit(shared: &Shared, connection: &Connection, secret: &Secret, own: &
     let welcome = Welcome { id: own.to_owned(), name: shared.name.clone(), desk: shared.desk.is_some() };
     out.write_all(&serde_json::to_vec(&welcome).map_err(|_| Wrong::Talk)?).await.map_err(talk)?;
     out.finish().map_err(|_| Wrong::Talk)?;
-    Ok(Peer { id: guest.to_string(), name: short(&ask.name), desk: false })
+    Ok(Peer { id: guest.to_string(), name: short(&ask.name), desk: false, of: None })
 }
 
 /// Tên do máy kia tự khai: chỉ giữ một dòng ngắn.

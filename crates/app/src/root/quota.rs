@@ -12,8 +12,10 @@ pub(crate) struct QuotaPanel {
     pub scroll: ScrollHandle,
     /// Nút nạp lại vừa bấm lần đầu, của tài khoản nào.
     pub arming: Option<(String, Option<PathBuf>)>,
-    /// Đang chờ Codex trả lời.
-    pub busy: bool,
+    /// Bao nhiêu tài khoản đang được hỏi.
+    pub busy: u32,
+    /// Vì sao tài khoản này chưa có số.
+    pub notes: HashMap<(String, Option<PathBuf>), String>,
     /// Giữ nguyên tới khi nạp xong: gửi lại thì không tốn thêm lượt.
     key: String,
     _clock: Task<()>,
@@ -62,7 +64,7 @@ pub(crate) fn span(quota: &Quota, now: u64) -> Span {
         Some((t!("at this pace, {:.0}% will be left", (1. - used / passed) * 100.), false))
     };
     Span {
-        name: if long { t!("week") } else { t!("5 hours") },
+        name: if long { t!("week") } else { t!("5 hours") }.into(),
         used,
         passed,
         from: at(quota.resets.saturating_sub(whole)),
@@ -94,12 +96,13 @@ impl Root {
             focus,
             scroll: ScrollHandle::new(),
             arming: None,
-            busy: false,
+            busy: 0,
+            notes: HashMap::new(),
             key: new_key(),
             _clock,
         });
         self.ask_usage(machine, window, cx);
-        self.ask_codex(machine, false, window, cx);
+        self.ask_quotas(machine, false, window, cx);
         cx.notify();
     }
 
@@ -110,19 +113,78 @@ impl Root {
         }
     }
 
-    /// Hỏi thẳng Codex. Tự hỏi thì lỗi cũng im lặng: người chưa đăng nhập Codex không cần nghe về nó.
-    pub(crate) fn ask_codex(
+    /// Mọi tài khoản đáng hiện: đã có số, có lệnh gọi riêng, hoặc đang có agent chạy.
+    pub(crate) fn quota_accounts(&self, machine: u16) -> Vec<(agents::Kind, Option<PathBuf>)> {
+        let kind = |name: &str| agents::KINDS.into_iter().find(|k| k.name() == name);
+        let told = self.usage.get(&machine).into_iter().flatten().map(|a| (kind(&a.kind), a.home.clone()));
+        let found = self.found.get(&machine).map(|f| &f.accounts).into_iter().flatten();
+        let found = found.map(|a| (Some(a.kind), a.home.clone()));
+        let live = self.terms.values().filter(|t| machine_of_term(t.id) == machine);
+        let live = live.filter_map(|t| t.agent.as_ref());
+        let live = live.map(|a| (kind(&a.kind), a.home.clone()));
+        let mut out: Vec<(agents::Kind, Option<PathBuf>)> = Vec::new();
+        for (kind, home) in told.chain(live).chain(found) {
+            if let Some(kind) = kind.filter(|k| *k != agents::Kind::Cursor)
+                && !out.contains(&(kind, home.clone()))
+            {
+                out.push((kind, home));
+            }
+        }
+        out
+    }
+
+    /// Hỏi thẳng từng agent. Tự hỏi thì lỗi cũng im lặng: tài khoản chưa đăng nhập chỉ cần một dòng ghi chú.
+    pub(crate) fn ask_quotas(
         &mut self,
         machine: u16,
         loud: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let all = self.usage.get(&machine).into_iter().flatten().filter(|a| a.kind == "codex");
-        let homes: Vec<_> = all.map(|a| a.home.clone()).collect();
+        let old = self.cannot_ask_claude(machine);
+        for (kind, home) in self.quota_accounts(machine) {
+            if old && kind == agents::Kind::Claude {
+                if let Some(panel) = &mut self.quota_panel {
+                    let who = (kind.name().to_owned(), home);
+                    panel.notes.insert(who, t!("Update X Agents on that machine to see this one.").into());
+                }
+                continue;
+            }
+            let own = self.commands.get(kind).to_owned();
+            let who = (kind.name().to_owned(), home.clone());
+            let ask = Request::UsageAsk { kind: kind.name().into(), home, own };
+            self.quota_wait(machine, ask, Some(who), loud && kind == agents::Kind::Codex, window, cx);
+        }
+    }
+
+    /// Bản trước 0.1.9 ở máy kia tưởng mọi câu hỏi hạn mức là về Codex.
+    fn cannot_ask_claude(&self, machine: u16) -> bool {
+        let release = self.client_on(machine).map(|c| c.release()).unwrap_or_default();
+        machine != 0 && machines::is_older(&release, "0.1.9")
+    }
+
+    /// Agent gõ tay trong shell không báo hạn mức; tài khoản của nó thì hỏi thẳng, thưa thôi.
+    pub(crate) fn ask_live_quotas(&mut self, machine: u16, window: &mut Window, cx: &mut Context<Self>) {
+        const EVERY: u64 = 600;
+        if self.cannot_ask_claude(machine) {
+            return;
+        }
+        let now = x_agents_core::status::now();
+        let live = self.terms.values().filter(|t| machine_of_term(t.id) == machine);
+        let live = live.filter_map(|t| t.agent.as_ref()).filter(|a| a.kind == agents::Kind::Claude.name());
+        let homes: HashSet<Option<PathBuf>> = live.map(|a| a.home.clone()).collect();
         for home in homes {
-            let own = self.commands.get(agents::Kind::Codex).to_owned();
-            self.quota_wait(machine, Request::UsageAsk { home, own }, loud, window, cx);
+            let known = self.usage.get(&machine).into_iter().flatten();
+            let fresh = known.into_iter().any(|a| a.kind == "claude" && a.home == home && a.at + EVERY > now);
+            let asked = self.quota_asked.get(&(machine, home.clone())).is_some_and(|at| at + EVERY > now);
+            if fresh || asked {
+                continue;
+            }
+            self.quota_asked.insert((machine, home.clone()), now);
+            let own = self.commands.get(agents::Kind::Claude).to_owned();
+            let who = ("claude".to_owned(), home.clone());
+            let ask = Request::UsageAsk { kind: "claude".into(), home, own };
+            self.quota_wait(machine, ask, Some(who), false, window, cx);
         }
     }
 
@@ -130,18 +192,25 @@ impl Root {
         &mut self,
         machine: u16,
         ask: Request,
+        who: Option<(String, Option<PathBuf>)>,
         loud: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(panel) = &mut self.quota_panel {
-            panel.busy = true;
+            panel.busy += 1;
         }
         self.ask_on(machine, ask, window, cx, move |this, result, _, cx| {
             if let Some(panel) = &mut this.quota_panel {
-                panel.busy = false;
-                if result.is_ok() {
+                panel.busy = panel.busy.saturating_sub(1);
+                if result.is_ok() && who.is_none() {
                     panel.key = new_key();
+                }
+                if let Some(who) = who {
+                    match &result {
+                        Err(e) => drop(panel.notes.insert(who, e.clone())),
+                        Ok(_) => drop(panel.notes.remove(&who)),
+                    }
                 }
             }
             match result {
@@ -166,7 +235,7 @@ impl Root {
         if account.kind == "codex" {
             let own = self.commands.get(agents::Kind::Codex).to_owned();
             let ask = Request::UsageRefill { home: account.home.clone(), own, key };
-            return self.quota_wait(machine, ask, true, window, cx);
+            return self.quota_wait(machine, ask, None, true, window, cx);
         }
         // Claude tự lo việc này bằng lệnh của nó, x-agents không đụng tới đăng nhập.
         let line = self.account_command(machine, account);

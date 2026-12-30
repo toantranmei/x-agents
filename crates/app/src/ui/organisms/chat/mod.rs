@@ -1,6 +1,8 @@
 //! Ô chat với Claude hoặc Codex. Daemon giữ cuộc chat; ô này chỉ là một bản sao để xem và gõ.
 
+mod about;
 mod ask;
+mod commands;
 mod composer;
 mod list;
 
@@ -8,6 +10,7 @@ use crate::ask::{ask, unpack};
 use crate::code::Code;
 use crate::links::{self, Click, How, Target};
 use crate::markdown::{self, Block, Rich};
+use crate::pictures;
 use crate::root::{Copy, SelectAll};
 use crate::syntax;
 use crate::talk::{self, Row};
@@ -22,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use x_agents_core::chat::{
-    Act, Change, Item, ItemId, Mirror, OWN_SHELL, Part, Phase, Picture, Ran, Sent, Touched,
+    Act, Change, Does, Item, ItemId, Mirror, OWN_SHELL, Part, Phase, Picture, Ran, Sent, Touched,
 };
 use x_agents_core::client::Client;
 use x_agents_core::proto::{Reply, Request, TermId};
@@ -38,17 +41,26 @@ pub enum ChatEvent {
     /// Mở tiếp cuộc này trong terminal.
     ToTerminal,
     SignIn,
-    /// Mở chính agent này trong terminal.
-    OpenAgent,
+    /// Mở chính agent này trong terminal, bằng dòng lệnh này.
+    OpenAgent(String),
+    /// Các thay đổi trong thư mục.
+    Changes,
+    /// Các phiên cũ.
+    History,
     Menu {
         at: Point<Pixels>,
         picked: Option<String>,
         whole: String,
         back: Option<(ItemId, bool)>,
     },
+    /// Các việc ít dùng của cuộc chat.
+    More {
+        at: Point<Pixels>,
+    },
     /// Chọn cách quay lại câu này.
     Back {
-        at: Point<Pixels>,
+        /// Trống là chọn bằng phím.
+        at: Option<Point<Pixels>>,
         back: (ItemId, bool),
     },
 }
@@ -59,6 +71,15 @@ struct Ready {
     stamp: (usize, bool),
     blocks: Vec<Block>,
     code: Option<Code>,
+    /// Các file lượt này đã sửa, ở dòng kết thúc lượt.
+    edits: Vec<Edited>,
+}
+
+struct Edited {
+    path: String,
+    gone: bool,
+    line: Option<u32>,
+    code: Code,
 }
 
 struct Attached {
@@ -81,6 +102,8 @@ enum Popup {
     Model,
     Effort,
     Mode,
+    /// Quay lại câu nào.
+    Back,
 }
 
 pub struct ChatPane {
@@ -93,6 +116,8 @@ pub struct ChatPane {
     ready: HashMap<ItemId, Ready>,
     inks: CodeInks,
     images: HashMap<String, Option<Arc<Image>>>,
+    /// Ảnh trong câu trả lời còn đang tải: về tới nơi thì dòng chứa nó cao lên.
+    awaited: std::cell::RefCell<HashSet<std::path::PathBuf>>,
     /// Dòng đang mở.
     open: HashSet<ItemId>,
     pick: Pick,
@@ -101,6 +126,12 @@ pub struct ChatPane {
     reading: FocusHandle,
     attached: Vec<Attached>,
     popup: Option<Popup>,
+    /// Dòng đang sáng trong các bảng chọn không theo chữ đang gõ.
+    choice: usize,
+    page: Option<about::Page>,
+    notice: Option<commands::Notice>,
+    /// Câu trông như lệnh mà không có lệnh ấy: Enter lần nữa thì gửi như lời thường.
+    doubted: Option<String>,
     steps_open: bool,
     /// Câu hỏi đang trả lời dở.
     asking: Option<ask::Asking>,
@@ -154,12 +185,17 @@ impl ChatPane {
             ready: HashMap::new(),
             inks: CodeInks::new(),
             images: HashMap::new(),
+            awaited: Default::default(),
             open: HashSet::new(),
             pick: Pick::default(),
             area,
             reading: cx.focus_handle(),
             attached: Vec::new(),
             popup: None,
+            choice: 0,
+            page: None,
+            notice: None,
+            doubted: None,
             steps_open: false,
             asking: None,
             older: false,
@@ -202,6 +238,7 @@ impl ChatPane {
     // ── Tin từ daemon ──
 
     pub fn receive(&mut self, changes: Vec<Change>, cx: &mut Context<Self>) {
+        let busy = self.busy();
         let (mut touched, mut stood) = (Vec::new(), None);
         for change in changes {
             let id = match &change {
@@ -241,6 +278,10 @@ impl ChatPane {
             self.list.scroll_to(ListOffset { item_ix: self.rows.len() - below, offset_in_item });
         }
         self.follow_ask(cx);
+        // Lượt vừa xong thì các con số đã khác.
+        if busy && !self.busy() {
+            self.ask_page(cx);
+        }
         self.tick(cx);
         self.hint(cx);
         cx.notify();
@@ -338,13 +379,15 @@ impl ChatPane {
             Part::Say { text, done } | Part::Think { text, done, .. } => (text.len(), *done),
             Part::Tool(t) => (t.output.len() + t.diff.len() * 7 + t.input.len(), t.state != Ran::Running),
             Part::Ask(a) => (a.outcome.as_ref().map_or(0, String::len), true),
-            Part::Note { .. } | Part::End { .. } => (0, true),
+            Part::Note { .. } => (0, true),
+            // Tải thêm phần cũ thì lượt này có thể dài ra ở đầu.
+            Part::End { .. } => (talk::turn(&self.copy.items, id).len(), true),
         };
         if self.ready.get(&id).is_some_and(|r| r.stamp == stamp) {
             return;
         }
         let plain = |text: &str| Block::Text(Rich { text: text.into(), ..Rich::default() });
-        let (mut blocks, mut code) = (Vec::new(), None);
+        let (mut blocks, mut code, mut edits) = (Vec::new(), None, Vec::new());
         match &item.part {
             Part::User { text, .. } => blocks.push(plain(text)),
             Part::Say { text, .. } | Part::Think { text, .. } => blocks = markdown::parse_talk(text),
@@ -354,12 +397,22 @@ impl ChatPane {
                 }
                 blocks
                     .extend((!tool.input.is_empty()).then(|| Block::Code(String::new(), tool.input.clone())));
+                let picture = tool.kind == Does::Read && links::picture(&self.place, &tool.title).is_some();
+                if picture {
+                    blocks.insert(0, Block::Image(tool.title.clone(), String::new()));
+                }
                 // Lệnh của bạn còn chạy thì cho thấy mấy dòng mới nhất, như ở terminal.
                 let live = tool.name == OWN_SHELL && tool.state == Ran::Running;
                 let output = if live { last_lines(&tool.output, 14) } else { &tool.output };
+                // Ảnh đã hiện ở trên rồi, khỏi cần chữ "[ảnh]" thay cho nó.
+                let stand_in = |o: &str| o.starts_with('[') && o.ends_with(']') && o.len() < 24;
+                let output = if picture && stand_in(output) { "" } else { output };
                 blocks.extend((!output.is_empty()).then(|| Block::Code(String::new(), output.to_owned())));
                 code = (!tool.diff.is_empty())
                     .then(|| Code::diff(crate::diff::parse(&tool.diff), None, Path::new(&tool.title)));
+            }
+            Part::End { .. } => {
+                edits = talk::edited(&self.copy.items, id).into_iter().map(Edited::new).collect();
             }
             _ => {}
         }
@@ -372,7 +425,7 @@ impl ChatPane {
                 }
             }
         }
-        self.ready.insert(id, Ready { stamp, blocks, code });
+        self.ready.insert(id, Ready { stamp, blocks, code, edits });
     }
 
     fn image(&mut self, name: &str, cx: &mut Context<Self>) -> Option<Arc<Image>> {
@@ -559,6 +612,9 @@ impl ChatPane {
             return;
         }
         let text = self.area.read(cx).text().trim().to_owned();
+        if self.attached.is_empty() && self.run_command(&text, cx) {
+            return;
+        }
         if !self.is_command(cx) && self.answer_with_words(&text, cx) {
             return;
         }
@@ -566,13 +622,18 @@ impl ChatPane {
             return;
         }
         let images = std::mem::take(&mut self.attached).into_iter().map(|a| a.picture).collect();
+        self.empty(cx);
+        self.list.set_follow_mode(FollowMode::Tail);
+        self.act(Act::Send { text, images }, cx);
+        cx.notify();
+    }
+
+    /// Ô gõ về trống, cả bản nháp đã lưu.
+    fn empty(&mut self, cx: &mut Context<Self>) {
         self.saving = None;
         self.recall = 0;
         self.area.update(cx, |a, cx| a.set("", cx));
         self.saving = None;
-        self.list.set_follow_mode(FollowMode::Tail);
-        self.act(Act::Send { text, images }, cx);
-        cx.notify();
     }
 
     fn stop(&mut self, cx: &mut Context<Self>) {
@@ -619,6 +680,12 @@ impl ChatPane {
     fn typed(&mut self, cx: &mut Context<Self>) {
         self.recall = 0;
         let text = self.area.read(cx).text().to_owned();
+        if !text.is_empty() {
+            self.notice = None;
+        }
+        if self.doubted.as_deref().is_some_and(|d| d != text.trim()) {
+            self.doubted = None;
+        }
         self.find_popup(&text, cx);
         // Bật sẵn agent trong lúc bạn gõ, để câu gửi đi không phải chờ nó khởi động.
         if !text.is_empty() && !text.starts_with('!') && !self.copy.info.live && self.started {
@@ -652,6 +719,22 @@ fn format_of(end: &str) -> Option<ImageFormat> {
     })
 }
 
+impl Edited {
+    fn new(from: talk::Edited) -> Self {
+        let lines = crate::diff::parse(&from.diff);
+        let first = lines
+            .iter()
+            .position(|l| matches!(l.kind, crate::diff::Kind::Added | crate::diff::Kind::Removed));
+        // Chỗ bị xoá thì không còn số dòng; dòng ngay sau nó là gần nhất.
+        let line = first.and_then(|at| lines[at..].iter().find_map(|l| l.new));
+        let gone = !lines.is_empty()
+            && lines.iter().all(|l| l.kind == crate::diff::Kind::Removed)
+            && from.diff.contains(" +0,0 @@");
+        let code = Code::diff(lines, None, Path::new(&from.path));
+        Self { path: from.path, gone, line, code }
+    }
+}
+
 impl Focusable for ChatPane {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.focus(cx)
@@ -660,13 +743,20 @@ impl Focusable for ChatPane {
 
 impl Render for ChatPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let before = self.awaited.borrow().len();
+        self.awaited
+            .borrow_mut()
+            .retain(|file| pictures::glimpse(file).is_none() && !pictures::is_broken(file));
+        if self.awaited.borrow().len() < before {
+            self.list.remeasure();
+        }
         div()
             .size_full()
             .flex()
             .flex_col()
             .key_context("Chat")
             .on_action(cx.listener(|this, _: &crate::root::Cancel, _, cx| {
-                if this.popup.take().is_some() {
+                if this.popup.take().is_some() || this.page.take().is_some() || this.notice.take().is_some() {
                     return cx.notify();
                 }
                 this.stop(cx);
@@ -678,7 +768,6 @@ impl Render for ChatPane {
                 cx.stop_propagation();
                 this.drop_files(files, cx);
             }))
-            .child(self.render_head(cx))
             .child(
                 div()
                     .flex_1()

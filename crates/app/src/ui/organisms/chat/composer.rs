@@ -5,7 +5,6 @@ use crate::ui::molecules::*;
 use crate::ui::tokens;
 use crate::ui::tokens::px;
 use x_agents_core::chat::{Mode, Progress};
-use x_agents_core::fold::fold;
 use x_agents_core::scope::plain;
 use x_agents_core::status::{self, State};
 use x_agents_lang::t;
@@ -25,7 +24,11 @@ fn modes() -> Vec<(Mode, &'static str, &'static str)> {
     ]
 }
 
-fn effort_name(level: &str) -> String {
+pub(super) fn mode_name(mode: Mode) -> &'static str {
+    modes().iter().find(|m| m.0 == mode).map_or("", |m| m.1)
+}
+
+pub(super) fn effort_name(level: &str) -> String {
     match level {
         "none" => t!("None"),
         "minimal" => t!("Very low"),
@@ -84,18 +87,22 @@ impl ChatPane {
             }));
             return;
         }
-        if matches!(self.popup, Some(Popup::Commands { .. } | Popup::Files { .. })) {
+        // Bảng do lệnh như `/model` mở ra thì còn đó khi ô gõ vừa được xoá trống.
+        if self.is_listing() || !text.is_empty() {
             self.popup = None;
         }
     }
 
-    fn commands(&self, cx: &App) -> Vec<(String, String)> {
-        let typed = fold(self.area.read(cx).text().trim_start_matches('/'));
-        let all = self.copy.menu.commands.iter().filter(|c| fold(&c.name).contains(&typed));
-        let mut all: Vec<_> = all.map(|c| (c.name.clone(), c.about.clone())).collect();
-        // Bắt đầu bằng đúng chữ đã gõ thì đứng trước.
-        all.sort_by_key(|(name, _)| !fold(name).starts_with(&typed));
-        all
+    fn commands(&self, cx: &App) -> Vec<commands::Offer> {
+        self.offers(self.area.read(cx).text().trim_start_matches('/'))
+    }
+
+    pub(super) fn open_popup(&mut self, popup: Popup, cx: &mut Context<Self>) {
+        self.popup = Some(popup);
+        self.choice = 0;
+        // Đứng sẵn ở lựa chọn đang dùng.
+        self.choice = self.popup_lines(cx).0.iter().position(|l| l.2).unwrap_or(0);
+        cx.notify();
     }
 
     fn popup_lines(&self, cx: &App) -> (Vec<Line>, usize) {
@@ -104,7 +111,10 @@ impl ChatPane {
         match &self.popup {
             None => (Vec::new(), 0),
             Some(Popup::Commands { index }) => {
-                let all = self.commands(cx).into_iter().map(|(n, a)| (format!("/{n}"), a, false));
+                let line = |o: commands::Offer| {
+                    (format!("/{} {}", o.name, o.hint).trim_end().into(), o.about, false)
+                };
+                let all = self.commands(cx).into_iter().map(line);
                 (all.collect(), *index)
             }
             Some(Popup::Files { found, index, .. }) => {
@@ -120,7 +130,7 @@ impl ChatPane {
                     (t!("Default").to_owned(), t!("Agent's own setting").to_owned(), info.model.is_none());
                 let all = self.models().into_iter().filter(|(id, ..)| id != "default");
                 let all = all.map(|(id, name, about, _)| (name, about, chosen(&info.model, &id)));
-                (std::iter::once(own).chain(all).collect(), usize::MAX)
+                (std::iter::once(own).chain(all).collect(), self.choice)
             }
             Some(Popup::Effort) => {
                 let own = (t!("Default").to_owned(), String::new(), info.effort.is_none());
@@ -128,17 +138,21 @@ impl ChatPane {
                     .efforts()
                     .into_iter()
                     .map(|e| (effort_name(&e), String::new(), chosen(&info.effort, &e)));
-                (std::iter::once(own).chain(all).collect(), usize::MAX)
+                (std::iter::once(own).chain(all).collect(), self.choice)
             }
             Some(Popup::Mode) => {
                 let all = self.modes().map(|(m, name, about)| (name.into(), about.into(), m == info.mode));
-                (all.collect(), usize::MAX)
+                (all.collect(), self.choice)
             }
+            Some(Popup::Back) => (
+                self.backs().into_iter().map(|(_, text)| (text, String::new(), false)).collect(),
+                self.choice,
+            ),
         }
     }
 
     /// Mã, tên, giải thích, các mức suy nghĩ.
-    fn models(&self) -> Vec<(String, String, String, Vec<String>)> {
+    pub(super) fn models(&self) -> Vec<(String, String, String, Vec<String>)> {
         let own = &self.copy.menu.models;
         if own.is_empty() {
             let known = self.copy.info.kind.models().into_iter();
@@ -147,7 +161,7 @@ impl ChatPane {
         own.iter().map(|m| (m.id.clone(), m.label.clone(), m.about.clone(), m.efforts.clone())).collect()
     }
 
-    fn efforts(&self) -> Vec<String> {
+    pub(super) fn efforts(&self) -> Vec<String> {
         let models = self.models();
         let now = self.copy.info.model.as_deref().unwrap_or("default");
         let found = models.iter().find(|m| m.0 == now).or(models.first());
@@ -156,38 +170,64 @@ impl ChatPane {
 
     pub(super) fn popup_step(&mut self, by: isize, cx: &mut Context<Self>) {
         let count = self.popup_lines(cx).0.len();
-        if let Some(Popup::Commands { index } | Popup::Files { index, .. }) = &mut self.popup {
-            *index = crate::root::turn(*index, count, by);
-            cx.notify();
+        match &mut self.popup {
+            Some(Popup::Commands { index } | Popup::Files { index, .. }) => {
+                *index = crate::root::turn(*index, count, by);
+            }
+            Some(_) => self.choice = crate::root::turn(self.choice, count, by),
+            None => return,
         }
+        cx.notify();
     }
 
-    pub(super) fn is_choosing(&self) -> bool {
+    /// Bảng đi theo chữ đang gõ.
+    fn is_listing(&self) -> bool {
         matches!(self.popup, Some(Popup::Commands { .. } | Popup::Files { .. }))
     }
 
-    /// Enter khi bảng lệnh hoặc bảng file đang mở.
+    pub(super) fn is_choosing(&self) -> bool {
+        self.popup.is_some()
+    }
+
+    /// Enter khi có bảng đang mở. `false`: chữ trong ô gõ đã đủ, cứ gửi.
     pub(super) fn popup_choose(&mut self, cx: &mut Context<Self>) -> bool {
         let (lines, index) = self.popup_lines(cx);
         if !self.is_choosing() || lines.is_empty() {
             return false;
         }
-        // Đã gõ đủ tên lệnh thì Enter là gửi luôn.
-        let whole = matches!(self.popup, Some(Popup::Commands { .. }))
-            && lines.iter().any(|l| l.0 == self.area.read(cx).text().trim());
-        if whole {
-            self.popup = None;
-            return false;
+        if matches!(self.popup, Some(Popup::Commands { .. })) {
+            let typed = self.area.read(cx).text().trim().trim_start_matches('/').to_owned();
+            let all = self.commands(cx);
+            // Đã gõ đủ tên thì là lệnh đó, dù dòng đang sáng là dòng khác.
+            let Some(at) = all.iter().position(|o| o.name == typed).or((index < all.len()).then_some(index))
+            else {
+                return false;
+            };
+            // Lệnh phải kèm nội dung thì điền sẵn rồi đợi gõ tiếp.
+            let more = all[at].hint.starts_with('<');
+            self.popup_pick(at, cx);
+            return more;
         }
         self.popup_pick(index, cx);
         true
     }
 
+    pub(super) fn use_model(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        let models = self.models();
+        let model = id.as_ref().and_then(|id| models.iter().find(|m| m.0 == *id));
+        // Mức cũ mà model mới không có thì về mặc định.
+        let keep = |e: &String| model.is_none_or(|m| m.3.contains(e));
+        if self.copy.info.effort.as_ref().is_some_and(|e| !keep(e)) {
+            self.act(Act::SetEffort(None), cx);
+        }
+        self.act(Act::SetModel(id), cx);
+    }
+
     fn popup_pick(&mut self, index: usize, cx: &mut Context<Self>) {
         match self.popup.take() {
             Some(Popup::Commands { .. }) => {
-                if let Some((name, _)) = self.commands(cx).into_iter().nth(index) {
-                    self.area.update(cx, |a, cx| a.set(&format!("/{name} "), cx));
+                if let Some(offer) = self.commands(cx).into_iter().nth(index) {
+                    self.area.update(cx, |a, cx| a.set(&format!("/{} ", offer.name), cx));
                 }
             }
             Some(Popup::Files { from, found, .. }) => {
@@ -198,14 +238,8 @@ impl ChatPane {
             }
             Some(Popup::Model) => {
                 let all: Vec<_> = self.models().into_iter().filter(|m| m.0 != "default").collect();
-                let model = index.checked_sub(1).and_then(|i| all.get(i));
-                let id = model.map(|m| m.0.clone());
-                // Mức cũ mà model mới không có thì về mặc định.
-                let keep = |e: &String| model.is_none_or(|m| m.3.contains(e));
-                if self.copy.info.effort.as_ref().is_some_and(|e| !keep(e)) {
-                    self.act(Act::SetEffort(None), cx);
-                }
-                self.act(Act::SetModel(id), cx);
+                let id = index.checked_sub(1).and_then(|i| all.get(i)).map(|m| m.0.clone());
+                self.use_model(id, cx);
             }
             Some(Popup::Effort) => {
                 let level = index.checked_sub(1).and_then(|i| self.efforts().into_iter().nth(i));
@@ -214,6 +248,12 @@ impl ChatPane {
             Some(Popup::Mode) => {
                 if let Some((mode, ..)) = self.modes().nth(index) {
                     self.act(Act::SetMode(mode), cx);
+                }
+            }
+            Some(Popup::Back) => {
+                let back = self.backs().get(index).and_then(|(id, _)| self.can_rewind(*id));
+                if let Some(back) = back {
+                    cx.emit(ChatEvent::Back { at: None, back });
                 }
             }
             None => {}
@@ -241,7 +281,7 @@ impl ChatPane {
                     .into_any_element(),
             );
         }
-        let wide = matches!(popup, Popup::Commands { .. } | Popup::Files { .. });
+        let wide = matches!(popup, Popup::Commands { .. } | Popup::Files { .. } | Popup::Back);
         let count = lines.len();
         // Chỉ vẽ quanh dòng đang sáng: Claude có cả trăm lệnh.
         let from = if wide { index.saturating_sub(6).min(count.saturating_sub(9)) } else { 0 };
@@ -259,8 +299,14 @@ impl ChatPane {
                 .map(|d| if i == index { d.bg(tokens::chosen()) } else { d.hover(|s| s.bg(tokens::hover())) })
                 .map(|d| {
                     if wide {
-                        d.child(div().flex_none().max_w(relative(0.5)).truncate().child(name))
-                            .child(note(about).flex_1().min_w_0().truncate().text_xs())
+                        d.child(
+                            div()
+                                .flex_none()
+                                .max_w(relative(if about.is_empty() { 1. } else { 0.5 }))
+                                .truncate()
+                                .child(name),
+                        )
+                        .child(note(about).flex_1().min_w_0().truncate().text_xs())
                     } else {
                         d.child(
                             div()
@@ -273,8 +319,14 @@ impl ChatPane {
                 })
                 .when(on, |d| d.child(glyph(icon::CHECK, tokens::accent())))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.popup_pick(i, cx);
                     window.focus(&this.focus(cx), cx);
+                    match &mut this.popup {
+                        Some(Popup::Commands { index }) => {
+                            *index = i;
+                            this.submit(cx);
+                        }
+                        _ => this.popup_pick(i, cx),
+                    }
                 }))
         });
         let more = count.saturating_sub(from + most);
@@ -300,62 +352,58 @@ impl ChatPane {
 
     // ── Các dải ──
 
-    pub(super) fn render_head(&self, cx: &mut Context<Self>) -> Div {
+    /// Cạnh nút gửi: ngữ cảnh đã đầy tới đâu, và những việc ít dùng hơn.
+    fn render_gauge(&self, cx: &mut Context<Self>) -> Div {
         let info = &self.copy.info;
         let (used, all) = info.context;
-        let model = match (&info.model, info.using.as_str()) {
-            (_, using) if !using.is_empty() => using.to_owned(),
-            (Some(model), _) => model.clone(),
-            _ => String::new(),
-        };
+        let mut hint = t!("Context: {} of {} tokens used", talk::short(used), talk::short(all));
+        if info.cost >= 0.005 {
+            hint += &format!(" · ${:.2}", info.cost);
+        }
+        let hint: SharedString = hint.into();
         div()
             .flex_none()
-            .h(px(34.))
-            .px_3()
             .flex()
             .items_center()
-            .gap_2()
-            .text_xs()
-            .border_b_1()
-            .border_color(tokens::line())
-            .child(agent_mark(info.kind, 14.))
-            .child(
-                note(if model.is_empty() { info.kind.label().to_owned() } else { model })
-                    .min_w_0()
-                    .truncate(),
-            )
-            .child(div().flex_1())
+            .gap_1()
             .when(used > 0 && all > 0, |d| {
-                let hint: SharedString = t!(
-                    "Context: {} of {} tokens used. When full, the agent summarizes by \
-                     itself; type /compact to do it early.",
-                    talk::short(used),
-                    talk::short(all)
-                )
-                .into();
+                let part = (used as f32 / all as f32).clamp(0., 1.);
                 d.child(
                     div()
                         .id("ngu-canh")
-                        .flex()
                         .flex_none()
+                        .size(px(26.))
+                        .flex()
                         .items_center()
-                        .gap_2()
-                        .child(context_bar(used, all))
-                        .child(note(format!("{}/{}", talk::short(used), talk::short(all))))
+                        .justify_center()
+                        .rounded_full()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(tokens::hover()))
+                        .child(context_ring(part))
+                        .on_click(cx.listener(|this, _, _, cx| match this.page {
+                            Some(about::Page::Context) => {
+                                this.page = None;
+                                cx.notify();
+                            }
+                            _ => this.open_page(about::Page::Context, cx),
+                        }))
                         .tooltip(move |_, cx| cx.new(|_| Hint(hint.clone())).into()),
                 )
             })
-            .when(info.cost >= 0.005, |d| d.child(note(format!("${:.2}", info.cost)).flex_none()))
-            .child(
-                icon_button("chep-chat", icon::COPY, t!("Copy the whole chat as Markdown"))
-                    .on_click(cx.listener(|this, _, _, cx| this.copy_everything(cx))),
-            )
-            .when(crate::root::chat::can_swap(info.kind), |d| {
-                d.child(
-                    icon_button("sang-terminal", icon::TERMINAL, t!("Continue in terminal"))
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ToTerminal))),
-                )
-            })
+            .child(icon_button("them-viec", icon::MORE, t!("More")).on_click(
+                cx.listener(|_, e: &ClickEvent, _, cx| cx.emit(ChatEvent::More { at: e.position() })),
+            ))
+    }
+
+    /// Model đang dùng thật, gọi như trong bảng chọn. Chưa chọn thì là model agent báo.
+    pub(super) fn model_name(&self) -> String {
+        let (info, all) = (&self.copy.info, self.models());
+        let named = |id: &str| all.iter().find(|m| m.0 == id).map(|m| m.1.clone());
+        match &info.model {
+            Some(id) => named(id).unwrap_or_else(|| talk::model(id)),
+            None if info.using.is_empty() => t!("Default model").to_owned(),
+            None => named(&info.using).unwrap_or_else(|| talk::model(&info.using)),
+        }
     }
 
     fn render_doing(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -414,6 +462,34 @@ impl ChatPane {
                 } else {
                     note(t!("Esc to stop")).flex_none().into_any_element()
                 }),
+        )
+    }
+
+    fn render_notice(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let notice = self.notice.as_ref()?;
+        let open = notice.open.clone().map(|line| {
+            button("mo-lenh", t!("Open in terminal"), None).flex_none().text_xs().on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.notice = None;
+                    cx.emit(ChatEvent::OpenAgent(line.clone()));
+                    cx.notify();
+                },
+            ))
+        });
+        Some(
+            div()
+                .px_3()
+                .py_1p5()
+                .flex()
+                .items_center()
+                .gap_3()
+                .text_xs()
+                .rounded(tokens::radius())
+                .border_1()
+                .border_color(tokens::line())
+                .bg(tokens::hover())
+                .child(div().flex_1().min_w_0().child(notice.text.clone()))
+                .children(open),
         )
     }
 
@@ -477,10 +553,12 @@ impl ChatPane {
             cx.listener(move |this, _, window, cx| {
                 // Con trỏ ở lại ô gõ, để gõ tiếp hay bấm Esc đều được ngay.
                 window.focus(&this.focus(cx), cx);
-                this.popup = match &this.popup {
-                    Some(now) if std::mem::discriminant(now) == std::mem::discriminant(&popup()) => None,
-                    _ => Some(popup()),
-                };
+                match &this.popup {
+                    Some(now) if std::mem::discriminant(now) == std::mem::discriminant(&popup()) => {
+                        this.popup = None;
+                    }
+                    _ => this.open_popup(popup(), cx),
+                }
                 cx.notify();
             }),
         )
@@ -490,10 +568,7 @@ impl ChatPane {
         let info = &self.copy.info;
         let text = !self.area.read(cx).text().trim().is_empty() || !self.attached.is_empty();
         let mode = modes().iter().find(|m| m.0 == info.mode).map_or("", |m| m.1);
-        let model = match &info.model {
-            None => t!("Default model").to_owned(),
-            Some(id) => self.models().into_iter().find(|m| m.0 == *id).map_or_else(|| id.clone(), |m| m.1),
-        };
+        let model = self.model_name();
         let effort = info.effort.as_deref().map_or(t!("Thinking: default").to_owned(), |e| {
             t!("Thinking: {}", effort_name(e).to_lowercase())
         });
@@ -548,8 +623,12 @@ impl ChatPane {
                     .when(self.is_choosing(), |d| d.key_context("ChatPopup"))
                     .on_action(cx.listener(|this, _: &crate::root::MenuUp, _, cx| this.popup_step(-1, cx)))
                     .on_action(cx.listener(|this, _: &crate::root::MenuDown, _, cx| this.popup_step(1, cx)))
+                    // Tab chỉ điền nốt, không chạy.
                     .on_action(cx.listener(|this, _: &crate::root::NextField, _, cx| {
-                        this.popup_choose(cx);
+                        let (lines, index) = this.popup_lines(cx);
+                        if index < lines.len() {
+                            this.popup_pick(index, cx);
+                        }
                     }))
                     .child(self.area.clone()),
             )
@@ -580,6 +659,7 @@ impl ChatPane {
                                 d.child(self.picker("nghi", effort, || Popup::Effort, false, cx))
                             }),
                     )
+                    .child(self.render_gauge(cx))
                     .child(send),
             );
         div().flex_none().w_full().flex().justify_center().child(
@@ -588,6 +668,8 @@ impl ChatPane {
                 .flex()
                 .flex_col()
                 .gap_2()
+                .children(self.render_page(cx))
+                .children(self.render_notice(cx))
                 .children(self.render_steps(cx))
                 .children(self.render_doing(cx))
                 .children(self.render_ask(cx))

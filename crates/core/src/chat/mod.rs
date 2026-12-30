@@ -4,6 +4,7 @@
 //! khác nhau (`claude`, `codex`, `cursor`) về cùng một sổ ghi (`Talk`). Sổ nằm ở daemon nên đóng app hay rớt mạng thì agent
 //! vẫn làm tiếp, và máy khác mở vào thấy đúng những gì đang diễn ra.
 
+mod about;
 mod claude;
 mod codex;
 mod cursor;
@@ -12,7 +13,8 @@ pub(crate) mod import;
 mod keep;
 mod look;
 
-pub use host::{Chats, Done, Opening, Watcher};
+pub use about::{Filled, Limit, Looks, Server, Share, Spent, Subject, Used};
+pub use host::{Brief, Chats, Done, Keeper, Opening, Watcher};
 
 use crate::agents::Kind;
 use crate::status::{self, AgentInfo, Child, State};
@@ -235,6 +237,8 @@ pub struct Info {
     /// Lệnh gọi agent, chưa kèm tuỳ chọn.
     pub command: String,
     pub title: String,
+    /// Tên do bạn đặt, chứ không phải lấy từ câu đầu tiên.
+    pub named: bool,
     pub session: Option<String>,
     pub phase: Phase,
     /// Giây Unix lúc lượt này bắt đầu.
@@ -265,6 +269,10 @@ pub struct Info {
     pub live: bool,
     /// Số lệnh `!` của bạn đang chạy.
     pub shells: u32,
+    /// Cuộc này của bot nào, giữ vai gì.
+    pub role: Option<crate::bots::Role>,
+    /// Hết hạn mức tới lúc này; 0 là không.
+    pub until: u64,
     /// Vừa quay ngược: phiên gốc, và chỗ trong đó mà phiên mới sẽ rẽ ra.
     pub back: Option<(String, String)>,
 }
@@ -282,6 +290,7 @@ impl Default for Info {
             kind: Kind::Claude,
             command: String::new(),
             title: String::new(),
+            named: false,
             session: None,
             phase: Phase::Idle,
             since: 0,
@@ -301,6 +310,8 @@ impl Default for Info {
             draft: String::new(),
             live: false,
             shells: 0,
+            role: None,
+            until: 0,
             back: None,
         }
     }
@@ -340,6 +351,9 @@ pub struct Model {
 pub struct Command {
     pub name: String,
     pub about: String,
+    /// Tham số nó nhận: `<bắt buộc>`, `[tuỳ ý]`.
+    #[serde(default)]
+    pub hint: String,
 }
 
 /// Ảnh dán kèm lời nhắn.
@@ -389,8 +403,18 @@ pub enum Act {
         item: ItemId,
         files: bool,
     },
+    /// Hỏi agent về chính cuộc chat; câu trả lời về qua `Change::Looks`.
+    Look(Subject),
+    /// Bỏ cuộc đang nói, bắt đầu lại từ trang trắng ngay trong ô này. Phiên cũ vẫn còn trên đĩa.
+    Clear,
     /// Tắt tiến trình để nơi khác (terminal) mở tiếp phiên này.
     Release,
+    /// Nói tiếp cuộc này bằng tài khoản hay agent khác. `why` ghi lại trong cuộc chat.
+    Move {
+        kind: Kind,
+        command: String,
+        why: String,
+    },
 }
 
 /// Thay đổi gửi cho người đang xem.
@@ -410,6 +434,7 @@ pub enum Change {
     Gone(ItemId),
     Info(Box<Info>),
     Menu(Menu),
+    Looks(Box<Looks>),
 }
 
 /// Bản sao của cuộc chat ở phía người xem, dựng từ các thay đổi.
@@ -417,6 +442,7 @@ pub enum Change {
 pub struct Mirror {
     pub info: Info,
     pub menu: Menu,
+    pub looks: Looks,
     pub items: Vec<Item>,
     /// Phía trước còn mẩu chưa lấy.
     pub more: bool,
@@ -484,6 +510,10 @@ impl Mirror {
                 self.menu = menu;
                 Touched::Info
             }
+            Change::Looks(looks) => {
+                self.looks = *looks;
+                Touched::Info
+            }
         }
     }
 
@@ -540,6 +570,8 @@ pub struct Talk {
     dirty: BTreeMap<ItemId, Dirty>,
     info_dirty: bool,
     menu_dirty: bool,
+    pub looks: Looks,
+    looks_dirty: bool,
     /// Agent đã quay ngược xong hay không được. Người giữ cuộc chat lấy ra để làm nốt.
     pub(crate) rewound: Option<Result<String, String>>,
 }
@@ -718,6 +750,32 @@ impl Talk {
         self.menu = menu;
     }
 
+    /// Vừa biết thêm, hoặc biết là không hỏi được.
+    pub fn look(&mut self, subject: Subject, change: Result<impl FnOnce(&mut Looks), String>) {
+        self.looks_dirty = true;
+        match change {
+            Ok(change) => {
+                self.looks.trouble.remove(&subject);
+                change(&mut self.looks);
+            }
+            Err(why) => drop(self.looks.trouble.insert(subject, why)),
+        }
+    }
+
+    /// Về trang trắng.
+    fn wipe(&mut self) {
+        self.clear();
+        self.looks = Looks::default();
+        self.looks_dirty = true;
+        self.info(|i| {
+            (i.context.0, i.cost) = (0, 0.);
+            i.todo.clear();
+            i.task.clear();
+            i.said.clear();
+            (i.failed, i.stopped, i.until) = (false, false, 0);
+        });
+    }
+
     pub fn phase(&mut self, to: Phase) {
         if to == Phase::Idle {
             let said = self.items.iter().rev().find_map(|i| match &i.part {
@@ -732,6 +790,7 @@ impl Talk {
                 i.since = status::now();
                 i.failed = false;
                 i.stopped = false;
+                i.until = 0;
             }
             if to == Phase::Idle {
                 i.doing.clear();
@@ -781,10 +840,116 @@ impl Talk {
         if std::mem::take(&mut self.menu_dirty) {
             out.push(Change::Menu(self.menu.clone()));
         }
+        if std::mem::take(&mut self.looks_dirty) {
+            out.push(Change::Looks(Box::new(self.looks.clone())));
+        }
         if std::mem::take(&mut self.info_dirty) {
             out.push(Change::Info(Box::new(self.info.clone())));
         }
         out
+    }
+
+    /// Mọi lời agent nói từ câu cuối cùng gửi cho nó: đó là câu trả lời. Chữ trước một công cụ chỉ là lời dẫn.
+    pub fn answer(&self) -> String {
+        let mut out: Vec<&str> = Vec::new();
+        for item in self.items.iter().rev() {
+            match &item.part {
+                Part::Say { text, .. } if !text.trim().is_empty() => out.push(text.trim()),
+                Part::User { .. } | Part::Tool(_) if !out.is_empty() => break,
+                Part::User { state: Sent::Seen, .. } => break,
+                _ => {}
+            }
+        }
+        out.reverse();
+        out.join("\n\n")
+    }
+
+    /// Cả cuộc chat thành chữ, để agent khác đọc. Quá dài thì giữ phần cuối.
+    pub fn transcript(&self) -> String {
+        const MOST: usize = 200_000;
+        let mut parts: Vec<String> = Vec::new();
+        let mut size = 0;
+        for item in self.items.iter().rev() {
+            let part = match &item.part {
+                Part::User { text, state, .. } if *state != Sent::Taken => format!("## User\n\n{text}"),
+                Part::Say { text, .. } => format!("## Agent\n\n{text}"),
+                Part::Tool(t) => {
+                    let diff = if t.diff.is_empty() { String::new() } else { format!("\n\n{}", t.diff) };
+                    format!("- {} {}{diff}", t.name, t.title)
+                }
+                _ => continue,
+            };
+            size += part.len();
+            if size > MOST {
+                parts.push("(earlier part left out)".into());
+                break;
+            }
+            parts.push(part);
+        }
+        parts.reverse();
+        parts.join("\n\n") + "\n"
+    }
+
+    /// Lời giao lại cuộc này cho một agent loại khác. `file`: bản ghi đầy đủ.
+    pub fn handover(&self, file: &std::path::Path) -> String {
+        let short = |t: &str| -> String {
+            let cut: String = t.chars().take(1500).collect();
+            if cut.len() < t.len() { cut + " …" } else { cut }
+        };
+        let asked: Vec<String> = self
+            .items
+            .iter()
+            .rev()
+            .filter_map(|i| match &i.part {
+                Part::User { text, state, .. } if *state != Sent::Taken => Some(short(text)),
+                _ => None,
+            })
+            .take(4)
+            .collect();
+        let mut files: Vec<&str> = Vec::new();
+        for item in &self.items {
+            if let Part::Tool(t) = &item.part
+                && t.kind == Does::Edit
+                && t.state == Ran::Done
+                && !files.contains(&t.title.as_str())
+            {
+                files.push(&t.title);
+            }
+        }
+        let mut out = format!(
+            "[X Agents: you are taking over this chat]\n{} was working here and reached its usage limit. Go on \
+             from where it stopped, in the same folder. Everything said and done so far is in {}: read it when \
+             the summary below is not enough, and check the files themselves before you rely on it.",
+            self.info.kind.label(),
+            file.display()
+        );
+        out += "\n\nWhat was asked, oldest first:";
+        for text in asked.iter().rev() {
+            out += &format!("\n\n<<<\n{text}\n>>>");
+        }
+        let said = self.answer();
+        if !said.is_empty() {
+            out += &format!("\n\nThe last thing it said:\n\n<<<\n{}\n>>>", short(&said));
+        }
+        let left: Vec<&str> =
+            self.info.todo.iter().filter(|s| s.state != Progress::Done).map(|s| s.text.as_str()).collect();
+        if !left.is_empty() {
+            out += &format!("\n\nStill on its list:\n- {}", left.join("\n- "));
+        }
+        if !files.is_empty() {
+            let from = files.len().saturating_sub(40);
+            out += &format!("\n\nFiles it changed:\n- {}", files[from..].join("\n- "));
+        }
+        out
+    }
+
+    /// Vì sao lượt cuối hỏng.
+    pub fn trouble(&self) -> String {
+        let last = self.items.iter().rev().take(20).find_map(|i| match &i.part {
+            Part::Note { tone: Tone::Bad | Tone::Warn, text, .. } => Some(first_line(text)),
+            _ => None,
+        });
+        last.unwrap_or_default()
     }
 
     /// Trạng thái để hiện ở danh sách agent, giống agent chạy trong terminal.
@@ -801,7 +966,9 @@ impl Talk {
         };
         let mut agent = AgentInfo::new(i.kind.name(), state, true);
         agent.session = i.session.clone();
-        agent.task = i.task.clone();
+        // Tên bạn đặt thì hơn câu cuối; tên của bot cũng vậy, vì câu cuối của nó hay là tin do app gửi.
+        let named = (i.role.is_some() || i.named) && !i.title.is_empty();
+        agent.task = if named { i.title.clone() } else { i.task.clone() };
         agent.note = match state {
             State::Waiting => self.open_ask().and_then(|id| self.get(id)).map_or(String::new(), asked),
             State::Running => i.doing.clone(),
@@ -847,7 +1014,12 @@ fn last_line(text: &str) -> String {
 }
 
 /// Mã ngẫu nhiên dạng UUID, cho lời nhắn và phiên mới.
-pub(crate) fn new_key() -> String {
+/// `2026-12-26T20:16:11Z` → giây Unix.
+pub(crate) fn iso(stamp: &Value) -> Option<u64> {
+    claude::when(stamp)
+}
+
+pub fn new_key() -> String {
     use std::hash::{BuildHasher, Hasher, RandomState};
     let half = || RandomState::new().build_hasher().finish();
     let (a, b) = (half(), half());
@@ -887,6 +1059,12 @@ pub(crate) trait Brain: Send {
     fn set_mode(&mut self, _: &mut Talk) -> Vec<Value> {
         Vec::new()
     }
+    /// Hỏi về chính cuộc chat. Trả lời xong thì ghi vào `talk.look`.
+    fn look(&mut self, subject: Subject, talk: &mut Talk) -> Vec<Value> {
+        let why = t!("This agent does not tell other apps about this.").to_owned();
+        talk.look(subject, Err::<fn(&mut Looks), _>(why));
+        Vec::new()
+    }
     /// Agent đã đáp lời chào chưa. Chưa mà đã tắt thì nhiều khả năng nó không biết nói chuyện kiểu này.
     fn has_answered(&self) -> bool {
         true
@@ -895,6 +1073,10 @@ pub(crate) trait Brain: Send {
     fn rewind(&mut self, _: &str, _files: bool, _: &mut Talk) -> Vec<Value> {
         Vec::new()
     }
+}
+
+fn blocks(value: &Value) -> impl Iterator<Item = &Value> {
+    value.as_array().into_iter().flatten()
 }
 
 #[cfg(test)]

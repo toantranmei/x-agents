@@ -10,12 +10,12 @@
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072
 
     if ($env:OS -ne 'Windows_NT') { throw 'This command is for Windows. On a Mac, use install.sh.' }
-    if (-not [Environment]::Is64BitOperatingSystem) { throw 'x-agents needs 64-bit Windows.' }
+    if (-not [Environment]::Is64BitOperatingSystem) { throw 'X Agents needs 64-bit Windows.' }
 
     $url = 'https://github.com/@NOI@/releases/download/v@BAN@/x-agents-setup.exe'
     $file = Join-Path ([IO.Path]::GetTempPath()) ('x-agents-setup-' + [Guid]::NewGuid().ToString('N') + '.exe')
     try {
-        Write-Host 'Downloading x-agents @BAN@ (@MB@ MB)...'
+        Write-Host 'Downloading X Agents @BAN@ (@MB@ MB)...'
         Invoke-WebRequest -Uri $url -OutFile $file -UseBasicParsing
         if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne '@SHA@') {
             throw 'The download is damaged. Please run the command again.'
@@ -32,7 +32,7 @@
             $why = Get-Content -LiteralPath "$file.txt" -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
             throw ('The installer stopped before it finished (0x{0:X}). {1}' -f $setup.ExitCode, $why)
         }
-        Write-Host 'Done. x-agents is open, and it is in the Start menu.'
+        Write-Host 'Done. X Agents is open, and it is in the Start menu.'
     } finally {
         Remove-Item -LiteralPath $file, "$file.txt" -Force -ErrorAction SilentlyContinue
     }

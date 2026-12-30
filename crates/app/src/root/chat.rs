@@ -45,6 +45,11 @@ impl Opening {
     }
 }
 
+/// Máy giữ cuộc chat này còn chạy bản chưa biết trả lời các câu hỏi về hạn mức, ngữ cảnh.
+pub(crate) fn is_old(id: TermId, client: &Client) -> bool {
+    machine_of_term(id) != 0 && machines::is_older(&client.release(), "0.1.9")
+}
+
 /// Phần lệnh gọi agent trong lệnh mở lại phiên.
 fn base<'a>(resume: &'a str, id: &str) -> &'a str {
     let rest = resume.strip_suffix(id).map(str::trim_end).unwrap_or(resume);
@@ -83,16 +88,22 @@ impl Root {
                 }
                 ChatEvent::ToTerminal => this.move_to_terminal(id, window, cx),
                 ChatEvent::SignIn => this.sign_in(id, window, cx),
-                ChatEvent::OpenAgent => {
-                    let kind = this.terms.get(&id).and_then(|t| t.chat).unwrap_or(Agent::Claude);
-                    let line = this.commands.get(kind).to_owned();
-                    this.open(Slot::Tab, Some(line), window, cx);
+                ChatEvent::OpenAgent(line) => this.open(Slot::Tab, Some(line.clone()), window, cx),
+                ChatEvent::Changes => this.show_extra(Extra::Changes, window, cx),
+                ChatEvent::History => {
+                    if !(this.layout.tree && this.layout.past) {
+                        this.toggle_column(true, window, cx);
+                    }
                 }
                 ChatEvent::Menu { at, picked, whole, back } => {
                     this.chat_menu((id, *at), picked.clone(), whole.clone(), *back, window, cx);
                 }
+                ChatEvent::More { at } => this.more_menu(id, *at, window, cx),
                 ChatEvent::Back { at, back } => {
-                    let menu = back_items(ContextMenu::new(*at, cx), id, *back);
+                    // Chọn bằng phím thì chuột có thể ở tận đâu: hiện gần ô gõ.
+                    let size = window.viewport_size();
+                    let at = at.unwrap_or_else(|| point(size.width * 0.4, size.height - gpui::px(190.)));
+                    let menu = back_items(ContextMenu::new(at, cx), id, *back);
                     this.show_context(menu, window, cx);
                 }
             }),
@@ -213,14 +224,38 @@ impl Root {
 
     fn sign_in(&mut self, id: TermId, window: &mut Window, cx: &mut Context<Self>) {
         let kind = self.terms.get(&id).and_then(|t| t.chat).unwrap_or(Agent::Claude);
-        let command = self.commands.get(kind);
-        let command = if command.is_empty() { kind.default_command() } else { command };
+        // Đúng tài khoản của cuộc chat này, chứ không phải tài khoản mặc định.
+        let command = match self.chats.get(&id) {
+            Some((pane, _)) => pane.read(cx).command_line(None),
+            None => self.commands.get(kind).to_owned(),
+        };
         let line = match kind {
             Agent::Codex | Agent::Cursor => format!("{command} login"),
             Agent::Claude => format!("{command} /login"),
         };
         self.open(Slot::Tab, Some(line), window, cx);
         self.say(t!("Once you are signed in, come back to the chat tab and choose Try again."), cx);
+    }
+
+    fn more_menu(&mut self, id: TermId, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let swap = self.terms.get(&id).and_then(|t| t.chat).is_some_and(can_swap);
+        // Làm đúng như gõ lệnh ấy, để hai lối luôn cho cùng một kết quả.
+        let run = move |slash: &'static str| {
+            move |this: &mut Root, _: &mut Window, cx: &mut Context<Root>| {
+                if let Some((pane, _)) = this.chats.get(&id) {
+                    pane.clone().update(cx, |p, cx| p.run(slash, cx));
+                }
+            }
+        };
+        let menu = ContextMenu::new(at, cx)
+            .item(icon::PULSE, t!("Usage"), run("/usage"))
+            .item(icon::DIFF, t!("All changes"), run("/diff"))
+            .item(icon::COPY, t!("Copy whole chat"), run("/export"))
+            .line()
+            .item(icon::PLUS, t!("Start over"), run("/clear"))
+            .item(icon::PAST, t!("Open an earlier chat"), run("/resume"))
+            .when(swap, |m| m.item(icon::TERMINAL, t!("Continue in terminal"), run("/terminal")));
+        self.show_context(menu, window, cx);
     }
 
     fn chat_menu(

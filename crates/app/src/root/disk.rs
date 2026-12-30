@@ -18,6 +18,32 @@ pub(crate) enum Tab {
     Big,
 }
 
+/// Những thứ đang chờ gỡ hoặc xoá: vẫn hiện là đang chọn, nhưng không bấm được nữa.
+#[derive(Clone, Default)]
+pub(crate) struct Leaving {
+    pub paths: HashSet<PathBuf>,
+    /// Mã những app đang gỡ ngay lúc này; các app còn lại đang xếp hàng.
+    pub now: HashSet<String>,
+}
+
+/// Một lượt gỡ app. Mỗi phần tử của `queue` là một lần hỏi máy đó.
+struct Round {
+    machine: u16,
+    queue: std::collections::VecDeque<Vec<(String, Vec<PathBuf>)>>,
+    failed: Vec<(PathBuf, String)>,
+    whole: u64,
+    sizes: HashMap<PathBuf, u64>,
+    store: bool,
+}
+
+/// Gộp danh sách file lớn theo cách nào.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum By {
+    App,
+    Sort,
+    Nothing,
+}
+
 pub(crate) struct Disk {
     pub tab: Tab,
     pub machine: u16,
@@ -39,6 +65,10 @@ pub(crate) struct Disk {
     /// Lọc file lớn: từ bao nhiêu byte, và không đụng tới bao nhiêu giây.
     pub least: u64,
     pub idle: u64,
+    pub by: By,
+    /// Chỉ xem app mang tên này, khi tới từ mục File lớn.
+    pub named: Option<String>,
+    pub leaving: Leaving,
     /// Đã bấm xoá hẳn một lần, chờ bấm lần nữa.
     pub sure: bool,
     pub removing: bool,
@@ -48,6 +78,10 @@ pub(crate) struct Disk {
     /// Lịch tự dọn của máy đang xem; daemon bản cũ thì không có.
     pub tidy: Option<Tidy>,
     at: Option<PathBuf>,
+    /// Đã nhờ xem lại những chỗ mới đổi.
+    asked: bool,
+    /// Vừa gỡ app: số cũ chắc chắn sai, dù mới quét.
+    stale: bool,
     _poll: Option<Task<()>>,
 }
 
@@ -149,12 +183,17 @@ impl Disk {
             picked: HashSet::new(),
             least: 0,
             idle: 0,
+            by: By::App,
+            named: None,
+            leaving: Leaving::default(),
             sure: false,
             removing: false,
             result: None,
             error: None,
             tidy: None,
             at: None,
+            asked: false,
+            stale: false,
             _poll: None,
         }
     }
@@ -199,14 +238,31 @@ impl Disk {
         self.heaps().iter().flat_map(|h| &h.items).filter(|i| i.ready).map(|i| i.bytes).sum()
     }
 
+    fn ready_paths(&self) -> HashSet<PathBuf> {
+        let heaps = self.heaps();
+        let ready = heaps.iter().flat_map(|h| &h.items).filter(|i| i.ready);
+        ready.flat_map(|i| i.paths.to_vec()).collect()
+    }
+
     pub fn has(&self, paths: &[PathBuf]) -> bool {
-        paths.first().is_some_and(|p| self.picked.contains(p))
+        paths.first().is_some_and(|p| self.picked.contains(p) || self.is_leaving(p))
+    }
+
+    pub fn is_leaving(&self, path: &Path) -> bool {
+        self.leaving.paths.contains(path)
     }
 
     /// Các app hợp với bộ lọc đang chọn.
     pub fn shown_apps(&self) -> impl Iterator<Item = &App> {
         let old = now().saturating_sub(self.unused);
-        self.apps.iter().flatten().filter(move |a| match self.unused {
+        let named = self.named.as_ref().map(|n| x_agents_core::fold::fold(n));
+        let fits = move |a: &&App| {
+            named.as_ref().is_none_or(|n| {
+                let own = x_agents_core::fold::fold(&a.name);
+                own.contains(n) || n.contains(&own)
+            })
+        };
+        self.apps.iter().flatten().filter(fits).filter(move |a| match self.unused {
             0 => true,
             u64::MAX => a.path.is_none(),
             _ => a.path.is_some() && a.used > 0 && a.used < old,
@@ -243,10 +299,21 @@ impl Disk {
         self.projects.iter().flatten().flat_map(|p| &p.places)
     }
 
+    /// Những file xoá được từ đây.
     pub fn big(&self) -> impl Iterator<Item = &Part> {
+        self.big_all().filter(|b| b.locked.is_none())
+    }
+
+    /// Máy kia có cho biết file nào của app nào không.
+    pub fn knows_owners(&self) -> bool {
+        self.finds.big.iter().any(|b| b.fate.is_some())
+    }
+
+    /// Cả những file của app và của hệ thống, chỉ để xem.
+    pub fn big_all(&self) -> impl Iterator<Item = &Part> {
         let old = now().saturating_sub(self.idle);
         let fits = move |b: &&Part| b.bytes >= self.least && (self.idle == 0 || b.touched < old);
-        self.finds.big.iter().filter(|b| b.locked.is_none()).filter(fits)
+        self.finds.big.iter().filter(fits)
     }
 
     /// Dung lượng của những mục đang chọn trong tab này.
@@ -271,6 +338,11 @@ impl Heap<'_> {
     }
 }
 
+/// "C:/…": máy đó chạy Windows.
+pub(crate) fn is_windows(path: &Path) -> bool {
+    x_agents_core::scope::plain(path).to_string_lossy().chars().nth(1) == Some(':')
+}
+
 pub(crate) fn is_idle(light: &Light) -> bool {
     light.is_idle(now())
 }
@@ -287,6 +359,7 @@ impl Root {
         }
         (disk.tab, disk.sure, disk.result) = (tab, false, None);
         disk.picked.clear();
+        disk.named = None;
         match tab {
             Tab::Junk => {
                 self.pick_ready(cx);
@@ -298,10 +371,53 @@ impl Root {
         cx.notify();
     }
 
+    pub(super) fn new_disk(&self, tab: Tab, machine: u16) -> Disk {
+        let mut disk = Disk::new(tab, machine);
+        if let Some(leaving) = self.leaving.get(&machine) {
+            (disk.leaving, disk.removing) = (leaving.clone(), true);
+        }
+        disk
+    }
+
+    fn set_leaving(&mut self, machine: u16, leaving: Option<Leaving>) {
+        if let Some(disk) = self.disk_mut().filter(|d| d.machine == machine) {
+            (disk.removing, disk.leaving) = (leaving.is_some(), leaving.clone().unwrap_or_default());
+        }
+        match leaving {
+            Some(leaving) => self.leaving.insert(machine, leaving),
+            None => self.leaving.remove(&machine),
+        };
+    }
+
+    /// Từ một file lớn tới app của nó, để gỡ.
+    pub(crate) fn show_app(&mut self, name: String, cx: &mut Context<Self>) {
+        self.show_disk_tab(Tab::Apps, cx);
+        if let Some(disk) = self.disk_mut() {
+            (disk.named, disk.unused) = (Some(name), 0);
+        }
+    }
+
+    pub(crate) fn show_all_apps(&mut self, cx: &mut Context<Self>) {
+        if let Some(disk) = self.disk_mut() {
+            disk.named = None;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn sort_big(&mut self, by: By, cx: &mut Context<Self>) {
+        if let Some(disk) = self.disk_mut() {
+            disk.by = by;
+        }
+        cx.notify();
+    }
+
     pub(crate) fn show_disk_of(&mut self, machine: u16, cx: &mut Context<Self>) {
-        let Some(page) = &mut self.clean else { return };
-        if page.disk.machine != machine {
-            page.disk = Disk::new(page.disk.tab, machine);
+        let Some((tab, old)) = self.disk_mut().map(|d| (d.tab, d.machine)) else { return };
+        if old != machine {
+            let disk = self.new_disk(tab, machine);
+            if let Some(page) = &mut self.clean {
+                page.disk = disk;
+            }
             self.poll_disk(cx);
             self.measure_again(false, cx);
         }
@@ -324,6 +440,15 @@ impl Root {
             disk.measuring.insert(tab);
         }
         cx.spawn(async move |this, cx| {
+            // Danh sách lần trước hiện ra ngay, số mới tính xong thì thay vào.
+            if !has && let Ok(Reply::DiskLast { kept }) = ask(&client, Request::DiskLast).await {
+                let _ = this.update(cx, |this, cx| {
+                    let Some(disk) = this.disk_mut().filter(|d| d.machine == machine) else { return };
+                    disk.apps = disk.apps.take().or(kept.apps);
+                    disk.projects = disk.projects.take().or(kept.projects);
+                    cx.notify();
+                });
+            }
             let said = ask(&client, request).await;
             let _ = this.update(cx, |this, cx| {
                 let Some(disk) = this.disk_mut().filter(|d| d.machine == machine) else { return };
@@ -400,41 +525,76 @@ impl Root {
             .collect();
         let store = apps.iter().any(|(id, _)| id.starts_with("s:"));
         let (machine, whole) = (disk.machine, disk.picked_bytes());
-        disk.picked.clear();
-        (disk.sure, disk.removing, disk.result) = (false, true, None);
+        let paths = std::mem::take(&mut disk.picked);
+        (disk.sure, disk.result) = (false, None);
+        // Windows gọi trình gỡ của từng app, nên hỏi từng cái để cái nào xong thì biến mất ngay. Máy Mac thì gộp
+        // một lần, để chỉ phải hỏi mật khẩu một lần.
+        let queue = match apps.iter().any(|(_, p)| p.iter().any(|p| is_windows(p))) {
+            true => apps.into_iter().map(|a| vec![a]).collect(),
+            false => [apps].into(),
+        };
+        self.set_leaving(machine, Some(Leaving { paths, now: HashSet::new() }));
+        self.next_app(Round { machine, queue, failed: Vec::new(), whole, sizes, store }, window, cx);
+    }
+
+    fn next_app(&mut self, mut round: Round, window: &mut Window, cx: &mut Context<Self>) {
+        let machine = round.machine;
+        let Some(apps) = round.queue.pop_front() else {
+            self.set_leaving(machine, None);
+            let store = round.store;
+            let say = move |done| {
+                if store {
+                    t!("Uninstalled {done}. Data of Microsoft Store apps is gone for \
+                     good, the rest is in the Trash.")
+                } else {
+                    t!("Uninstalled {done}. Everything is in the Trash; empty it to \
+                     free the space.")
+                }
+            };
+            self.removed(machine, Ok(round.failed), round.whole, &round.sizes, say, cx);
+            return self.check_again(cx);
+        };
+        let mut leaving = self.leaving.get(&machine).cloned().unwrap_or_default();
+        leaving.now = apps.iter().map(|(id, _)| id.clone()).collect();
+        self.set_leaving(machine, Some(leaving.clone()));
         cx.notify();
-        self.ask_on(machine, Request::AppsRemove { apps }, window, cx, move |this, result, _, cx| {
-            this.removed(
-                result,
-                whole,
-                &sizes,
-                move |done| {
-                    if store {
-                        t!("Uninstalled {done}. Data of Microsoft Store apps is gone for \
-                         good, the rest is in the Trash.")
-                    } else {
-                        t!("Uninstalled {done}. Everything is in the Trash; empty it to \
-                         free the space.")
-                    }
-                },
-                cx,
-            );
+        let request = Request::AppsRemove { apps: apps.clone() };
+        self.ask_on(machine, request, window, cx, move |this, result, window, cx| {
+            let left = match result {
+                Ok(Reply::DiskLeft { failed }) => failed,
+                Ok(_) => Vec::new(),
+                Err(why) => {
+                    apps.iter().filter_map(|(_, p)| Some((p.first()?.clone(), why.clone()))).collect()
+                }
+            };
+            for (id, paths) in &apps {
+                leaving.paths.retain(|p| !paths.contains(p));
+                let gone = !paths.iter().any(|p| left.iter().any(|(l, _)| l == p));
+                if let Some(disk) = this.disk_mut().filter(|d| gone && d.machine == machine) {
+                    let whole = |a: &App| a.path.as_ref().is_none_or(|p| paths.contains(p));
+                    disk.apps.iter_mut().for_each(|all| all.retain(|a| a.id != *id || !whole(a)));
+                }
+            }
+            round.failed.extend(left);
+            this.set_leaving(machine, Some(leaving));
+            this.next_app(round, window, cx);
         });
     }
 
     /// Báo kết quả một lần xoá rồi xem lại các con số.
     fn removed(
         &mut self,
-        result: Result<Reply, String>,
+        machine: u16,
+        result: Result<Vec<(PathBuf, String)>, String>,
         whole: u64,
         sizes: &HashMap<PathBuf, u64>,
         say: impl Fn(String) -> String,
         cx: &mut Context<Self>,
     ) {
-        let Some(disk) = self.disk_mut() else { return };
-        disk.removing = false;
+        // Trong lúc chờ, người dùng có thể đã chuyển sang xem máy khác.
+        let Some(disk) = self.disk_mut().filter(|d| d.machine == machine) else { return cx.notify() };
         match result {
-            Ok(Reply::DiskLeft { failed }) => {
+            Ok(failed) => {
                 let left: u64 = failed.iter().filter_map(|(p, _)| sizes.get(p)).sum();
                 let done = whole.saturating_sub(left);
                 let mut said = if done > 0 || failed.is_empty() {
@@ -458,7 +618,6 @@ impl Root {
                 }
                 disk.result = Some(said);
             }
-            Ok(_) => {}
             Err(why) => disk.result = Some(why),
         }
         self.poll_disk(cx);
@@ -531,6 +690,14 @@ impl Root {
         .detach();
     }
 
+    /// Nhờ máy đó xem lại những chỗ đã đổi, trong lúc vẫn hiện số cũ.
+    fn check_again(&mut self, cx: &mut Context<Self>) {
+        if let Some(disk) = self.disk_mut() {
+            (disk.asked, disk.stale) = (false, true);
+        }
+        self.poll_disk(cx);
+    }
+
     /// Hỏi mãi cho tới khi quét xong. Bắt đầu lại thì vòng cũ tự dừng.
     pub(crate) fn poll_disk(&mut self, cx: &mut Context<Self>) {
         let Some(machine) = self.disk_mut().map(|d| d.machine) else { return };
@@ -539,22 +706,27 @@ impl Root {
         }
         let Some(client) = self.client_on(machine).cloned() else { return };
         let poll = cx.spawn(async move |this, cx| {
+            // Danh sách đang hiện là của lần quét nào; quét xong lần khác mới phải lấy lại.
+            let mut shown = None;
             loop {
                 let Ok(at) = this.update(cx, |this, _| this.disk_mut().and_then(|d| d.at.clone())) else {
                     return;
                 };
                 let look = ask(&client, Request::DiskLook { path: at }).await;
                 let finds = match &look {
-                    Ok(Reply::Disk { look }) if look.root.is_some() && !look.busy => {
+                    Ok(Reply::Disk { look })
+                        if look.root.is_some() && !look.busy && shown != Some(look.at) =>
+                    {
+                        shown = Some(look.at);
                         ask(&client, Request::DiskFinds).await.ok()
                     }
                     _ => None,
                 };
-                let busy = this.update(cx, |this, cx| {
+                let next = this.update(cx, |this, cx| {
                     if let Ok(Reply::Disk { look }) = &look {
                         this.volumes.insert(machine, look.volume);
                     }
-                    let Some(disk) = this.disk_mut() else { return false };
+                    let Some(disk) = this.disk_mut() else { return (false, false) };
                     match look {
                         Ok(Reply::Disk { look }) => {
                             disk.at = look.root.as_ref().map(|_| look.here.clone()).filter(|_| !look.busy);
@@ -564,19 +736,31 @@ impl Root {
                         Err(why) => disk.error = Some(why),
                     }
                     if let Some(Reply::DiskFinds { finds }) = finds {
-                        let first = disk.finds == Finds::default();
+                        // Người dùng chưa tự chọn gì thì chọn sẵn lại theo số mới.
+                        let ready = disk.ready_paths();
+                        let own = disk.picked != ready && disk.finds != Finds::default();
                         disk.finds = finds;
-                        if first && disk.tab == Tab::Junk {
+                        if disk.tab == Tab::Junk && !own {
                             this.pick_ready(cx);
                         }
                     }
                     cx.notify();
-                    this.disk_mut().is_some_and(|d| d.look.as_ref().is_some_and(|l| l.busy))
+                    let Some(disk) = this.disk_mut() else { return (false, false) };
+                    let Some(look) = &disk.look else { return (false, false) };
+                    // Số lấy từ sổ ra: nhờ xem lại một lần. Bản cũ không có sổ thì thôi.
+                    let old = !look.busy
+                        && look.root.is_some()
+                        && look.at.is_some_and(|at| disk.stale || at + 60 < now());
+                    let ask = old && !std::mem::replace(&mut disk.asked, true);
+                    disk.stale &= !ask;
+                    (look.busy || look.checking || ask, ask)
                 });
-                if !matches!(busy, Ok(true)) {
-                    return;
+                match next {
+                    Ok((_, true)) => drop(ask(&client, Request::DiskRefresh).await),
+                    Ok((true, _)) => {}
+                    _ => return,
                 }
-                cx.background_executor().timer(Duration::from_millis(200)).await;
+                cx.background_executor().timer(Duration::from_millis(250)).await;
             }
         });
         if let Some(disk) = self.disk_mut() {
@@ -587,8 +771,13 @@ impl Root {
     /// `root` trống là cả máy.
     pub(crate) fn scan_disk(&mut self, root: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(disk) = self.disk_mut() else { return };
-        let machine = disk.machine;
-        *disk = Disk::new(disk.tab, machine);
+        let (tab, machine) = (disk.tab, disk.machine);
+        let mut fresh = self.new_disk(tab, machine);
+        // Vừa bảo quét lại hết rồi.
+        fresh.asked = true;
+        if let Some(page) = &mut self.clean {
+            page.disk = fresh;
+        }
         self.ask_on(machine, Request::DiskScan { root }, window, cx, |this, result, _, cx| {
             match (result, this.disk_mut()) {
                 (Err(why), Some(disk)) => disk.error = Some(why),
@@ -636,10 +825,7 @@ impl Root {
     /// Mọi thứ nên dọn.
     pub(crate) fn pick_ready(&mut self, cx: &mut Context<Self>) {
         let Some(disk) = self.disk_mut() else { return };
-        let heaps = disk.heaps();
-        let ready = heaps.iter().flat_map(|h| &h.items).filter(|i| i.ready);
-        let ready = ready.flat_map(|i| i.paths.to_vec()).collect();
-        (disk.picked, disk.sure) = (ready, false);
+        (disk.picked, disk.sure) = (disk.ready_paths(), false);
         cx.notify();
     }
 
@@ -671,7 +857,9 @@ impl Root {
             .chain(disk.look.iter().flat_map(|l| &l.parts).map(|p| (p.path.clone(), p.bytes)))
             .collect();
         let paths: Vec<PathBuf> = disk.picked.drain().collect();
-        (disk.sure, disk.removing, disk.result) = (false, true, None);
+        (disk.sure, disk.result) = (false, None);
+        let leaving = Leaving { paths: paths.iter().cloned().collect(), now: HashSet::new() };
+        self.set_leaving(machine, Some(leaving));
         cx.notify();
         self.ask_on(machine, Request::DiskRemove { paths, how }, window, cx, move |this, result, _, cx| {
             let say = |done: String| match how {
@@ -679,7 +867,12 @@ impl Root {
                 How::Clean => t!("Cleaned {done}."),
                 How::Forever => t!("Deleted {done}."),
             };
-            this.removed(result, whole, &sizes, say, cx);
+            let result = result.map(|said| match said {
+                Reply::DiskLeft { failed } => failed,
+                _ => Vec::new(),
+            });
+            this.set_leaving(machine, None);
+            this.removed(machine, result, whole, &sizes, say, cx);
         });
     }
 

@@ -2,12 +2,14 @@
 //!
 //! Chrome chạy với hồ sơ riêng (`~/.x-agents/chrome`), tách khỏi Chrome bạn dùng hằng ngày.
 
+mod drive;
 mod more;
 mod own;
 mod pipe;
 mod script;
 pub mod words;
 
+pub use drive::{Drive, FLIGHT};
 pub use more::Item;
 pub use own::{Frames, Mark, TabMore, WebAsk, WebFile, marked};
 pub use script::pictures;
@@ -260,6 +262,9 @@ pub struct WebTab {
     pub loading: bool,
     #[serde(default)]
     pub more: TabMore,
+    /// Agent đang lái trang này.
+    #[serde(default)]
+    pub drive: Option<Drive>,
 }
 
 pub enum Answer {
@@ -279,6 +284,7 @@ pub struct Browser {
     state: Mutex<State>,
     /// Mở Chrome mất vài giây; hai lệnh tới cùng lúc thì chỉ một cái mở.
     starting: Mutex<()>,
+    drives: Mutex<drive::Drives>,
 }
 
 #[derive(Default)]
@@ -476,7 +482,13 @@ fn has_screen() -> bool {
 
 impl Browser {
     pub fn new(paths: Paths, host: Arc<dyn Host>) -> Arc<Self> {
-        Arc::new(Self { paths, host, state: Mutex::default(), starting: Mutex::default() })
+        Arc::new(Self {
+            paths,
+            host,
+            state: Mutex::default(),
+            starting: Mutex::default(),
+            drives: Mutex::default(),
+        })
     }
 
     pub fn is_running(&self) -> bool {
@@ -497,6 +509,8 @@ impl Browser {
                 url: t.url.clone(),
                 loading: t.loading,
                 more: t.more.clone(),
+                // Bạn đã giành lái thì không còn là agent nữa.
+                drive: self.drive_of(&t.target).filter(|_| !t.more.mine),
             })
             .collect();
         let own = running.own.clone();
@@ -722,6 +736,7 @@ impl Browser {
                 target: target.into(),
                 hidden: running.hidden,
                 own: false,
+                driver: None,
             }
         };
         let Ok(found) = page.eval("[document.title, location.href]", None) else { return };
@@ -1183,6 +1198,7 @@ impl Browser {
                 };
                 if self.is_own() {
                     self.open_own(&url, new_tab, aim)?;
+                    let _lease = self.lead(aim);
                     self.settle(aim);
                     return text(self.describe(aim));
                 }
@@ -1192,6 +1208,7 @@ impl Browser {
                     self.until(5, |s| s.tabs.len() > before);
                 }
                 let page = self.page(aim)?;
+                let _lease = self.lead(aim);
                 let went = page.call("Page.navigate", json!({ "url": url }))?;
                 if let Some(why) = went["errorText"].as_str() {
                     return Err(format!("{url}: {why}"));
@@ -1240,7 +1257,10 @@ impl Browser {
             }
             _ => {}
         }
-        let page = self.page(aim)?;
+        let mut page = self.page(aim)?;
+        let led = aim.who == Who::Agent && !self.is_mine(&page.target);
+        let _lease = led.then(|| self.drive(&page.target));
+        page.driver = led.then(|| self.clone());
         if aim.who == Who::Agent && self.is_mine(&page.target) {
             let free = matches!(&action, Action::Do { what, .. } if ["snapshot", "notes", "get"].contains(&what.as_str()));
             if !free && !matches!(action, Action::Shot { .. } | Action::Console) {
@@ -1392,7 +1412,9 @@ impl Browser {
                 text(self.describe(aim))
             }
             Action::Hover { item } => {
-                page.mouse("mouseMoved", page.point(&item)?, "none", 0)?;
+                let at = page.point(&item)?;
+                page.show(at, false);
+                page.mouse("mouseMoved", at, "none", 0)?;
                 self.settle(aim);
                 text(self.describe(aim))
             }
@@ -1497,6 +1519,12 @@ impl Browser {
         format!("{}\n{}{more}{error}{}", tab.title, tab.url, ask.unwrap_or_default())
     }
 
+    /// Lệnh mở trang cũng là đang lái trang đó.
+    fn lead(self: &Arc<Self>, aim: &Aim) -> Option<drive::Lease> {
+        let page = self.page(aim).ok().filter(|_| aim.who == Who::Agent)?;
+        Some(self.drive(&page.target))
+    }
+
     fn sized(&self, sized: bool) {
         let state = &mut *lock(&self.state);
         if let Some(running) = &mut state.running {
@@ -1582,6 +1610,7 @@ impl Browser {
             target: tab.target.clone(),
             hidden: running.hidden,
             own: running.own.is_some(),
+            driver: None,
         })
     }
 
@@ -1677,6 +1706,8 @@ struct Page {
     hidden: bool,
     /// Là trang của plugin Trình duyệt.
     own: bool,
+    /// Có khi agent ra lệnh: để báo cho người xem nó trỏ vào đâu.
+    driver: Option<Arc<Browser>>,
 }
 
 impl Page {

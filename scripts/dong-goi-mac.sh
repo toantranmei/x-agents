@@ -25,7 +25,8 @@ cat > "$app/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleName</key><string>x-agents</string>
+  <key>CFBundleName</key><string>X Agents</string>
+  <key>CFBundleDisplayName</key><string>X Agents</string>
   <key>CFBundleIdentifier</key><string>$id</string>
   <key>CFBundleExecutable</key><string>x-agents-app</string>
   <key>CFBundleIconFile</key><string>x-agents</string>
@@ -34,6 +35,28 @@ cat > "$app/Contents/Info.plist" <<P
   <key>CFBundleVersion</key><string>$version</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>A program running in X Agents wants to use the microphone.</string>
+  <key>NSCameraUsageDescription</key><string>A program running in X Agents wants to use the camera.</string>
+  <key>NSCalendarsUsageDescription</key><string>A program running in X Agents wants to use your calendars.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>A program running in X Agents wants to use your calendars.</string>
+  <key>NSRemindersUsageDescription</key><string>A program running in X Agents wants to use your reminders.</string>
+  <key>NSRemindersFullAccessUsageDescription</key><string>A program running in X Agents wants to use your reminders.</string>
+  <key>NSContactsUsageDescription</key><string>A program running in X Agents wants to use your contacts.</string>
+  <key>NSPhotoLibraryUsageDescription</key><string>A program running in X Agents wants to use your photos.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key><string>A program running in X Agents wants to use Bluetooth.</string>
+  <key>NSLocationUsageDescription</key><string>A program running in X Agents wants to use your location.</string>
+  <key>NSLocationWhenInUseUsageDescription</key><string>A program running in X Agents wants to use your location.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>A program running in X Agents wants to use speech recognition.</string>
+  <key>NSAudioCaptureUsageDescription</key><string>A program running in X Agents wants to use the sound of this Mac.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>A program running in X Agents wants to use files on your Desktop.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>A program running in X Agents wants to use files in Documents.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>A program running in X Agents wants to use files in Downloads.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>A program running in X Agents wants to use files on an external drive.</string>
+  <key>NSNetworkVolumesUsageDescription</key><string>A program running in X Agents wants to use files on a network drive.</string>
+  <key>NSAppleEventsUsageDescription</key><string>A program running in X Agents wants to control another app.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>X Agents reaches your other machines directly at home, and lets programs in its terminals open devices on your network.</string>
+  <key>NSAppDataUsageDescription</key><string>A program running in X Agents wants to use files of another app.</string>
+  <key>NSSystemAdministrationUsageDescription</key><string>A program running in X Agents wants to change how this Mac is set up.</string>
 </dict></plist>
 P
 if [ -n "${X_AGENTS_KY:-}" ]; then

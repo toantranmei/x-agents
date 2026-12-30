@@ -6,6 +6,7 @@
 
 pub mod control;
 pub mod desk;
+mod errand;
 mod office;
 pub mod pipe;
 pub mod place;
@@ -36,12 +37,18 @@ pub fn run(words: &[String]) {
         Some("--build") => println!("{}", place::build()),
         Some(service::RUN) => service::run(),
         Some(service::HAND) => service::hand(),
+        Some(errand::GO) => std::process::exit(errand::go(&words[1..])),
         Some(service::ASK) => std::process::exit(service::forward(&words[1..])),
         Some(setup::REGISTER) => std::process::exit(setup::finish(setup::register())),
         Some(setup::REMOVE) => std::process::exit(setup::finish(setup::remove())),
-        Some(service::TURN_ON | service::TURN_OFF | service::ADD_SPARE | service::DROP_SPARE) => {
-            std::process::exit(service::admin(words))
-        }
+        Some(
+            service::TURN_ON
+            | service::TURN_OFF
+            | service::ADD_SPARE
+            | service::DROP_SPARE
+            | service::GO_ON
+            | service::GO_OFF,
+        ) => std::process::exit(service::admin(words)),
         _ => window::run(),
     }
 }

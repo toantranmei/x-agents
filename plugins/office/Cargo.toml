@@ -1,0 +1,23 @@
+# Built and released on its own: its dependencies are heavy and change rarely, so the app does not carry them.
+[package]
+name = "x-agents-office"
+description = "Turns Word and PowerPoint files into PDF, and workbooks into tables, for X Agents to show"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+calamine = "0.41"
+office2pdf = "0.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = true
+
+[workspace]

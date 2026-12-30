@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>x-agents</title>
-<meta name="claude:search" content="Trang giới thiệu x-agents, app máy tính viết bằng Rust để chạy nhiều agent lập trình song song. Một con vật 3D một mắt nhìn theo con trỏ, bản app thu nhỏ kéo tab chia khung được ngay trên trang, cuộc đua khởi động chạy theo thời gian thật, và ô gõ thử độ trễ khi làm từ xa. Landing page, product page, nền xanh bạc hà.">
+<title>X Agents</title>
+<meta name="claude:search" content="Trang giới thiệu X Agents, app máy tính viết bằng Rust để chạy nhiều agent lập trình song song. Một con vật 3D một mắt nhìn theo con trỏ, bản app thu nhỏ kéo tab chia khung được ngay trên trang, cuộc đua khởi động chạy theo thời gian thật, và ô gõ thử độ trễ khi làm từ xa. Landing page, product page, nền xanh bạc hà.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Unbounded:wght@500;700;800&display=swap">
 <style>
@@ -45,7 +45,7 @@ header .nut{min-height:42px;padding:0 18px;font-size:14px}
 @media(max-width:820px){header nav{display:none}.mo .in{grid-template-columns:minmax(0,1fr);align-content:start;gap:4px}.mo .cho{order:-1;width:min(76vw,42svh)}.mo p{margin:16px 0 22px}}
 </style>
 <header>
-  <a class="ten" href="#dau"><svg viewBox="100 100 824 824" aria-hidden="true"><use href="#con"/></svg>x-agents</a>
+  <a class="ten" href="#dau"><svg viewBox="100 100 824 824" aria-hidden="true"><use href="#con"/></svg>X Agents</a>
   <nav aria-label="Các phần"><a href="#dan">Cách làm việc</a><a href="#thu">Thử app</a><a href="#nhanh">Tốc độ</a><a href="#xa">Hai máy</a></nav>
   <a class="nut" href="#tai">Tải về</a>
 </header>
@@ -57,11 +57,11 @@ header .nut{min-height:42px;padding:0 18px;font-size:14px}
 <section class="mo" id="dau"><div class="in">
   <div>
     <h1>Một con mắt trông cả đàn agent</h1>
-    <p>x-agents là app máy tính để chạy Claude Code, Codex và Cursor cùng lúc, mỗi agent một bản sao code riêng. Viết lại từ đầu bằng Rust, nên phần chạy nền chỉ chiếm khoảng 7 MB.</p>
+    <p>X Agents là app máy tính để chạy Claude Code, Codex và Cursor cùng lúc, mỗi agent một bản sao code riêng. Viết lại từ đầu bằng Rust, nên phần chạy nền chỉ chiếm khoảng 7 MB.</p>
     <a class="nut" href="#thu">Thử ngay trên trang này</a>
     <small>Bản cài cho macOS và Windows đang chuẩn bị phát hành. Chọc thử vào con mắt đi, nó biết nhột.</small>
   </div>
-  <div class="cho" data-cho="dau"><svg viewBox="100 100 824 824" role="img" aria-label="Con vật hình chữ X có một con mắt, biểu tượng của x-agents"><use href="#con"/></svg></div>
+  <div class="cho" data-cho="dau"><svg viewBox="100 100 824 824" role="img" aria-label="Con vật hình chữ X có một con mắt, biểu tượng của X Agents"><use href="#con"/></svg></div>
 </div></section>
 
 <style>
@@ -166,22 +166,22 @@ header .nut{min-height:42px;padding:0 18px;font-size:14px}
 @media(max-width:820px){.lan{grid-template-columns:minmax(0,1fr) auto}.lan .duong{grid-column:1/-1;grid-row:2;height:44px}.o2{grid-template-columns:minmax(0,1fr)}}
 </style>
 <section class="band" id="nhanh"><div class="in">
-  <div class="dau"><h2>Cuộc đua này chạy theo thời gian thật</h2><p>Hai thanh dưới đây mất đúng ngần ấy thời gian như lúc đo: từ khi gọi phần chạy nền tới khi nó nhận lệnh đầu tiên. Bên kia là Orca, app đã gợi ý cho x-agents ra đời.</p></div>
+  <div class="dau"><h2>Cuộc đua này chạy theo thời gian thật</h2><p>Hai thanh dưới đây mất đúng ngần ấy thời gian như lúc đo: từ khi gọi phần chạy nền tới khi nó nhận lệnh đầu tiên. Bên kia là Orca, app đã gợi ý cho X Agents ra đời.</p></div>
   <div class="dua" id="dua">
-    <div class="lan"><span>x-agents</span><div class="duong"><div></div></div><output>3,1 ms</output></div>
+    <div class="lan"><span>X Agents</span><div class="duong"><div></div></div><output>3,1 ms</output></div>
     <div class="lan"><span>Orca</span><div class="duong"><div></div></div><output>3.653 ms</output></div>
     <button class="nut" type="button" id="chay">Đua lại</button>
   </div>
   <div class="o2">
-    <div><h3>Mỗi ô vuông là 1 MB</h3><p>Phần chạy nền của Orca lúc chưa mở terminal nào chiếm 262 MB. Của x-agents là 7, bảy ô đậm ở góc. Rê chuột qua để đếm thử.</p></div>
-    <canvas id="luoi" role="img" aria-label="262 ô vuông, trong đó 7 ô tô đậm: bộ nhớ phần chạy nền của x-agents so với Orca"></canvas>
+    <div><h3>Mỗi ô vuông là 1 MB</h3><p>Phần chạy nền của Orca lúc chưa mở terminal nào chiếm 262 MB. Của X Agents là 7, bảy ô đậm ở góc. Rê chuột qua để đếm thử.</p></div>
+    <canvas id="luoi" role="img" aria-label="262 ô vuông, trong đó 7 ô tô đậm: bộ nhớ phần chạy nền của X Agents so với Orca"></canvas>
   </div>
   <div class="so">
     <div><b>0,61 ms</b>để app dựng một khung hình khi terminal đang vẽ liên tục. Màn hình 120 Hz cho mỗi khung 8,3 ms.</div>
     <div><b>2,5 ms</b>cho một lệnh <code>x-agents ls</code>. Lệnh tương tự của Orca mất 199 ms.</div>
     <div><b>54 MB</b>là cả app trên macOS, gồm terminal, xem code có tô màu, chat, git và điều khiển từ xa.</div>
   </div>
-  <p class="chu">Đo ngày 24 và 27/12/2026 trên máy Linux 2 nhân, Orca bản 1.4.214 tự dựng phần máy chủ. Phần nền của Orca làm nhiều việc hơn (bot, tài khoản), nên hai con số không phải cùng một lượng việc. Có chỗ x-agents chỉ nhanh hơn 1,6 đến 5 lần, như mở terminal hay in file lớn, vì phần còn lại là của hệ điều hành.</p>
+  <p class="chu">Đo ngày 24 và 27/12/2026 trên máy Linux 2 nhân, Orca bản 1.4.214 tự dựng phần máy chủ. Phần nền của Orca làm nhiều việc hơn (bot, tài khoản), nên hai con số không phải cùng một lượng việc. Có chỗ X Agents chỉ nhanh hơn 1,6 đến 5 lần, như mở terminal hay in file lớn, vì phần còn lại là của hệ điều hành.</p>
 </div></section>
 
 <style>
@@ -204,7 +204,7 @@ header .nut{min-height:42px;padding:0 18px;font-size:14px}
   <div class="tre">
     <label for="ms">Mỗi phím đi và về mất <output id="msra">400 ms</output></label>
     <input type="range" id="ms" min="20" max="1600" step="20" value="400">
-    <div class="dong"><span>Chờ máy kia trả lời</span><div id="cham"></div><span>x-agents</span><div id="ngay"></div></div>
+    <div class="dong"><span>Chờ máy kia trả lời</span><div id="cham"></div><span>X Agents</span><div id="ngay"></div></div>
     <input id="go" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Gõ vào đây" aria-label="Gõ để so hai cách hiện chữ">
   </div>
   <div class="ba">
@@ -242,7 +242,7 @@ footer{border-top:1px solid #35403a;padding:22px 0 30px;font-size:14.5px;display
   <div class="ban"><div>macOS, chip Apple<span>Sắp phát hành</span></div><div>Windows 10 và 11<span>Sắp phát hành</span></div></div></div>
   <div class="cho" data-cho="tai"><svg viewBox="100 100 824 824" aria-hidden="true"><use href="#con"/></svg></div>
 </div>
-<footer><span>x-agents, làm bởi <a href="https://toantranmei.com">toantranmei.com</a></span><span>Lấy ý tưởng từ Orca (giấy phép MIT), viết lại từ đầu. Không liên kết với Stably AI.</span></footer>
+<footer><span>X Agents, làm bởi <a href="https://toantranmei.com">toantranmei.com</a></span><span>Lấy ý tưởng từ Orca (giấy phép MIT), viết lại từ đầu. Không liên kết với Stably AI.</span></footer>
 </section>
 </main>
 

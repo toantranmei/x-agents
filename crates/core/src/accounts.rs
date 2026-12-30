@@ -131,6 +131,40 @@ pub fn command_for(all: &[Account], user: &Path, kind: Kind, home: Option<&Path>
     }
 }
 
+/// Thư mục cấu hình mà lệnh `command` dùng. `None`: agent này không có thư mục như vậy.
+pub fn home_of(all: &[Account], user: &Path, kind: Kind, command: &str) -> Option<PathBuf> {
+    let default = user.join(HOMES.iter().find(|h| h.0 == kind)?.2);
+    let word = first_word(command);
+    let its = match all.iter().find(|a| a.kind == kind && Some(&a.name) == word.as_ref()) {
+        Some(account) => account.home.clone(),
+        None => account("", command, user).and_then(|a| a.home),
+    };
+    Some(its.unwrap_or(default))
+}
+
+/// `command` viết lại thành thứ chạy được mà không cần cấu hình shell của người dùng. Trên Windows, agent trong chat và
+/// lúc hỏi hạn mức chạy qua `cmd`, nơi không có hàm nào của PowerShell.
+pub fn plain(all: &[Account], user: &Path, kind: Kind, command: &str) -> String {
+    let Some(word) = first_word(command) else { return command.to_owned() };
+    let Some(own) = all.iter().find(|a| a.kind == kind && a.name == word) else { return command.to_owned() };
+    // File chạy trong thư mục lệnh thì `cmd` tự tìm ra.
+    if ["bin", ".local/bin"]
+        .iter()
+        .any(|d| ["cmd", "bat", "exe"].iter().any(|e| user.join(d).join(&word).with_extension(e).is_file()))
+    {
+        return command.to_owned();
+    }
+    let Some(rest) = command.trim().strip_prefix(&word) else { return command.to_owned() };
+    let base = match &own.home {
+        Some(home) => {
+            let variable = HOMES.iter().find(|h| h.0 == kind).map_or("", |h| h.1);
+            format!("{variable}={} {}", quoted(home), kind.default_command())
+        }
+        None => kind.default_command().to_owned(),
+    };
+    base + rest
+}
+
 /// Tên chương trình đứng đầu một dòng lệnh, bỏ qua các biến đặt trước nó.
 pub(crate) fn first_word(line: &str) -> Option<String> {
     tokens(line).into_iter().find_map(|t| match t {
@@ -457,6 +491,24 @@ alias cc='claude --dangerously-skip-permissions'
         );
         assert_eq!(names(r"C:\x\pwsh.exe"), [("claude-g".into(), Some(user.join(".claude-g")))]);
         std::fs::remove_dir_all(user).unwrap();
+    }
+
+    #[test]
+    fn a_shell_function_becomes_a_plain_command() {
+        let user = Path::new("/u");
+        let one = |name: &str, home: Option<&str>| Account {
+            kind: Kind::Claude,
+            name: name.into(),
+            command: name.into(),
+            home: home.map(|h| user.join(h)),
+        };
+        let all = [one("claude-h", Some(".claude-h")), one("cc", None)];
+        let plain = |line: &str| plain(&all, user, Kind::Claude, line);
+        assert_eq!(plain("claude-h --verbose"), "CLAUDE_CONFIG_DIR='/u/.claude-h' claude --verbose");
+        assert_eq!(plain("cc"), "claude");
+        for same in ["claude", "CLAUDE_CONFIG_DIR='/x' claude", "/opt/claude -c"] {
+            assert_eq!(plain(same), same);
+        }
     }
 
     #[test]

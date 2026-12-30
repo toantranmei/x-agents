@@ -9,8 +9,8 @@ BEGIN
   BEGIN
     BLOCK "040904b0"
     BEGIN
-      VALUE "FileDescription", "x-agents - May nha"
-      VALUE "ProductName", "x-agents"
+      VALUE "FileDescription", "X Agents - Host"
+      VALUE "ProductName", "X Agents"
       VALUE "FileVersion", "{VERSION}"
       VALUE "ProductVersion", "{VERSION}"
       VALUE "OriginalFilename", "x-agents-may-nha.exe"

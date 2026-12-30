@@ -1,6 +1,7 @@
 # Pushing to main with a new version in Cargo.toml publishes a release: the Windows installer, the Mac app, plugins and the
 # signed sheet that installed copies update from. If only a plugin version in plugins/plugins.json went up, only that
 # plugin is published. If neither changed, nothing happens. Needs two secrets, see docs/releasing.md.
+# The Office plugin is a program of its own: it is built once per version and kept in its own release, office-<version>.
 name: Release
 
 on:
@@ -31,6 +32,7 @@ jobs:
       moi: ${{ steps.xem.outputs.moi }}
       ban: ${{ steps.xem.outputs.ban }}
       plugin: ${{ steps.xem.outputs.plugin }}
+      office: ${{ steps.xem.outputs.office }}
     steps:
       - uses: actions/checkout@v7
       - id: xem
@@ -41,6 +43,12 @@ jobs:
           echo "$ban" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "Not a valid version: $ban"; exit 1; }
           echo "ban=$ban" >> "$GITHUB_OUTPUT"
           nhan=$(git ls-remote --tags origin "refs/tags/v$ban")
+          office=$(sed -n 's/^version = "\(.*\)"/\1/p' plugins/office/Cargo.toml | head -1)
+          grep -q "/office-$office/office-windows-x64.zip" plugins/plugins.json || { echo "plugins.json does not name office $office"; exit 1; }
+          if ! gh release view "office-$office" >/dev/null 2>&1; then
+            echo "Office $office has not been built yet"
+            echo "office=$office" >> "$GITHUB_OUTPUT"
+          fi
           [ -s crates/update/khoa-cong-khai ] || { echo "The release key is missing"; exit 1; }
           if [ -n "$nhan" ]; then
             echo "App $ban is already released. Checking plugins:"
@@ -63,10 +71,98 @@ jobs:
           python3 scripts/release-notes.py "$ban"
           echo "moi=co" >> "$GITHUB_OUTPUT"
 
+  office:
+    name: Office plugin (${{ matrix.system }})
+    needs: xem
+    if: needs.xem.outputs.office && (needs.xem.outputs.moi == 'co' || needs.xem.outputs.plugin == 'co')
+    strategy:
+      matrix:
+        include:
+          - { system: linux-x64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { system: windows-x64, os: ubuntu-24.04, target: x86_64-pc-windows-gnu }
+          - { system: mac-arm64, os: macos-15-intel, target: aarch64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.target }}
+      SYSTEM: ${{ matrix.system }}
+      CXXSTDLIB_x86_64_pc_windows_gnu: ""
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          if [ "$SYSTEM" = windows-x64 ]; then sudo apt-get update && sudo apt-get install -y mingw-w64; fi
+          rustup toolchain install $RUST_WINDOWS --profile minimal --target "$TARGET"
+          rustup default $RUST_WINDOWS
+      - if: matrix.system == 'linux-x64'
+        run: cargo test --release --locked --manifest-path plugins/office/Cargo.toml
+      - run: |
+          cargo build --release --locked --manifest-path plugins/office/Cargo.toml --target "$TARGET"
+          cd "plugins/office/target/$TARGET/release"
+          case $SYSTEM in
+            windows-x64) exe=x-agents-office.exe; python3 "$GITHUB_WORKSPACE/scripts/check-relocs.py" $exe ;;
+            mac-arm64) exe=x-agents-office; codesign --force --sign - $exe; lipo -archs $exe | grep -qx arm64 ;;
+            *) exe=x-agents-office ;;
+          esac
+          zip -9 "$RUNNER_TEMP/office-$SYSTEM.zip" $exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: office-${{ matrix.system }}
+          path: ${{ runner.temp }}/office-${{ matrix.system }}.zip
+
+  # Each program opens a real file on the system it is for before anyone can download it.
+  office_start:
+    name: Start the Office plugin (${{ matrix.system }})
+    needs: office
+    strategy:
+      matrix:
+        include:
+          - { system: windows-x64, os: windows-2025 }
+          - { system: mac-arm64, os: macos-15 }
+    runs-on: ${{ matrix.os }}
+    # GitHub sometimes has no Apple silicon machine to spare; like the app itself, that does not stop the release.
+    continue-on-error: ${{ matrix.system == 'mac-arm64' }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: office-${{ matrix.system }}
+      - run: |
+          unzip "office-${{ matrix.system }}.zip"
+          for end in docx pptx; do
+            ./x-agents-office $end < plugins/office/samples/a.$end > a.pdf
+            head -c 5 a.pdf | grep -q '%PDF-'
+          done
+          ./x-agents-office xlsx < plugins/office/samples/a.xlsx | grep -q 1500000
+
+  office_release:
+    name: Keep the Office plugin
+    needs: [xem, office, office_start]
+    if: ${{ always() && needs.office.result == 'success' && needs.office_start.result == 'success' }}
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NHAN: office-${{ needs.xem.outputs.office }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: office-*
+          merge-multiple: true
+          path: office
+      # A pre-release, so it never becomes the "latest" that the installers and the app look at.
+      - run: |
+          gh release create "$NHAN" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Office plugin ${NHAN#office-}" \
+            --notes "Files for the Office plugin. Install it from Plugins inside the app." office/*.zip
+
   plugin:
     name: Plugin only
-    needs: xem
-    if: needs.xem.outputs.plugin == 'co'
+    needs: [xem, office_release]
+    if: >-
+      ${{ always() && needs.xem.outputs.plugin == 'co'
+      && (needs.office_release.result == 'success' || !needs.xem.outputs.office) }}
     runs-on: ubuntu-24.04
     env:
       GH_TOKEN: ${{ github.token }}
@@ -236,9 +332,10 @@ jobs:
 
   phat:
     name: Sign and publish
-    needs: [windows, start, mac, start_mac]
+    needs: [xem, office_release, windows, start, mac, start_mac]
     if: >-
-      ${{ always() && needs.windows.result == 'success' && needs.start.result == 'success'
+      ${{ always() && (needs.office_release.result == 'success' || !needs.xem.outputs.office)
+      && needs.windows.result == 'success' && needs.start.result == 'success'
       && needs.mac.result == 'success' && needs.start_mac.result != 'failure' }}
     runs-on: ubuntu-24.04
     env:
@@ -311,7 +408,7 @@ jobs:
           # Upload to a draft first, so no one ever sees a release with files missing.
           # A run that failed halfway leaves its draft behind.
           gh release delete "v$BAN" --yes 2>/dev/null || true
-          gh release create "v$BAN" --target "$GITHUB_SHA" --draft --title "x-agents $BAN" --notes-file trang.md ra/* goi/*
+          gh release create "v$BAN" --target "$GITHUB_SHA" --draft --title "X Agents $BAN" --notes-file trang.md ra/* goi/*
           gh release edit "v$BAN" --draft=false --latest
 
   try:

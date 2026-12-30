@@ -1,6 +1,6 @@
 //! Trang Plugins: cài gì thì app mới nặng thêm cái đó.
 
-use crate::plugins::{self, BROWSER, Doing, Offer, Plugins};
+use crate::plugins::{self, BROWSER, Doing, OFFICE, Offer, Plugins};
 use crate::root::clean::bytes;
 use crate::root::*;
 use crate::ui::atoms::*;
@@ -20,7 +20,23 @@ pub(crate) struct PluginsPage {
 }
 
 fn sign(id: &str) -> &'static str {
-    if id == BROWSER { icon::GLOBE } else { icon::PLUG }
+    match id {
+        BROWSER => icon::GLOBE,
+        OFFICE => icon::DOC,
+        _ => icon::PLUG,
+    }
+}
+
+/// Đang cài thì cho thấy tới đâu.
+pub fn plugin_progress(id: &str, cx: &App) -> Option<AnyElement> {
+    let Some(Doing::Loading(got, whole)) = cx.global::<Plugins>().doing.get(id) else { return None };
+    if *whole == 0 {
+        return Some(note(t!("Installing…")).text_xs().into_any_element());
+    }
+    let about = t!("Installing, {} of {}", bytes(*got), bytes(*whole));
+    let bar = usage_bar(*got as f32 / *whole as f32, tokens::accent(), 4.);
+    let line = div().flex().items_center().gap_2().child(div().w(px(120.)).child(bar));
+    Some(line.child(note(about).text_xs()).into_any_element())
 }
 
 impl Root {
@@ -129,7 +145,10 @@ impl Root {
                     let id = id.clone();
                     d.child(button(key("go"), t!("Uninstall"), None).on_click(cx.listener(
                         move |this, _, _, cx| {
-                            if let Some(page) = &mut this.plugins {
+                            // Plugin khác không giữ gì của người dùng nên không có gì để hỏi.
+                            if id != BROWSER {
+                                plugins::drop_it(&id, true, cx);
+                            } else if let Some(page) = &mut this.plugins {
                                 page.removing = Some(id.clone());
                             }
                             cx.notify();

@@ -15,6 +15,8 @@ alacritty_terminal.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 base64 = "0.22"
+# Giờ địa phương cho việc hẹn lịch của bot.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Gemini đặt tên thư mục theo mã băm của đường dẫn; Codex nén các phiên cũ.
 sha2 = { version = "0.11", default-features = false }
 flate2 = "1.1"
@@ -46,6 +48,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_ProcessStatus",
     "Win32_System_SystemInformation",
+    "Win32_System_Com",
     "Win32_System_Registry",
     "Win32_System_Console",
     "Win32_System_Power",

@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="crates/app/bieu-tuong/x-agents.png" width="96" height="96" alt="x-agents logo">
+<img src="crates/app/bieu-tuong/x-agents.png" width="96" height="96" alt="X Agents logo">
 
-# x-agents
+# X Agents
 
 **A light, native workspace for running coding agents side by side.**<br>
 Git worktrees, terminals that outlive the window, and your other machine, in one Rust app.
@@ -16,7 +16,7 @@ Git worktrees, terminals that outlive the window, and your other machine, in one
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/anh/tong-quan-sang.webp">
-  <img src="docs/anh/tong-quan-toi.webp" alt="The x-agents window: projects and running agents on the left, a Claude Code terminal in the middle, the shop it is editing open in the browser on the right">
+  <img src="docs/anh/tong-quan-toi.webp" alt="The X Agents window: projects and running agents on the left, a Claude Code terminal in the middle, the shop it is editing open in the browser on the right">
 </picture>
 
 </div>
@@ -37,7 +37,7 @@ curl -fsSL https://github.com/toantranmei/x-agents/releases/latest/download/inst
 
 On Linux and Intel Macs, [build from source](#build-from-source).
 
-You install once. After that x-agents looks for a new version every six hours, downloads only what changed, and installs it without stopping your terminals.
+You install once. After that X Agents looks for a new version every six hours, downloads only what changed, and installs it without stopping your terminals.
 
 <details>
 <summary>Prefer to download a file?</summary>
@@ -98,7 +98,11 @@ Agents can drive the same browser from the command line with `x-agents web`, or 
 
 <img src="docs/anh/thay-doi.webp" alt="Changed files on the left, a syntax-coloured diff on the right">
 
-Syntax-coloured diffs, history, push and pull. x-agents never force pushes, keeps a copy of discarded changes for 30 days, and leaves files that look like secrets unselected.
+Syntax-coloured diffs, history, push and pull. X Agents never force pushes, keeps a copy of discarded changes for 30 days, and leaves files that look like secrets unselected.
+
+### Bots that work while you are away
+
+Give an agent a name and a job: watch the checks, review pull requests, sum up the week. It remembers what you told it, hands coding to workers in their own worktrees, on this machine or your other one, and asks you with buttons when a decision is yours. Start it from a schedule, a GitHub event, a local web call, or from your phone through Telegram. It all runs on your machine with your own agents; there is no account and no server in between.
 
 ### Know when you will hit the limit
 
@@ -115,7 +119,7 @@ Usage for every Claude and Codex account, with the time each window resets and w
 alias claude-work='CLAUDE_CONFIG_DIR=~/.claude-work claude'
 ```
 
-x-agents never reads or stores your passwords or tokens.
+X Agents never reads or stores your passwords or tokens.
 
 </td>
 </tr>
@@ -129,7 +133,7 @@ See the [user guide](docs/guide.md) for shortcuts and setup, and the [changelog]
 
 Measured on the same two-core Linux machine against the background service of [Orca](https://github.com/stablyai/orca) 1.4.214, the project that inspired this one.
 
-| | Orca | x-agents |
+| | Orca | X Agents |
 |---|---:|---:|
 | Background service memory, no terminals | 262 MB | about 7 MB |
 | Background service start | 3,653 ms | 3.1 ms |
@@ -137,7 +141,7 @@ Measured on the same two-core Linux machine against the background service of [O
 | Printing 30 MB in a terminal | 1,347–2,462 ms | 398–495 ms |
 | Opening a terminal | 60 ms | 37 ms |
 
-Orca's service does more (accounts, bots), so its memory and start time are not a like-for-like comparison. Method and the remaining numbers: [benchmarks](docs/vi/toc-do.md) (in Vietnamese).
+Orca's service does more (accounts, cloud connectors), so its memory and start time are not a like-for-like comparison. Method and the remaining numbers: [benchmarks](docs/vi/toc-do.md) (in Vietnamese).
 
 ## Build from source
 
@@ -177,4 +181,4 @@ The interface follows your system language, in English or Vietnamese so far; [on
 
 [MIT](LICENSE). Parts by others keep their own licenses, listed in [THIRD-PARTY.md](THIRD-PARTY.md). The terminal core comes from Orca (MIT); the rest was written for this project.
 
-Claude, Codex and Cursor are trademarks of their owners. x-agents is not affiliated with them.
+Claude, Codex and Cursor are trademarks of their owners. X Agents is not affiliated with them.

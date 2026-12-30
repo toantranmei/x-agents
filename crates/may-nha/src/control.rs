@@ -18,6 +18,8 @@ pub struct State {
     pub old: bool,
     /// Đã cài màn hình ảo.
     pub spare: bool,
+    /// Cho gỡ app mà không hỏi quyền quản trị.
+    pub silent: bool,
     pub view: View,
 }
 
@@ -28,6 +30,8 @@ pub enum Deed {
     TurnOff,
     AddSpare,
     DropSpare,
+    /// Cho, hoặc thôi cho, gỡ app mà không hỏi.
+    Silent(bool),
 }
 
 fn helper() -> PathBuf {
@@ -45,6 +49,7 @@ fn state(ask: &Ask) -> State {
     if state.on {
         match pipe::ask(ask) {
             Ok(seen) => {
+                state.silent = pipe::may_go();
                 state.old = state.able && seen.build != place::build_of(&exe);
                 state.view = seen.view();
             }
@@ -81,6 +86,8 @@ pub fn change(deed: Deed) -> Result<(), String> {
         Deed::TurnOff => service::TURN_OFF,
         Deed::AddSpare => service::ADD_SPARE,
         Deed::DropSpare => service::DROP_SPARE,
+        Deed::Silent(true) => service::GO_ON,
+        Deed::Silent(false) => service::GO_OFF,
     };
     let mut command = std::process::Command::new(helper());
     let out = command.args([service::ASK, word]).creation_flags(CREATE_NO_WINDOW).output();

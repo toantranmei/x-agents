@@ -41,8 +41,39 @@ pub fn does_icon(kind: Does) -> &'static str {
     }
 }
 
-/// Dòng của một công cụ: làm gì, với cái gì, ra sao.
-pub fn tool_line(id: impl Into<ElementId>, tool: &Tool, open: Option<bool>) -> Stateful<Div> {
+pub type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// Tên file bấm được: gạch chân khi chuột ở trên, và không làm dòng chứa nó đóng mở theo.
+pub fn file_name(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    whole: String,
+    click: OnClick,
+) -> Stateful<Div> {
+    let whole: SharedString = t!("Open {whole}").into();
+    div()
+        .id(id)
+        .min_w_0()
+        .truncate()
+        .font_family(tokens::mono())
+        .text_size(text_px(12.))
+        .cursor_pointer()
+        .hover(|s| s.underline())
+        .child(name.into())
+        .tooltip(move |_, cx| cx.new(|_| Hint(whole.clone())).into())
+        .on_click(move |e, window, cx| {
+            cx.stop_propagation();
+            click(e, window, cx);
+        })
+}
+
+/// Dòng của một công cụ: làm gì, với cái gì, ra sao. `file`: bấm vào tên thì mở file.
+pub fn tool_line(
+    id: impl Into<ElementId>,
+    tool: &Tool,
+    open: Option<bool>,
+    file: Option<OnClick>,
+) -> Stateful<Div> {
     let title = tool.title.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim().to_owned();
     let more = tool.title.trim().lines().count().saturating_sub(1);
     let plain = matches!(tool.kind, Does::Agent | Does::Web | Does::Other);
@@ -59,13 +90,15 @@ pub fn tool_line(id: impl Into<ElementId>, tool: &Tool, open: Option<bool>) -> S
     fold_line(id, open)
         .child(glyph(does_icon(tool.kind), tokens::dim()).size(px(13.)))
         .child(note(word(tool)).flex_none())
-        .child(
-            div()
+        .child(match file {
+            Some(click) => file_name("ten-file", title.clone(), title, click).into_any_element(),
+            None => div()
                 .min_w_0()
                 .truncate()
                 .when(!plain, |d| d.font_family(tokens::mono()).text_size(text_px(12.)))
-                .child(title),
-        )
+                .child(title)
+                .into_any_element(),
+        })
         .when(more > 0, |d| d.child(note(t!("+{more} lines")).flex_none().text_xs()))
         .when(!tool.about.is_empty() && tool.kind != Does::Other, |d| {
             d.child(note(tool.about.clone()).min_w_0().flex_shrink(4.).truncate().text_xs())
@@ -200,21 +233,33 @@ pub fn step_line(step: &Step) -> Div {
     )
 }
 
-/// Vạch cho biết đã dùng bao nhiêu ngữ cảnh.
-pub fn context_bar(used: u64, all: u64) -> Div {
-    let part = if all == 0 { 0. } else { (used as f32 / all as f32).clamp(0., 1.) };
+/// Vòng tròn cho biết ngữ cảnh đã đầy tới đâu.
+pub fn context_ring(part: f32) -> impl IntoElement {
     let tint = match part {
         p if p > 0.9 => tokens::danger(),
         p if p > 0.7 => tokens::calling(),
-        _ => tokens::ring(),
+        _ => tokens::dim(),
     };
-    div()
-        .flex_none()
-        .w(px(44.))
-        .h(px(4.))
-        .rounded_full()
-        .bg(tokens::chosen())
-        .child(div().h_full().rounded_full().bg(tint).w(relative(part)))
+    let draw = move |area: Bounds<Pixels>, _: (), window: &mut Window, _: &mut App| {
+        let (middle, far) = (area.center(), area.size.width / 2. - px(1.5));
+        let mut arc = |part: f32, tint: Hsla| {
+            // Vẽ bằng nhiều đoạn thẳng ngắn: ở cỡ này mắt thấy là cung tròn.
+            let count = (part * 40.).ceil().max(1.) as usize;
+            let at = |i: usize| {
+                let turn = (part * i as f32 / count as f32 - 0.25) * std::f32::consts::TAU;
+                point(middle.x + far * turn.cos(), middle.y + far * turn.sin())
+            };
+            let mut line = PathBuilder::stroke(px(2.));
+            line.move_to(at(0));
+            (1..=count).for_each(|i| line.line_to(at(i)));
+            if let Ok(line) = line.build() {
+                window.paint_path(line, tint);
+            }
+        };
+        arc(1., tokens::field_line());
+        arc(part.clamp(0.02, 1.), tint);
+    };
+    canvas(|_, _, _| (), draw).size(px(15.))
 }
 
 /// Khung quanh ô gõ.

@@ -17,6 +17,9 @@ mod launcher;
 mod layout;
 mod links;
 mod markdown;
+mod office;
+#[cfg(target_os = "macos")]
+mod permits;
 mod pictures;
 mod plugins;
 mod root;
@@ -61,6 +64,13 @@ fn main() {
     }
     #[cfg(unix)]
     if let Some(done) = x_agents_meet::control::by_words(&paths, &words) {
+        if let Err(e) = done {
+            eprintln!("Error: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Some(done) = x_agents_meet::by_words(&paths, &words) {
         if let Err(e) = done {
             eprintln!("Error: {e}");
             std::process::exit(1);
@@ -228,14 +238,15 @@ fn menus() -> Vec<Menu> {
         Menu::new("x-agents").items([
             MenuItem::action(t!("Settings…"), OpenSettings),
             MenuItem::separator(),
-            MenuItem::action(t!("Hide x-agents"), HideApp),
+            MenuItem::action(t!("Hide X Agents"), HideApp),
             MenuItem::action(t!("Hide Others"), HideOthers),
             MenuItem::separator(),
-            MenuItem::action(t!("Quit x-agents"), Quit),
+            MenuItem::action(t!("Quit X Agents"), Quit),
         ]),
         Menu::new(t!("File")).items([
             MenuItem::action(t!("Add project…"), AddProject),
             MenuItem::action(t!("New worktree…"), NewWorktree),
+            MenuItem::action(t!("Bots"), ShowBots),
             MenuItem::action(t!("Disk…"), CleanUp),
             MenuItem::separator(),
             MenuItem::action(t!("Move worktree to a new window"), NewWindow),
@@ -267,13 +278,13 @@ fn menus() -> Vec<Menu> {
             MenuItem::action(t!("Switch branch…"), SwitchBranch),
             MenuItem::action(t!("Browser"), ShowWeb),
             MenuItem::separator(),
-            MenuItem::action(t!("Zoom in the app"), ScaleUp),
-            MenuItem::action(t!("Zoom out the app"), ScaleDown),
-            MenuItem::action(t!("Reset app zoom"), ScaleReset),
+            MenuItem::action(t!("Zoom in where you are"), ScaleUp),
+            MenuItem::action(t!("Zoom out where you are"), ScaleDown),
+            MenuItem::action(t!("Reset the zoom where you are"), ScaleReset),
             MenuItem::separator(),
-            MenuItem::action(t!("Larger terminal text"), ZoomIn),
-            MenuItem::action(t!("Smaller terminal text"), ZoomOut),
-            MenuItem::action(t!("Reset terminal text size"), ZoomReset),
+            MenuItem::action(t!("Zoom in the app"), ZoomIn),
+            MenuItem::action(t!("Zoom out the app"), ZoomOut),
+            MenuItem::action(t!("Reset app zoom"), ZoomReset),
         ]),
         Menu::new(t!("Window")).items([
             MenuItem::action(t!("Minimize"), Minimize),

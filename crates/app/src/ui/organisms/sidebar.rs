@@ -119,7 +119,7 @@ impl Root {
                     .items_center()
                     .gap_2()
                     .child(logo(px(18.)))
-                    .child(strong("x-agents"))
+                    .child(strong("X Agents"))
                     .child(self.sidebar_button(cx))
                     .child(self.grip("nam-trai", cx)),
             )
@@ -136,6 +136,7 @@ impl Root {
                     .child(search_box(self.search.clone(), searching)),
             )
             .child(self.plugin_row(cx))
+            .child(self.render_bots(&wanted, cx))
             .child(
                 section(t!("Projects"))
                     .px_4()
@@ -155,11 +156,22 @@ impl Root {
 
     /// Thư mục có terminal mà không thuộc dự án nào.
     fn render_rest(&self, machine: u16, wanted: &str, cx: &mut Context<Self>) -> Option<Div> {
-        let rest: Vec<_> = self.elsewhere().into_iter().filter(|p| machine_of_path(p) == machine).collect();
+        let rest: Vec<_> = self
+            .elsewhere()
+            .into_iter()
+            .filter(|p| machine_of_path(p) == machine && !self.is_bots_place(p))
+            .collect();
         (!rest.is_empty() && wanted.is_empty()).then(|| {
             let rows: Vec<_> =
                 rest.into_iter().map(|p| self.render_place(p.clone(), folder_name(&p), None, cx)).collect();
-            div().flex().flex_col().child(section(t!("Elsewhere"))).children(rows)
+            div()
+                .flex()
+                .flex_col()
+                .child(section(t!("Elsewhere")).id(("ngoai-du-an", usize::from(machine))).tooltip(|_, cx| {
+                    cx.new(|_| Hint(t!("Folders with open tabs that are not in your projects.").into()))
+                        .into()
+                }))
+                .children(rows)
         })
     }
 
@@ -315,6 +327,7 @@ impl Root {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let key = path.display().to_string();
+        let stray = self.is_stray(&path);
         let missing = remove.as_ref().is_some_and(|(_, w)| w.missing);
         let mut terms: Vec<TermId> = self.layout.terms_at(&path).collect();
         // Agent có dòng riêng, theo thứ tự mở; phần còn lại gom vào một dòng.
@@ -328,6 +341,9 @@ impl Root {
         // Dòng nhỏ mang dấu của ô đầu tiên trong đó.
         let first = terms.first().and_then(|t| self.layout.extras.get(t));
         let sign = first.map_or(icon::TERMINAL, |(_, extra)| extra_icon(extra));
+        // Agent đang lái một trang ở đây: con trỏ của nó, như trên tab.
+        let driven = terms.iter().any(|&t| self.page_tab(t).is_some_and(|p| p.drive.is_some()));
+        let sign = if driven { icon::ARROW } else { sign };
         let group = SharedString::from(format!("cho-{key}"));
         let trailing = div()
             .flex_none()
@@ -350,6 +366,27 @@ impl Root {
                 d.child(glyph(icon::EXTERNAL, tokens::dim()))
             })
             .children(news.map(|n| dot(news_tint(n))));
+        let trailing = trailing.when(stray, |d| {
+            let (add, close) = (path.clone(), path.clone());
+            d.child(
+                icon_button(format!("them-{key}"), icon::PLUS, t!("Add to projects"))
+                    .invisible()
+                    .group_hover(group.clone(), |s| s.visible())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.add_folder(add.clone(), window, cx);
+                    })),
+            )
+            .child(
+                icon_button(format!("dong-{key}"), icon::CLOSE, t!("Close everything here"))
+                    .invisible()
+                    .group_hover(group.clone(), |s| s.visible())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.close_place(&close, window, cx);
+                    })),
+            )
+        });
         let look = match self.layout.selected.as_ref() == Some(&path) {
             false => Look::Plain,
             true if self.layout.focused().is_some_and(|f| agents.contains(&f)) => Look::Around,

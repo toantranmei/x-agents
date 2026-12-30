@@ -26,7 +26,7 @@ pub use host::{Host, Seen, View};
 pub use net::{Net, PORT, why_detour};
 pub use probe::{Report, Row};
 pub use visit::{Visitor, measure, pair};
-pub use work::{Forward, Office, forward, hang_up, is_direct, office};
+pub use work::{Forward, Office, by_words, forward, hang_up, introduce, is_direct, office};
 
 use iroh::endpoint::presets;
 use iroh::{Endpoint, SecretKey};

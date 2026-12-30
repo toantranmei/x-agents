@@ -1,11 +1,11 @@
-# Contributing to x-agents
+# Contributing to X Agents
 
 Thanks for helping. Issues and pull requests are welcome in English or Vietnamese. [Bản tiếng Việt](docs/vi/dong-gop.md).
 
 ## Before you start
 
 - **Small fix:** open a pull request directly.
-- **New feature or a change in behaviour:** open an issue first. x-agents stays small on purpose, and it is better to agree on the idea before you spend time on it.
+- **New feature or a change in behaviour:** open an issue first. X Agents stays small on purpose, and it is better to agree on the idea before you spend time on it.
 - **Security problem:** do not open an issue. Follow [SECURITY.md](SECURITY.md).
 
 Out of scope for now: editing files inside the app, bots, scheduled automation, GitHub and Linear integrations, mobile apps and cloud accounts.

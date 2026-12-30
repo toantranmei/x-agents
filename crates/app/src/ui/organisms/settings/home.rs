@@ -18,7 +18,7 @@ impl Root {
         let about = if cfg!(windows) {
             t!("Paired machines can use this machine's screen, projects and terminals, \
              even when it is locked or has just restarted. Windows asks for permission once and \
-             opens the firewall for x-agents only.")
+             opens the firewall for X Agents only.")
         } else {
             t!("Paired machines can use this machine's projects, terminals, git and web \
              ports, even while the app is closed. Watching and controlling the screen works only \
@@ -33,7 +33,7 @@ impl Root {
         if state.on {
             all.push(group(
                 t!("This machine's code"),
-                t!("On the other machine: x-agents › Settings › Remote machines, enter \
+                t!("On the other machine: X Agents › Settings › Remote machines, enter \
                  this code. Each code works once."),
                 "mã ghép pair code",
                 vec![self.home_code(page, &state, cx)],
@@ -62,6 +62,33 @@ impl Root {
                 None,
             )
             .on_click(cx.listener(move |this, _, _, cx| this.home_do(deed, cx)));
+            #[cfg(windows)]
+            {
+                let silent = state.silent;
+                let pick = |id, name, on: bool, cx: &mut Context<Self>| {
+                    chip(id, name, silent == on).px_2p5().on_click(cx.listener(move |this, _, _, cx| {
+                        if silent != on {
+                            this.home_do(Deed::Silent(on), cx);
+                        }
+                    }))
+                };
+                let act = segmented().child(pick("go-co", t!("On"), true, cx)).child(pick(
+                    "go-khong",
+                    t!("Off"),
+                    false,
+                    cx,
+                ));
+                let about =
+                    t!("Uninstalling from the Disk page then needs nobody at this screen. While it is \
+                     on, any program running as you could ask X Agents to uninstall an app without Windows \
+                     asking first.");
+                all.push(group(
+                    t!("Uninstall apps from far away"),
+                    "",
+                    "gỡ app uninstall uac quyền quản trị administrator",
+                    vec![setting_line(t!("Do not ask for permission"), about, act).into_any_element()],
+                ));
+            }
             all.push(group(
                 t!("When the screen is off"),
                 "",
@@ -134,7 +161,7 @@ impl Root {
             })
             .when(home.state.is_some() && !state.able, |d| {
                 d.child(
-                    error(t!("may-nha.exe is missing next to the app. Please reinstall x-agents.")).text_xs(),
+                    error(t!("may-nha.exe is missing next to the app. Please reinstall X Agents.")).text_xs(),
                 )
             })
             .children(trouble.map(|why| error(why).text_xs()))

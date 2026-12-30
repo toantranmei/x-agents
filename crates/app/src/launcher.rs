@@ -243,7 +243,24 @@ pub fn age(at: u64) -> String {
     if x_agents_core::status::now().saturating_sub(at) < 60 { t!("new").into() } else { ago(at) }
 }
 
-/// "5 phút", "3 giờ", "2 ngày" trước.
+/// Đã mất bao lâu.
+pub fn lasted(secs: u64) -> String {
+    match secs {
+        0..60 => t!("{secs} s"),
+        60..3600 => t!("{} min", secs / 60),
+        _ => t!("{} h", secs / 3600),
+    }
+}
+
+/// "5 phút trước", "vừa xong".
+pub fn since(at: u64) -> String {
+    match x_agents_core::status::now().saturating_sub(at) {
+        0..60 => t!("just now").into(),
+        _ => t!("{} ago", ago(at)),
+    }
+}
+
+/// "5 phút", "3 giờ", "2 ngày".
 pub fn ago(at: u64) -> String {
     let past = x_agents_core::status::now().saturating_sub(at);
     match past {

@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="crates/app/bieu-tuong/x-agents.png" width="96" height="96" alt="Logo x-agents">
+<img src="crates/app/bieu-tuong/x-agents.png" width="96" height="96" alt="Logo X Agents">
 
-# x-agents
+# X Agents
 
 **Chỗ làm việc nhẹ để chạy nhiều agent viết mã cùng lúc.**<br>
 Git worktree, terminal vẫn sống khi đóng cửa sổ, và cả máy kia của bạn, trong một app viết bằng Rust.
@@ -15,7 +15,7 @@ Git worktree, terminal vẫn sống khi đóng cửa sổ, và cả máy kia c�
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/anh/tong-quan-sang.webp">
-  <img src="docs/anh/tong-quan-toi.webp" alt="Cửa sổ x-agents: bên trái là dự án và các agent đang chạy, ở giữa là terminal của Claude Code, bên phải là trang web nó đang sửa">
+  <img src="docs/anh/tong-quan-toi.webp" alt="Cửa sổ X Agents: bên trái là dự án và các agent đang chạy, ở giữa là terminal của Claude Code, bên phải là trang web nó đang sửa">
 </picture>
 
 </div>
@@ -36,7 +36,7 @@ curl -fsSL https://github.com/toantranmei/x-agents/releases/latest/download/inst
 
 Linux và Mac Intel thì [tự build](#tự-build).
 
-Cài một lần thôi. Từ đó x-agents tự tìm bản mới mỗi 6 tiếng, chỉ tải phần đã đổi, và cài mà không dừng terminal nào.
+Cài một lần thôi. Từ đó X Agents tự tìm bản mới mỗi 6 tiếng, chỉ tải phần đã đổi, và cài mà không dừng terminal nào.
 
 <details>
 <summary>Muốn tải file về cài?</summary>
@@ -114,7 +114,7 @@ Hạn mức của từng tài khoản Claude và Codex, giờ làm mới, và th
 alias claude-congty='CLAUDE_CONFIG_DIR=~/.claude-congty claude'
 ```
 
-x-agents không đọc và không giữ mật khẩu hay token.
+X Agents không đọc và không giữ mật khẩu hay token.
 
 </td>
 </tr>
@@ -145,4 +145,4 @@ Báo lỗi, sửa lỗi hay góp ý đều được, bằng tiếng Việt hoặ
 
 [MIT](LICENSE). Phần của người khác giữ giấy phép riêng, liệt kê ở [THIRD-PARTY.md](THIRD-PARTY.md). Lõi terminal lấy từ [Orca](https://github.com/stablyai/orca) (MIT), phần còn lại viết mới.
 
-Claude, Codex và Cursor là nhãn hiệu của chủ sở hữu. x-agents không liên kết với họ.
+Claude, Codex và Cursor là nhãn hiệu của chủ sở hữu. X Agents không liên kết với họ.

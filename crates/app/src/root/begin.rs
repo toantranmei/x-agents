@@ -70,7 +70,10 @@ pub(crate) fn install_line(kind: Agent, windows: bool) -> &'static str {
         (Agent::Claude, true) => {
             r#"powershell -ExecutionPolicy ByPass -c "irm https://claude.ai/install.ps1 | iex""#
         }
-        (Agent::Codex, _) => "npm install -g @openai/codex",
+        (Agent::Codex, false) => "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+        (Agent::Codex, true) => {
+            r#"powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex""#
+        }
         (Agent::Cursor, false) => "curl https://cursor.com/install -fsS | bash",
         (Agent::Cursor, true) => {
             r#"powershell -ExecutionPolicy ByPass -c "irm 'https://cursor.com/install?win32=true' | iex""#

@@ -1,6 +1,7 @@
 //! Làm việc thẳng với phần chạy nền của máy đã ghép: dự án, terminal, git, file. Chỉ có chữ đi qua đường này nên
 //! mạng yếu vẫn mượt, và không cần SSH. Cũng đường này đưa cổng web của máy kia về đây.
 
+use crate::book::Book;
 use crate::visit::{Visitor, call, no_peer};
 use crate::{PATIENCE, Peer, Res, fail, outbound, own_runtime};
 use iroh::endpoint::{Connection, ConnectionError, RecvStream, SendStream};
@@ -23,9 +24,13 @@ pub trait Office: Send + Sync {
 /// Byte đầu của mỗi luồng: muốn nói chuyện với ai.
 const DAEMON: u8 = 1;
 const PORT: u8 = 2;
+/// Nhận thêm một khoá phụ của máy đang nối.
+const TRUST: u8 = 3;
 /// Máy kia trả lời một byte: `YES`, hoặc `NO` rồi tới lý do.
 const YES: u8 = 1;
 const NO: u8 = 0;
+
+pub(crate) type Trust = Arc<dyn Fn(EndpointId) -> Res<()> + Send + Sync>;
 
 #[cfg(unix)]
 type Near = tokio::net::UnixStream;
@@ -69,14 +74,14 @@ async fn join<S: tokio::io::AsyncRead + tokio::io::AsyncWrite>(
 }
 
 /// Phía máy nhà. Chạy tới khi máy kia ngắt.
-pub(crate) async fn serve(connection: Connection, office: Arc<dyn Office>) {
+pub(crate) async fn serve(connection: Connection, office: Arc<dyn Office>, trust: Trust) {
     while let Ok((to, from)) = connection.accept_bi().await {
-        let office = office.clone();
-        tokio::spawn(async move { answer(to, from, office).await });
+        let (office, trust) = (office.clone(), trust.clone());
+        tokio::spawn(async move { answer(to, from, office, trust).await });
     }
 }
 
-async fn answer(mut to: SendStream, mut from: RecvStream, office: Arc<dyn Office>) {
+async fn answer(mut to: SendStream, mut from: RecvStream, office: Arc<dyn Office>, trust: Trust) {
     let mut who = [0u8; 1];
     if from.read_exact(&mut who).await.is_err() {
         return;
@@ -117,8 +122,22 @@ async fn answer(mut to: SendStream, mut from: RecvStream, office: Arc<dyn Office
                 Err(_) => refuse(to, t!("Nothing is running on port {port} of the other machine")).await,
             }
         }
+        TRUST => {
+            let mut key = [0u8; 32];
+            if from.read_exact(&mut key).await.is_err() {
+                return;
+            }
+            match EndpointId::from_bytes(&key).map_err(fail).and_then(|id| trust(id)) {
+                Ok(()) => {
+                    let _ = to.write_all(&[YES]).await;
+                    let _ = to.finish();
+                    let _ = to.stopped().await;
+                }
+                Err(why) => refuse(to, why).await,
+            }
+        }
         _ => {
-            refuse(to, t!("The other machine does not understand this request, update x-agents there").into())
+            refuse(to, t!("The other machine does not understand this request, update X Agents there").into())
                 .await
         }
     }
@@ -210,6 +229,44 @@ pub fn office(visitor: &Visitor, peer: &Peer, behind: bool) -> Res<Stream> {
         }
     });
     Ok(ours)
+}
+
+/// Nhờ máy đã ghép nhận thêm khoá mà phần chạy nền của máy này dùng để giao việc.
+pub fn introduce(visitor: &Visitor, peer: &Peer) -> Res<()> {
+    let id = id_of(&peer.id)?;
+    let what = [&[TRUST][..], visitor.book.runner().key()?.public().as_bytes()].concat();
+    own_runtime()?.block_on(ask(visitor, id, &what)).map(drop)
+}
+
+/// `x-agents-app giao-viec <khoá máy kia>`: phần chạy nền gọi lệnh này rồi nói chuyện với máy kia qua đầu vào và đầu ra
+/// của nó. Chạy tới khi một bên thôi.
+pub fn by_words(paths: &x_agents_core::paths::Paths, words: &[String]) -> Option<Res<()>> {
+    let [word, id] = words else { return None };
+    (word == x_agents_core::remote::ERRAND).then(|| carry(paths, id))
+}
+
+fn carry(paths: &x_agents_core::paths::Paths, id: &str) -> Res<()> {
+    let book = Book::at(paths.home.join("ghep")).runner();
+    let peer = Peer { id: id.to_owned(), name: String::new(), desk: false, of: None };
+    let stream = os::into_std(office(&Visitor::new(book, String::new()), &peer, true)?);
+    let mut to = stream.try_clone().map_err(fail)?;
+    std::thread::spawn(move || {
+        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut to);
+        // Phần chạy nền đã thôi, hoặc đã tắt: không để lại tiến trình nào.
+        std::process::exit(0);
+    });
+    let mut from = stream;
+    let mut out = std::io::stdout().lock();
+    let mut buf = vec![0u8; 32 * 1024];
+    loop {
+        let n = std::io::Read::read(&mut from, &mut buf).map_err(fail)?;
+        if n == 0 {
+            return Ok(());
+        }
+        let sent =
+            std::io::Write::write_all(&mut out, &buf[..n]).and_then(|()| std::io::Write::flush(&mut out));
+        sent.map_err(fail)?;
+    }
 }
 
 /// Cổng trên máy này dẫn tới một cổng bên máy kia. Bỏ đi là đóng.

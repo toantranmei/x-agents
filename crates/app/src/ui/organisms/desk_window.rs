@@ -135,7 +135,7 @@ pub fn open(peer: Peer, visitor: impl Fn() -> Visitor + 'static, cx: &mut App) -
         window_bounds: Some(WindowBounds::centered(None, size(gpui::px(1280.), gpui::px(760.)), cx)),
         window_min_size: Some(size(gpui::px(480.), gpui::px(320.))),
         titlebar: Some(TitlebarOptions {
-            title: Some(format!("{} · x-agents", peer.name).into()),
+            title: Some(format!("{} · X Agents", peer.name).into()),
             appears_transparent: true,
             traffic_light_position: Some(point(gpui::px(14.), gpui::px(11.))),
         }),

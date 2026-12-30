@@ -7,7 +7,7 @@ use gpui::{App, SystemNotification};
 
 /// Nghe xem người dùng bấm vào thông báo nào. Gọi một lần lúc mở app.
 pub fn start(cx: &mut App) {
-    cx.set_app_identity("x-agents", "x-agents");
+    cx.set_app_identity("x-agents", "X Agents");
     #[cfg(target_os = "macos")]
     cx.on_system_notification_response(|said, cx| pressed(&said.tag, cx));
     #[cfg(not(target_os = "macos"))]
@@ -156,7 +156,7 @@ mod own {
 
     fn toast(news: &SystemNotification) -> windows::core::Result<()> {
         let key = windows_registry::CURRENT_USER.create(r"Software\Classes\AppUserModelId\x-agents")?;
-        key.set_string("DisplayName", "x-agents")?;
+        key.set_string("DisplayName", "X Agents")?;
         if let Some(icon) = super::icon() {
             key.set_string("IconUri", icon.to_string_lossy().as_ref())?;
         }
@@ -194,7 +194,7 @@ mod own {
 
     pub fn show(news: &SystemNotification) {
         let mut note = notify_rust::Notification::new();
-        note.appname("x-agents").summary(&news.title).body(&news.body).action("default", "default");
+        note.appname("X Agents").summary(&news.title).body(&news.body).action("default", "default");
         if let Some(icon) = super::icon() {
             note.icon(&icon.to_string_lossy());
         }

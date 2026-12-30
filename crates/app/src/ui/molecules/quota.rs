@@ -9,7 +9,7 @@ use x_agents_lang::t;
 
 /// Một khung giờ, đủ để vẽ. Phần nào cũng tính từ 0 tới 1.
 pub struct Span {
-    pub name: &'static str,
+    pub name: SharedString,
     pub used: f32,
     /// Khung giờ đã trôi qua bao nhiêu.
     pub passed: f32,
@@ -43,7 +43,7 @@ pub fn quota(kind: Kind, spans: &[Span], open: bool, hint: &'static str) -> Stat
             .flex()
             .items_center()
             .gap_1p5()
-            .child(s.name)
+            .child(s.name.clone())
             .child(track(s, px(40.).into(), px(5.)))
             .child(div().text_color(tint).child(percent(s.used)))
             .when(s.used >= 0.9, |d| d.child(note(s.left.clone())))
@@ -112,7 +112,7 @@ pub fn quota_line(span: &Span) -> Div {
                 .flex()
                 .items_baseline()
                 .gap_2()
-                .child(strong(span.name))
+                .child(strong(span.name.clone()))
                 .child(note(t!("resets in")))
                 .child(div().flex_1().child(span.left.clone()))
                 .child(div().text_color(tone(span.used)).child(t!("{} used", percent(span.used)))),

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::links::{How, Place, Target};
+use crate::pictures::{self, Look};
 use crate::ui::molecules::*;
 use crate::ui::tokens;
 use crate::ui::tokens::{px, text_px};
@@ -17,6 +18,7 @@ impl ChatPane {
     pub(super) fn render_list(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.started && self.rows.is_empty() && !self.busy() {
             let kind = self.copy.info.kind;
+            let named = self.copy.info.role.is_some() && !self.copy.info.title.is_empty();
             return div()
                 .size_full()
                 .flex()
@@ -25,7 +27,10 @@ impl ChatPane {
                 .justify_center()
                 .gap_3()
                 .child(agent_mark(kind, 32.))
-                .child(t!("What do you want {} to do?", kind.label()))
+                .child(t!(
+                    "What do you want {} to do?",
+                    if named { self.copy.info.title.as_str() } else { kind.label() }
+                ))
                 .child(
                     note(t!("Type / for commands, @ to mention a file, ! to run a command \
                          yourself, or paste or drop images here."))
@@ -116,11 +121,21 @@ impl ChatPane {
             let _ = owner.update(cx, |this, cx| this.touched(touch, window, cx));
         });
         let none = HashMap::new();
+        let mut looks = HashMap::new();
+        for name in ready.blocks.iter().skip(skip).flat_map(Block::pictures) {
+            if let Some(file) = links::picture(&self.place, name) {
+                let look = pictures::in_text(&file, &self.client, cx);
+                if matches!(look, Look::Loading(_)) {
+                    self.awaited.borrow_mut().insert(file);
+                }
+                looks.insert(name.to_owned(), look);
+            }
+        }
         let blocks = ready.blocks.iter().enumerate().skip(skip);
         blocks
             .map(|(n, block)| {
                 let number = id as usize * BLOCKS + n;
-                Prose::new(number, &none, &self.inks, &self.pick, on_touch.clone()).block(block)
+                Prose::new(number, &none, &self.inks, &self.pick, on_touch.clone()).looks(&looks).block(block)
             })
             .collect()
     }
@@ -145,6 +160,12 @@ impl ChatPane {
         self.prepare(id);
         let Some(item) = self.item(id).cloned() else { return div().into_any_element() };
         match item.part {
+            Part::User { ref text, .. } if text.starts_with("[X Agents: ") => {
+                self.render_letter(id, text, cx)
+            }
+            Part::Say { ref text, .. } if text.trim() == x_agents_core::bots::QUIET => {
+                note(t!("Nothing to report")).text_xs().into_any_element()
+            }
             Part::User { images, state, key, .. } => self.render_user(id, &images, &state, key, cx),
             Part::Say { .. } => {
                 let body = div().flex().flex_col().gap_3().children(self.prose(id, 0, cx));
@@ -208,8 +229,14 @@ impl ChatPane {
                         .on_click(cx.listener(|this, _, _, cx| this.act(Act::Again(None), cx))),
                     Fix::SignIn => button(("dang-nhap", id), t!("Sign in from a terminal"), None)
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::SignIn))),
-                    Fix::Open => button(("mo-agent", id), t!("Open in terminal"), None)
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::OpenAgent))),
+                    Fix::Open => {
+                        // Câu nhắc mở đầu bằng chính lệnh cần chạy.
+                        let slash = text.split_whitespace().next().filter(|w| w.starts_with('/'));
+                        let line = self.command_line(slash);
+                        button(("mo-agent", id), t!("Open in terminal"), None).on_click(
+                            cx.listener(move |_, _, _, cx| cx.emit(ChatEvent::OpenAgent(line.clone()))),
+                        )
+                    }
                 });
                 talk_note(tone, text).children(button.map(|b| b.flex_none())).into_any_element()
             }
@@ -235,15 +262,33 @@ impl ChatPane {
                         },
                     )
                 });
-                note(parts.join(" · "))
+                let end = note(parts.join(" · ")).flex().items_center().gap_2().text_xs().children(copy);
+                div()
                     .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_xs()
-                    .children(copy)
+                    .flex_col()
+                    .gap_1()
+                    .children(self.render_edits(id, cx))
+                    .child(end)
                     .into_any_element()
             }
         }
+    }
+
+    /// Tin app gửi vào: một dòng, bấm vào mới thấy nguyên văn. Lời của chính bạn thì mở sẵn.
+    fn render_letter(&self, id: ItemId, text: &str, cx: &mut Context<Self>) -> AnyElement {
+        let Some(letter) = talk::letter(text) else { return div().into_any_element() };
+        let open = self.open.contains(&id) != letter.own;
+        div()
+            .pt_1()
+            .child(
+                fold_line(("thu", id), Some(open))
+                    .child(glyph(icon::BOLT, tokens::accent()).size(px(13.)))
+                    .child(div().flex_none().child(letter.about))
+                    .child(note(letter.name).min_w_0().truncate())
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(id, cx))),
+            )
+            .when(open, |d| d.child(opened().child(self.plan(&letter.body))))
+            .into_any_element()
     }
 
     pub(super) fn plan(&self, plan: &str) -> Div {
@@ -317,7 +362,7 @@ impl ChatPane {
                 .invisible()
                 .group_hover("cau-gui", |s| s.visible())
                 .on_click(cx.listener(move |_, e: &ClickEvent, _, cx| {
-                    cx.emit(ChatEvent::Back { at: e.position(), back });
+                    cx.emit(ChatEvent::Back { at: Some(e.position()), back });
                 }))
         });
         let body = div()
@@ -332,6 +377,86 @@ impl ChatPane {
         self.with_menu(id, body, cx)
     }
 
+    /// Bấm vào tên file thì mở nó, đúng dòng vừa sửa. Giữ ⇧⌘ thì mở bên cạnh.
+    fn open_at(&self, path: &str, line: Option<u32>, cx: &mut Context<Self>) -> OnClick {
+        let name = line.map_or_else(|| path.to_owned(), |line| format!("{path}:{line}"));
+        Box::new(cx.listener(move |_, _: &ClickEvent, window, cx| {
+            let m = window.modifiers();
+            let held = if cfg!(target_os = "macos") { m.platform } else { m.control };
+            let how = if m.shift && held { How::Other } else { How::Open };
+            cx.emit(ChatEvent::Link { target: Target::File(Place::of(&name)), how });
+        }))
+    }
+
+    /// Các file lượt này đã sửa: bấm tên để mở, bấm dòng để xem thay đổi ngay tại đây.
+    fn render_edits(&self, id: ItemId, cx: &mut Context<Self>) -> Option<Div> {
+        let edits = &self.ready.get(&id)?.edits;
+        if edits.is_empty() {
+            return None;
+        }
+        let most = if self.open.contains(&(id | EVERY)) { edits.len() } else { FEW };
+        let rest = edits.len().saturating_sub(most);
+        let rows = edits.iter().enumerate().take(most).map(|(n, edit)| {
+            let key = id | ((n as ItemId + 1) * NTH);
+            let open = self.open.contains(&key);
+            let (dir, name) = edit.path.rsplit_once(['/', '\\']).unwrap_or(("", &edit.path));
+            let place = ElementId::NamedInteger("ten".into(), key);
+            let named = match edit.gone {
+                true => {
+                    div().line_through().text_color(tokens::dim()).child(name.to_owned()).into_any_element()
+                }
+                false => file_name(
+                    place,
+                    name.to_owned(),
+                    edit.path.clone(),
+                    self.open_at(&edit.path, edit.line, cx),
+                )
+                .flex_none()
+                .into_any_element(),
+            };
+            let line = fold_line(("file-sua", key), Some(open))
+                .mx(px(0.))
+                .child(named)
+                .child(note(dir.to_owned()).flex_1().min_w_0().truncate().text_xs())
+                .when(edit.gone, |d| d.child(note(t!("deleted")).flex_none().text_xs()))
+                .child(diff_count(&edit.code))
+                .on_click(flip(id, key, cx));
+            div().child(line).when(open, |d| {
+                let lines = edit.code.lines.len();
+                d.child(div().p_1().child(diff_box(&edit.code, LONG_DIFF))).when(lines > LONG_DIFF, |d| {
+                    d.child(note(t!("Show {} more lines", lines - LONG_DIFF)).px_2().text_xs())
+                })
+            })
+        });
+        let rows: Vec<_> = rows.collect();
+        let count = match edits.len() {
+            1 => t!("1 file changed").to_owned(),
+            n => t!("{n} files changed"),
+        };
+        Some(
+            div()
+                .mt_1()
+                .p_1()
+                .rounded(tokens::radius())
+                .border_1()
+                .border_color(tokens::line())
+                .child(
+                    div().px_2().flex().items_center().gap_2().text_xs().child(note(count).flex_1()).child(
+                        chip(("xem-het", id), t!("All changes"), false)
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::Changes))),
+                    ),
+                )
+                .children(rows)
+                .when(rest > 0, |d| {
+                    d.child(chip(("them-file", id), t!("Show {rest} more"), false).text_xs().on_click(flip(
+                        id,
+                        id | EVERY,
+                        cx,
+                    )))
+                }),
+        )
+    }
+
     fn render_tool(
         &self,
         id: ItemId,
@@ -344,25 +469,18 @@ impl ChatPane {
         let code = ready.and_then(|r| r.code.as_ref()).filter(|c| !c.lines.is_empty() && !asked);
         let has = ready.is_some_and(|r| !r.blocks.is_empty()) || !tool.steps.is_empty();
         // Việc hỏng thì mở sẵn: lý do nằm ngay trong đó.
-        let shown = tool.state == Ran::Failed || tool.name == OWN_SHELL;
+        let picture = |b: &Block| matches!(b, Block::Image(..));
+        let shown = tool.state == Ran::Failed
+            || tool.name == OWN_SHELL
+            || (tool.state == Ran::Done && ready.is_some_and(|r| r.blocks.first().is_some_and(picture)));
         let open = self.open.contains(&id) != shown;
         let toggle =
             cx.listener(move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
                 this.toggle(id, cx);
             });
-        let line = tool_line(("viec", id), tool, has.then_some(open)).children(code.map(diff_count)).when(
-            matches!(tool.kind, Does::Edit | Does::Read) && !tool.title.contains(", "),
-            |d| {
-                let path = tool.title.clone();
-                d.child(icon_button(format!("mo-{id}"), icon::EXTERNAL, t!("Open file")).on_click(
-                    cx.listener(move |_, _, _, cx| {
-                        cx.stop_propagation();
-                        let target = Target::File(Place::of(&path));
-                        cx.emit(ChatEvent::Link { target, how: How::Open });
-                    }),
-                ))
-            },
-        );
+        let one = matches!(tool.kind, Does::Edit | Does::Read) && !tool.title.contains(", ");
+        let file = one.then(|| self.open_at(&tool.title, code.and_then(first_change), cx));
+        let line = tool_line(("viec", id), tool, has.then_some(open), file).children(code.map(diff_count));
         let line = if has { line.on_click(toggle) } else { line };
         div()
             .child(line)
@@ -404,6 +522,32 @@ impl ChatPane {
             .into_any_element()
     }
 }
+
+/// Dòng đầu tiên thật sự đổi, tính theo file sau khi sửa.
+fn first_change(code: &Code) -> Option<u32> {
+    use crate::diff::Kind;
+    let at = code.lines.iter().position(|l| matches!(l.kind, Kind::Added | Kind::Removed))?;
+    code.lines[at..].iter().find_map(|l| l.new)
+}
+
+/// Đóng mở `key` trong dòng của mẩu `id`.
+fn flip(id: ItemId, key: ItemId, cx: &mut Context<ChatPane>) -> OnClick {
+    Box::new(cx.listener(move |this: &mut ChatPane, _: &ClickEvent, _, cx| {
+        if !this.open.remove(&key) {
+            this.open.insert(key);
+        }
+        this.list.pause_following_tail();
+        this.lay_out(&[id]);
+        cx.notify();
+    }))
+}
+
+/// Số file hiện sẵn ở cuối lượt.
+const FEW: usize = 5;
+
+/// Đánh dấu "hiện đủ các file" và từng file đang mở, trong cùng tập với các dòng đang mở.
+const EVERY: ItemId = 1 << 61;
+const NTH: ItemId = 1 << 44;
 
 /// Đánh dấu "xem hết bản thay đổi" trong cùng tập với các dòng đang mở.
 const WIDE: ItemId = 1 << 62;

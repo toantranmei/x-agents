@@ -2,7 +2,7 @@
 
 use super::{Group, Section};
 use crate::fresh::{self, State, Updates};
-use crate::launcher::ago;
+use crate::launcher::since;
 use crate::root::*;
 use crate::ui::atoms::*;
 use crate::ui::molecules::*;
@@ -39,7 +39,7 @@ impl Root {
             State::Current(None) => line(t!("Never checked.").into(), Some(again(t!("Check for updates")))),
             State::Current(Some(at)) => {
                 let at = at.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                let when = t!("{} ago", ago(at)).replace(t!("just now"), t!("just now"));
+                let when = since(at);
                 line(t!("You have the latest version. Checked {when}."), Some(again(t!("Check for updates"))))
             }
             State::Looking => line(t!("Checking for updates…").into(), None),
@@ -89,10 +89,10 @@ impl Root {
         );
         vec![group(
             VERSION,
-            t!("x-agents looks for a new version every 6 hours and installs it in the background."),
+            t!("X Agents looks for a new version every 6 hours and installs it in the background."),
             rows,
         )]
     }
 }
 
-const VERSION: &str = concat!("x-agents ", env!("CARGO_PKG_VERSION"));
+const VERSION: &str = concat!("X Agents ", env!("CARGO_PKG_VERSION"));

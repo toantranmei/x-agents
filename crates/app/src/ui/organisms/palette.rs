@@ -107,6 +107,11 @@ impl Root {
             Goal::Place(_) => plain(icon::BRANCH),
             Goal::File(_) => plain(icon::NOTE),
             Goal::Do(_) => plain(icon::BOLT),
+            Goal::Bot(machine, id) => match self.bots.get(machine).and_then(|k| k.view.bot(*id)) {
+                Some(bot) => crate::ui::molecules::bot_face(bot, 16.).into_any_element(),
+                None => plain(icon::BOT),
+            },
+            Goal::Room(..) => plain(icon::PEOPLE),
             Goal::Switch { create, .. } => plain(if *create { icon::PLUS } else { icon::BRANCH }),
         }
     }

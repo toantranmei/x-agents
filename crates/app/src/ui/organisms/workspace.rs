@@ -364,7 +364,7 @@ impl Root {
             let machine = host.id;
             if host.outdated {
                 return notice_card(t!(
-                    "{} runs an older version of x-agents, so new features and fixes do not \
+                    "{} runs an older version of X Agents, so new features and fixes do not \
                  work there yet.",
                     host.name
                 ))

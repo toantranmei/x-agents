@@ -215,6 +215,62 @@ fn install(host: &str, tool: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Nối khi app có thể không mở. Máy ghép bằng mã thì nhờ `exe`: phần nền không mang theo thư viện nối đó, vì đa số
+/// thời gian không cần tới nó.
+pub fn reach(
+    paths: &Paths,
+    host: &str,
+    exe: &Path,
+    on_message: impl FnMut(Incoming) + Send + 'static,
+) -> Result<Arc<Client>, String> {
+    let Some(key) = host.strip_prefix(PAIRED) else {
+        let machine = Machine { id: 0, name: host.to_owned(), host: host.to_owned(), fast: false };
+        return connect(paths, &machine, on_message);
+    };
+    let mut command = Command::new(exe);
+    crate::os::quiet(&mut command);
+    command.args([ERRAND, key]).env("X_AGENTS_HOME", &paths.home);
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|_| t!("Open X Agents once on this machine, so it can reach the other one."))?;
+    let (Some(writer), Some(reader), Some(mut stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        return Err(t!("Could not reach the other machine").into());
+    };
+    let errors = Arc::new(Mutex::new(String::new()));
+    let log = errors.clone();
+    std::thread::spawn(move || {
+        let mut all = Vec::new();
+        let _ = (&mut stderr).take(8192).read_to_end(&mut all);
+        *log.lock().unwrap_or_else(|e| e.into_inner()) = String::from_utf8_lossy(&all).into_owned();
+        let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+    });
+    let child = Arc::new(Mutex::new(child));
+    let own = child.clone();
+    let close = move || {
+        let mut child = own.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = child.kill();
+        let _ = child.wait();
+    };
+    let reader = BufReader::with_capacity(64 * 1024, reader);
+    Client::over(reader, writer, close, Scope { machine: 0 }, on_message).map_err(|e| {
+        let mut child = child.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = child.kill();
+        let _ = child.wait();
+        std::thread::sleep(Duration::from_millis(50));
+        let log = errors.lock().unwrap_or_else(|e| e.into_inner());
+        let last = log.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default();
+        if last.is_empty() { e.to_string() } else { last.trim_start_matches("Error: ").to_owned() }
+    })
+}
+
+/// Lệnh con của app: nối tới một máy đã ghép và chuyển lời qua đầu vào, đầu ra của nó.
+pub const ERRAND: &str = "giao-viec";
+
 /// Nối, tự chép `x-agents` sang nếu bên kia chưa có hoặc khác bản.
 pub fn connect(
     paths: &Paths,

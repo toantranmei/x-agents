@@ -59,6 +59,14 @@ pub fn glimpse(file: &Path) -> Option<Arc<RenderImage>> {
     })
 }
 
+/// Rộng nhất của ảnh trong một câu trả lời, theo điểm ảnh thật: cột chữ của chat không rộng hơn mức này.
+const IN_TEXT: u32 = 1400;
+
+/// Ảnh `file` để đặt giữa bài: giữ nguyên tỉ lệ, chỉ thu nhỏ khi quá to.
+pub fn in_text(file: &Path, client: &Arc<Client>, cx: &mut App) -> Look {
+    get(file, (IN_TEXT, 0), client, cx)
+}
+
 /// Ảnh `file` để vẽ rộng `size` điểm ảnh thật. Gọi lúc đang vẽ; có ảnh rồi thì mọi cửa sổ tự vẽ lại.
 pub fn get(file: &Path, size: (u32, u32), client: &Arc<Client>, cx: &mut App) -> Look {
     let (look, ask) = ALL.with_borrow_mut(|all| {
@@ -109,7 +117,10 @@ fn fetch(file: PathBuf, size: (u32, u32), client: Arc<Client>, cx: &mut App) {
         });
         let read = read_file(&client, &file, None, MOST, tell).await;
         let image = match read {
-            Ok(Some(whole)) => cx.background_spawn(async move { decode(&whole.bytes, size) }).await,
+            Ok(Some(whole)) => {
+                let (svg, of) = (cx.update(|cx| cx.svg_renderer()), file.clone());
+                cx.background_spawn(async move { decode_kind(&of, whole.bytes, size, svg) }).await
+            }
             _ => None,
         };
         let failed = image.is_none();
@@ -162,11 +173,26 @@ fn make_room(all: &mut HashMap<PathBuf, Entry>) -> Vec<Arc<RenderImage>> {
     gone
 }
 
+/// Hai loại mà bộ giải nén chung không đọc được thì đi đường riêng.
+fn decode_kind(file: &Path, bytes: Vec<u8>, size: (u32, u32), svg: SvgRenderer) -> Option<Arc<RenderImage>> {
+    let end = file.extension().and_then(|e| e.to_str()).unwrap_or_default().to_lowercase();
+    match end.as_str() {
+        "svg" => Arc::new(Image::from_bytes(ImageFormat::Svg, bytes)).to_image_data(svg).ok(),
+        "avif" => decode(&x_agents_view::avif(&bytes).ok()?, size),
+        _ => decode(&bytes, size),
+    }
+}
+
 /// Giải nén, và thu nhỏ về cỡ sẽ vẽ: vừa nét vừa đỡ tốn bộ nhớ.
 fn decode(bytes: &[u8], (width, height): (u32, u32)) -> Option<Arc<RenderImage>> {
     let mut image = image::load_from_memory(bytes).ok()?;
     if width > 0 && height > 0 && (image.width() > width + 1 || image.height() > height + 1) {
         image = image.resize_exact(width, height, image::imageops::FilterType::Triangle);
+    }
+    // Chỉ cho biết chiều rộng: chiều cao theo tỉ lệ của ảnh.
+    if height == 0 && width > 0 && image.width() > width {
+        let tall = u64::from(image.height()) * u64::from(width) / u64::from(image.width());
+        image = image.resize_exact(width, (tall as u32).max(1), image::imageops::FilterType::Triangle);
     }
     let mut image = image.into_rgba8();
     // Card đồ hoạ nhận thứ tự xanh, lục, đỏ.

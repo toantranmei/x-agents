@@ -52,7 +52,13 @@ pub(crate) fn agent() -> ureq::Agent {
 }
 
 /// Mạng rớt giữa chừng thì tải tiếp từ chỗ dở, không làm lại từ đầu.
-pub(crate) fn get(
+pub(crate) fn get(agent: &ureq::Agent, url: &str, most: u64, on: impl FnMut(u64)) -> Res<Option<Vec<u8>>> {
+    get_in(6, agent, url, most, on)
+}
+
+/// Như trên, nhưng thử tối đa `tries` lần. Dành cho việc có thì tốt, không có cũng được.
+pub(crate) fn get_in(
+    tries: u32,
     agent: &ureq::Agent,
     url: &str,
     most: u64,
@@ -60,7 +66,7 @@ pub(crate) fn get(
 ) -> Res<Option<Vec<u8>>> {
     let mut body = Vec::new();
     let mut why = String::new();
-    for again in 0..6u32 {
+    for again in 0..tries {
         if again > 0 {
             std::thread::sleep(Duration::from_millis(400 << again));
         }

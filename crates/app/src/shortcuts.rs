@@ -60,17 +60,18 @@ shortcuts! {
     SwitchBranch, "doi-nhanh", t!("Switch branch"), "", "";
     PinTab, "ghim-tab", t!("Pin or unpin tab"), "", "";
     ShowWeb, "web", t!("Browser"), "cmd-shift-b", "ctrl-shift-u";
+    ShowBots, "bot", t!("Bots: everything that needs you"), "cmd-shift-i", "ctrl-shift-i";
     CleanUp, "don", t!("View and clean the disk"), "", "";
     FindText, "tim", t!("Find in the terminal or file"), "cmd-f", "ctrl-f";
     ClearTerminal, "xoa-man", t!("Clear terminal"), "cmd-k", "ctrl-shift-k";
     ToggleSidebar, "cot-trai", t!("Show or hide the project sidebar"), "cmd-b", "ctrl-shift-b";
     NewWindow, "cua-so-moi", t!("Move worktree to a new window"), "cmd-shift-n", "ctrl-shift-n";
-    ScaleUp, "phong-giao-dien", t!("Zoom in the app"), "cmd-=", "ctrl-=";
-    ScaleDown, "thu-giao-dien", t!("Zoom out the app"), "cmd--", "ctrl--";
-    ScaleReset, "giao-dien-goc", t!("Reset app zoom"), "cmd-0", "ctrl-0";
-    ZoomIn, "chu-to", t!("Larger terminal text"), "cmd-alt-=", "ctrl-alt-=";
-    ZoomOut, "chu-nho", t!("Smaller terminal text"), "cmd-alt--", "ctrl-alt--";
-    ZoomReset, "chu-goc", t!("Reset terminal text size"), "cmd-alt-0", "ctrl-alt-0";
+    ScaleUp, "phong-giao-dien", t!("Zoom in where you are"), "cmd-=", "ctrl-=";
+    ScaleDown, "thu-giao-dien", t!("Zoom out where you are"), "cmd--", "ctrl--";
+    ScaleReset, "giao-dien-goc", t!("Reset the zoom where you are"), "cmd-0", "ctrl-0";
+    ZoomIn, "ca-app-to", t!("Zoom in the app"), "cmd-alt-=", "ctrl-alt-=";
+    ZoomOut, "ca-app-nho", t!("Zoom out the app"), "cmd-alt--", "ctrl-alt--";
+    ZoomReset, "ca-app-goc", t!("Reset app zoom"), "cmd-alt-0", "ctrl-alt-0";
     FullScreen, "toan-man-hinh", t!("Full screen"), "ctrl-cmd-f", "f11";
     OpenSettings, "cai-dat", t!("Settings"), "cmd-,", "ctrl-,";
 }

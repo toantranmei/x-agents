@@ -1,6 +1,7 @@
 //! Một trang web. Có plugin Trình duyệt thì mỗi trang là một tab như terminal: hình lấy thẳng từ nó, gõ tiếng Việt ngay
 //! trong ô, có menu, tìm, tải file. Chưa có plugin thì khung này xem Chrome mà agent đang lái, qua hình gửi tới.
 
+use super::web_pointer::Pointer;
 use crate::ask::ask;
 use crate::frames::{self, Line, News, Shown, TILE};
 use crate::launcher;
@@ -187,6 +188,9 @@ pub struct WebPane {
     _changes: Subscription,
     /// Trang xem trước tự tải lại khi file của nó đổi.
     _fresh: Task<()>,
+    /// Con trỏ của agent, và nhịp vẽ lại của nó.
+    led: std::rc::Rc<std::cell::RefCell<Pointer>>,
+    _led: Option<Task<()>>,
     /// Vẽ lại đều khi trang ở máy khác đang tải, để con số chạy.
     _moving: Option<Task<()>>,
     moving_since: std::time::Instant,
@@ -354,6 +358,8 @@ impl WebPane {
             last_move: std::time::Instant::now(),
             _changes: changes,
             _fresh: fresh,
+            led: Default::default(),
+            _led: None,
             _moving: None,
             moving_since: std::time::Instant::now(),
         }
@@ -697,7 +703,45 @@ impl WebPane {
         self.tend_line(cx);
         self.greet(cx);
         self.watch_moving(cx);
+        self.follow_agent(cx);
         cx.notify();
+    }
+
+    /// Agent vừa bắt đầu, vừa trỏ sang chỗ khác, hay vừa thôi lái trang này.
+    fn follow_agent(&mut self, cx: &mut Context<Self>) {
+        let drive = self.tab().and_then(|t| t.drive.clone());
+        let new = self.led.borrow_mut().told(drive.as_ref(), std::time::Instant::now());
+        // Báo là có người đang nhìn, để lần sau agent chờ con trỏ bay tới rồi mới bấm. Bạn đang ở app khác thì đừng
+        // bắt agent chờ.
+        if new.is_some() {
+            // Đang nghỉ giữa hai nhịp thưa: bỏ nhịp đó, bay ngay.
+            self._led = None;
+        }
+        if let Some(n) = new.filter(|_| self.visible && cx.active_window().is_some()) {
+            self.client.call_then(Request::WebSaw { n }, |_| {});
+        }
+        if self._led.is_some() || self.led.borrow().beat(std::time::Instant::now()).is_none() {
+            return;
+        }
+        self._led = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let next = this.update(cx, |this, cx| {
+                    let beat = this.led.borrow().beat(std::time::Instant::now());
+                    if beat.is_none() {
+                        this._led = None;
+                    }
+                    // Tab đang khuất thì không vẽ. App nằm sau app khác thì có khi vẫn thấy: vẽ thưa đi.
+                    if this.visible || beat.is_none() {
+                        cx.notify();
+                    }
+                    let rare = !this.visible || cx.active_window().is_none();
+                    let calm = Duration::from_millis(80);
+                    beat.map(|b| if rare && b >= calm { calm * 4 } else { b })
+                });
+                let Ok(Some(wait)) = next else { return };
+                cx.background_executor().timer(wait).await;
+            }
+        }));
     }
 
     /// Trang xem trước từ máy khác còn đang tải: đã về bao nhiêu trên cả thảy bao nhiêu byte.
@@ -1302,25 +1346,16 @@ impl WebPane {
 
     /// Cài thẳng từ đây, và cho thấy đã tải tới đâu.
     fn install_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(progress) = super::plugins::plugin_progress(BROWSER, cx) {
+            return progress;
+        }
         let own = cx.global::<Plugins>();
         let size = own.offers.iter().find(|o| o.id == BROWSER).map(|o| own.to_fetch(o)).filter(|b| *b > 0);
         let text = match own.doing.get(BROWSER) {
-            Some(Doing::Loading(got, whole)) if *whole > 0 => {
-                let part = *got as f32 / *whole as f32;
-                let about = t!("Installing, {} of {}", bytes(*got), bytes(*whole));
-                return div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().w(px(120.)).child(usage_bar(part, tokens::accent(), 4.)))
-                    .child(note(about).text_xs())
-                    .into_any_element();
-            }
-            Some(Doing::Loading(..)) => return note(t!("Installing…")).text_xs().into_any_element(),
             Some(Doing::Failed(_)) => t!("Try installing again").to_owned(),
-            None => match size {
-                Some(size) => t!("Install the x-agents browser ({})", bytes(size)),
-                None => t!("Install the x-agents browser").into(),
+            _ => match size {
+                Some(size) => t!("Install the X Agents browser ({})", bytes(size)),
+                None => t!("Install the X Agents browser").into(),
             },
         };
         button("cai-plugin", text, Some(tokens::accent()))
@@ -1334,7 +1369,7 @@ impl WebPane {
             return None;
         }
         let about =
-            t!("This is a live picture of Chrome. The x-agents browser is sharper and keeps your sign-ins.");
+            t!("This is a live picture of Chrome. The X Agents browser is sharper and keeps your sign-ins.");
         Some(
             div()
                 .flex_none()
@@ -1882,12 +1917,24 @@ impl WebPane {
             },
         )
         .size_full();
+        let (led, owner) = (self.led.clone(), cx.weak_entity());
+        let pointer = canvas(
+            |_, _, _| {},
+            move |bounds, (), window, cx| {
+                let page = owner.read_with(cx, |this, _| this.drawn).unwrap_or(bounds);
+                led.borrow().paint(bounds, page, std::time::Instant::now(), window);
+            },
+        )
+        .absolute()
+        .inset_0();
         div()
             .id("man-hinh")
+            .relative()
             .size_full()
             .overflow_hidden()
             .when(direct, |d| d.cursor(self.cursor))
             .child(picture)
+            .child(pointer)
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, _| {
                 // Chuột báo cả trăm lần mỗi giây; gửi hết chỉ làm nghẽn đường xa.
                 if this.last_move.elapsed() > Duration::from_millis(if this.is_direct() { 7 } else { 16 }) {
@@ -2118,7 +2165,7 @@ impl Render for WebPane {
             let text = match (self.opening, have) {
                 (true, _) => t!("Opening the browser…"),
                 (_, true) => t!("The browser is not open."),
-                _ => t!("Install the x-agents browser to open web pages right here: sharp, with your \
+                _ => t!("Install the X Agents browser to open web pages right here: sharp, with your \
                  sign-ins kept. Or watch the Chrome on this machine."),
             };
             div()

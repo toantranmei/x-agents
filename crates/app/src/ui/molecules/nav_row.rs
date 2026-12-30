@@ -16,7 +16,15 @@ pub fn nav_row(name: impl Into<SharedString>, sign: &'static str, here: bool, sl
         .rounded(tokens::radius())
         .cursor_pointer()
         .map(selectable(here))
-        .child(glyph(sign, if here { tokens::text() } else { tokens::dim() }))
+        // Rộng bằng ô chữ của dự án, để mọi hình ở cột trái thẳng một hàng dọc.
+        .child(
+            div()
+                .flex_none()
+                .w(px(18.))
+                .flex()
+                .justify_center()
+                .child(glyph(sign, if here { tokens::text() } else { tokens::dim() })),
+        )
         .when(slim, |d| d.justify_center())
         .when(!slim, |d| d.child(name))
 }

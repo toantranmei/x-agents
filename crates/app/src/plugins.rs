@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
 use x_agents_core::paths::Paths;
 use x_agents_lang::t;
-pub use x_agents_update::plugin::{BROWSER, Installed, Offer};
+pub use x_agents_update::plugin::{BROWSER, Installed, OFFICE, Offer};
 use x_agents_update::plugin::{install, installed, offers, remove};
 
 const EVERY: Duration = Duration::from_secs(6 * 3600);
@@ -62,6 +62,12 @@ pub fn has(id: &str, cx: &App) -> bool {
     cx.global::<Plugins>().now.contains_key(id)
 }
 
+/// Cách gọi chương trình của plugin; `None` là chưa cài.
+pub fn command(id: &str, cx: &App) -> Option<std::process::Command> {
+    let own = cx.global::<Plugins>();
+    own.now.get(id).map(|now| now.command(&own.paths))
+}
+
 impl Plugins {
     pub fn to_fetch(&self, offer: &Offer) -> u64 {
         offer.to_fetch(&self.paths)
@@ -69,7 +75,9 @@ impl Plugins {
 }
 
 fn all_installed(paths: &Paths, offers: &[Offer]) -> HashMap<String, Installed> {
-    offers.iter().filter_map(|o| Some((o.id.clone(), installed(paths, &o.id)?))).collect()
+    // Mất mạng thì danh sách chưa có plugin Office, nhưng bản đã cài vẫn phải dùng được.
+    let known = [BROWSER, OFFICE].into_iter().chain(offers.iter().map(|o| o.id.as_str()));
+    known.filter_map(|id| Some((id.to_owned(), installed(paths, id)?))).collect()
 }
 
 pub fn start(paths: Paths, cx: &mut App) {
@@ -163,7 +171,7 @@ pub fn bring(id: &str, cx: &mut App) {
                     own.doing.remove(&id);
                     own.now.insert(id.clone(), now);
                     // Chưa mở thì lần mở tới tự dùng bản mới, không cần nhắc.
-                    if renewing && own.running {
+                    if renewing && own.running && id == BROWSER {
                         own.renewed = Some(id.clone());
                     } else {
                         ring(id, cx);
@@ -227,15 +235,21 @@ pub fn drop_it(id: &str, data: bool, cx: &mut App) {
 
 /// Danh sách plugin viết tiếng Anh; plugin nào app đã biết thì có bản dịch sẵn.
 pub fn name(offer: &Offer) -> String {
-    if offer.id == BROWSER { t!("Browser").into() } else { offer.name.clone() }
+    match offer.id.as_str() {
+        BROWSER => t!("Browser").into(),
+        OFFICE => "Office".into(),
+        _ => offer.name.clone(),
+    }
 }
 
 pub fn summary(offer: &Offer) -> String {
     if offer.id == BROWSER {
         t!(
-            "Open web pages inside x-agents. You and your agents share it, sign-ins work, and developer tools are included."
+            "Open web pages inside X Agents. You and your agents share it, sign-ins work, and developer tools are included."
         )
         .into()
+    } else if offer.id == OFFICE {
+        t!("See Word, Excel and PowerPoint files inside X Agents, without Office installed. Runs only while a file is opening.").into()
     } else {
         offer.summary.clone()
     }

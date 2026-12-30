@@ -30,6 +30,7 @@ pub(crate) fn command(dir: &Path) -> Command {
     // Hook của dự án hay gọi node; app mở từ Finder thì không thấy nó.
     static PATH: OnceLock<String> = OnceLock::new();
     cmd.env("PATH", PATH.get_or_init(crate::daemon::user_path));
+    crate::forges::env_at(dir).put_on(&mut cmd);
     cmd
 }
 
@@ -218,14 +219,25 @@ fn copy_local_files(repo: &Path, target: &Path) {
         }
         let ignored = git(repo, [OsStr::new("check-ignore"), OsStr::new("-q"), rel.as_os_str()]);
         if ignored.is_ok()
-            && let Err(e) = copy_tree(&repo.join(&rel), &target.join(&rel))
+            && let Err(e) = copy_some(&repo.join(&rel), &target.join(&rel), &is_worktree)
         {
             eprintln!("Could not copy {}: {e}", rel.display());
         }
     }
 }
 
+/// Worktree nằm trong repo, như `.claude/worktrees/x` do Claude tạo: `.git` của nó là một file trỏ về dữ liệu chung.
+/// Chép nó đi thì hai thư mục cùng ghi vào một nhánh.
+fn is_worktree(dir: &Path) -> bool {
+    dir.join(".git").is_file()
+}
+
 pub(crate) fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    copy_some(from, to, &|_| false)
+}
+
+/// Thư mục mà `skip` trả về đúng thì bỏ qua.
+fn copy_some(from: &Path, to: &Path, skip: &dyn Fn(&Path) -> bool) -> std::io::Result<()> {
     let kind = match std::fs::symlink_metadata(from) {
         Ok(meta) => meta.file_type(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -234,6 +246,9 @@ pub(crate) fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     if std::fs::symlink_metadata(to).is_ok() && !kind.is_dir() {
         return Ok(()); // Bản đã commit được ưu tiên.
     }
+    if kind.is_dir() && skip(from) {
+        return Ok(());
+    }
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -241,7 +256,7 @@ pub(crate) fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(to)?;
         for entry in std::fs::read_dir(from)? {
             let entry = entry?;
-            copy_tree(&entry.path(), &to.join(entry.file_name()))?;
+            copy_some(&entry.path(), &to.join(entry.file_name()), skip)?;
         }
     } else if kind.is_symlink() {
         os::symlink(&std::fs::read_link(from)?, to)?;
@@ -937,6 +952,21 @@ mod tests {
         assert!(w.join("secret/k").exists());
         assert!(!w.join(".env").exists());
         assert!(!t.0.join("wt/ngoài").exists());
+    }
+
+    #[test]
+    fn worktrees_inside_the_repo_are_not_copied() {
+        let t = Temp::new("nested");
+        let r = repo(&t);
+        std::fs::write(r.join(".gitignore"), ".claude\n").unwrap();
+        std::fs::write(r.join(".worktreeinclude"), ".claude\n").unwrap();
+        run(&r, &["worktree", "add", "-q", ".claude/worktrees/agent", "-b", "agent"]);
+        std::fs::write(r.join(".claude/settings.json"), "{}").unwrap();
+        let w = create(&r, &t.0.join("wt"), "moi", None).unwrap().path;
+        assert!(w.join(".claude/settings.json").exists());
+        assert!(!w.join(".claude/worktrees/agent").exists());
+        // Mọi worktree đều thấy được, kể cả cái do agent tự tạo.
+        assert!(worktrees(&r).unwrap().iter().any(|w| w.branch.as_deref() == Some("agent")));
     }
 
     #[test]

@@ -1,14 +1,14 @@
-# Đóng góp cho x-agents
+# Đóng góp cho X Agents
 
 Issue và pull request viết bằng tiếng Việt hay tiếng Anh đều được. [English version](../../CONTRIBUTING.md).
 
 ## Trước khi bắt tay
 
 - **Sửa nhỏ:** mở pull request luôn.
-- **Chức năng mới hoặc đổi cách hoạt động:** mở issue trước. x-agents cố ý giữ gọn, nên thống nhất ý tưởng trước thì bạn đỡ phí công.
+- **Chức năng mới hoặc đổi cách hoạt động:** mở issue trước. X Agents cố ý giữ gọn, nên thống nhất ý tưởng trước thì bạn đỡ phí công.
 - **Lỗi bảo mật:** đừng mở issue, làm theo [SECURITY.md](../../SECURITY.md).
 
-Chưa làm lúc này: sửa file trong app, bot, tự động theo lịch, nối với GitHub hay Linear, app điện thoại, tài khoản đám mây.
+Chưa làm lúc này: sửa file trong app, nối bot với Slack, Lark hay Linear, app điện thoại, tài khoản đám mây.
 
 ## Chuẩn bị
 

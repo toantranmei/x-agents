@@ -48,11 +48,14 @@ fn root() -> Res<PathBuf> {
     root.map(Path::to_owned).ok_or_else(|| t!("x-agents.exe is not next to this program.").into())
 }
 
+/// Tên lối tắt trước bản 0.1.9.
+const OLD_LINK: &str = "x-agents.lnk";
+
 fn links() -> Vec<PathBuf> {
     [&FOLDERID_Programs, &FOLDERID_Desktop]
         .into_iter()
         .filter_map(known)
-        .map(|d| d.join("x-agents.lnk"))
+        .map(|d| d.join("X Agents.lnk"))
         .collect()
 }
 
@@ -154,7 +157,7 @@ pub fn register() -> Res<()> {
     let version = version.unwrap_or_else(|| env!("CARGO_PKG_VERSION").into());
     let size = ["x-agents.exe", "may-nha.exe", "bin/x-agents.exe"]
         .map(|f| root.join(f).metadata().map_or(0, |m| m.len()));
-    write(LISTED, "DisplayName", "x-agents", REG_SZ)?;
+    write(LISTED, "DisplayName", "X Agents", REG_SZ)?;
     write(LISTED, "DisplayVersion", &version, REG_SZ)?;
     write(LISTED, "Publisher", "Toan Tran", REG_SZ)?;
     write(LISTED, "DisplayIcon", &app.to_string_lossy(), REG_SZ)?;
@@ -163,6 +166,10 @@ pub fn register() -> Res<()> {
     number(LISTED, "EstimatedSize", (size.iter().sum::<u64>() / 1024) as u32);
     number(LISTED, "NoModify", 1);
     number(LISTED, "NoRepair", 1);
+    // Lối tắt tên cũ còn đó thì đổi tên, không tạo thêm cái thứ hai.
+    for at in links().into_iter().filter(|at| !at.exists()) {
+        let _ = std::fs::rename(at.with_file_name(OLD_LINK), &at);
+    }
     // Người dùng đã xoá lối tắt thì cập nhật không được mọc lại.
     if first {
         // SAFETY: luồng này chưa mở COM kiểu khác.
@@ -183,11 +190,11 @@ fn quiet(program: &str, words: &[&str]) {
 /// Gỡ sạch, trừ danh sách dự án và cài đặt trong `.x-agents`.
 pub fn remove() -> Res<()> {
     let root = root()?;
-    let ask = t!("Uninstall x-agents from this machine?\n\nEvery terminal open in x-agents will \
+    let ask = t!("Uninstall X Agents from this machine?\n\nEvery terminal open in X Agents will \
      stop. Projects, worktrees and settings are kept.");
     // SAFETY: hai chuỗi sống qua lời gọi.
     let said = unsafe {
-        MessageBoxW(null_mut(), wide(ask).as_ptr(), wide("x-agents").as_ptr(), MB_YESNO | MB_ICONQUESTION)
+        MessageBoxW(null_mut(), wide(ask).as_ptr(), wide("X Agents").as_ptr(), MB_YESNO | MB_ICONQUESTION)
     };
     if said != IDYES {
         return Ok(());
@@ -198,6 +205,7 @@ pub fn remove() -> Res<()> {
     quiet("taskkill", &["/IM", "x-agents.exe", "/F"]);
     quiet(&root.join("bin/x-agents.exe").to_string_lossy(), &["stop", "--force"]);
     for at in links() {
+        let _ = std::fs::remove_file(at.with_file_name(OLD_LINK));
         let _ = std::fs::remove_file(at);
     }
     put_on_path(&root.join("bin"), false)?;

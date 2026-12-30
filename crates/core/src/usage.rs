@@ -70,8 +70,24 @@ pub fn all(paths: &Paths, user: &Path) -> Vec<Account> {
     all
 }
 
+fn key_of(account: &Account) -> String {
+    let home = account.home.as_ref().map_or(String::new(), |h| h.display().to_string());
+    if account.kind == "codex" { format!("codex:{home}") } else { home }
+}
+
 fn load(paths: &Paths) -> BTreeMap<String, Account> {
-    std::fs::read(paths.usage()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    let read = || serde_json::from_slice(&std::fs::read(paths.usage()).ok()?).ok();
+    let all: BTreeMap<String, Account> = read().unwrap_or_default();
+    // Bản trước ghi đường dẫn Windows theo cả hai kiểu, thành hai tài khoản; giữ con số mới hơn.
+    let mut out: BTreeMap<String, Account> = BTreeMap::new();
+    for (_, mut account) in all {
+        account.home = account.home.map(|h| crate::os::slashed(&h));
+        let key = key_of(&account);
+        if out.get(&key).is_none_or(|old| old.at < account.at) {
+            out.insert(key, account);
+        }
+    }
+    out
 }
 
 /// Cài đặt truyền cho Claude mở từ x-agents. Nằm riêng, không sửa cài đặt của người dùng.
@@ -117,8 +133,9 @@ pub fn statusline(paths: &Paths, user: &Path, input: &str, out: &mut impl Write)
     let Ok(value) = serde_json::from_str::<Value>(input) else { return Ok(()) };
     let home =
         std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).filter(|h| *h != user.join(".claude"));
+    let home = home.map(|h| crate::os::slashed(&h));
     if let Some(account) = from_claude(&value, home.clone()) {
-        let key = account.home.as_ref().map_or(String::new(), |h| h.display().to_string());
+        let key = key_of(&account);
         let mut all = load(paths);
         // Lệnh này chạy vài lần mỗi giây: con số không đổi thì khỏi ghi.
         let fresh =
@@ -150,15 +167,7 @@ pub fn statusline(paths: &Paths, user: &Path, input: &str, out: &mut impl Write)
 }
 
 fn from_claude(value: &Value, home: Option<PathBuf>) -> Option<Account> {
-    let limits = &value["rate_limits"];
-    let windows: Vec<Window> = [("five_hour", 300), ("seven_day", 10080)]
-        .into_iter()
-        .filter_map(|(key, minutes)| {
-            let window = &limits[key];
-            let used = window["used_percentage"].as_f64()? as f32;
-            Some(Window { used, minutes, resets: window["resets_at"].as_f64()? as u64 })
-        })
-        .collect();
+    let windows = claude_windows(&value["rate_limits"]);
     (!windows.is_empty()).then(|| Account { kind: "claude".into(), home, windows, at: now(), refills: None })
 }
 
@@ -209,9 +218,77 @@ pub fn ask_codex(paths: &Paths, command: &str, home: Option<PathBuf>) -> Result<
     let reply = codex_call(command, "account/rateLimits/read", json!({}))?;
     let account = from_codex(&reply, home, now());
     let mut all = load(paths);
-    all.insert(format!("codex:{}", account.home.as_deref().unwrap_or(Path::new("")).display()), account);
+    all.insert(key_of(&account), account);
     let body = serde_json::to_vec(&all).map_err(|e| e.to_string())?;
     write_atomic(&paths.usage(), &body).map_err(|e| e.to_string())
+}
+
+/// Hỏi thẳng Claude, như lệnh `/usage` của nó. Không gửi câu nào nên không tốn hạn mức, và Claude tự dùng đăng nhập
+/// của nó. Nhờ vậy tài khoản gõ tay trong shell hay dùng trong chat cũng có số, không chỉ tài khoản mở từ menu.
+pub fn ask_claude(paths: &Paths, command: &str, home: Option<PathBuf>) -> Result<(), String> {
+    // Mỗi Claude tốn vài trăm MB lúc bật: hỏi lần lượt chứ đừng bật cả loạt.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let args = [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+    ];
+    let args = args.map(str::to_owned);
+    let mut run = crate::os::talk_to(command, &args, crate::daemon::plain_env());
+    run.current_dir(&paths.home).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut child = run.spawn().map_err(|e| t!("Could not start Claude: {e}"))?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let ask = json!({"type": "control_request", "request_id": "han-muc",
+        "request": {"subtype": "get_usage", "skip_behaviors": true}});
+    let sent = child.stdin.as_mut().is_some_and(|input| writeln!(input, "{ask}").is_ok());
+    if let Some(output) = child.stdout.take() {
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in io::BufReader::new(output).lines().map_while(Result::ok) {
+                let value: Value = serde_json::from_str(&line).unwrap_or_default();
+                if value["response"]["request_id"] == "han-muc" {
+                    let _ = tx.send(value["response"].clone());
+                    return;
+                }
+            }
+        });
+    }
+    let reply = rx.recv_timeout(std::time::Duration::from_secs(25));
+    crate::os::end_group(child.id());
+    let _ = child.kill();
+    let _ = child.wait();
+    let reply = reply.ok().filter(|_| sent).ok_or(t!("Claude does not answer"))?;
+    if reply["subtype"] != "success" {
+        return Err(t!("This version of Claude is too old, update it and try again").into());
+    }
+    let windows = claude_windows(&reply["response"]["rate_limits"]);
+    if windows.is_empty() {
+        return Err(t!("No limits to show: not signed in, or it pays per use").into());
+    }
+    let account = Account { kind: "claude".into(), home, windows, at: now(), refills: None };
+    let mut all = load(paths);
+    all.insert(key_of(&account), account);
+    let body = serde_json::to_vec(&all).map_err(|e| e.to_string())?;
+    write_atomic(&paths.usage(), &body).map_err(|e| e.to_string())
+}
+
+/// Dòng trạng thái dùng `used_percentage` và giây Unix; câu trả lời của `/usage` dùng `utilization` và ngày giờ ISO.
+fn claude_windows(limits: &Value) -> Vec<Window> {
+    let window = |(key, minutes): (&str, u32)| claude_window(&limits[key], minutes);
+    [("five_hour", 300), ("seven_day", 10080)].into_iter().filter_map(window).collect()
+}
+
+pub(crate) fn claude_window(window: &Value, minutes: u32) -> Option<Window> {
+    let used = window["used_percentage"].as_f64().or(window["utilization"].as_f64())? as f32;
+    let at = &window["resets_at"];
+    let resets = at.as_f64().map(|s| s as u64).or_else(|| crate::chat::iso(at))?;
+    Some(Window { used, minutes, resets })
 }
 
 /// Dùng một lượt nạp lại của Codex. Gửi lại với cùng `key` thì không tốn thêm lượt.
@@ -228,7 +305,7 @@ pub fn refill_codex(command: &str, key: &str) -> Result<(), String> {
     }
 }
 
-fn from_codex(reply: &Value, home: Option<PathBuf>, at: u64) -> Account {
+pub(crate) fn from_codex(reply: &Value, home: Option<PathBuf>, at: u64) -> Account {
     let limits = &reply["rateLimits"];
     let window = |key: &str| {
         let w = &limits[key];
@@ -313,6 +390,16 @@ mod tests {
         for same in ["codex", "claude --settings a.json", "claude-monitor", "", "npm run claude"] {
             assert_eq!(add(same), same);
         }
+    }
+
+    #[test]
+    fn claude_says_it_in_two_ways() {
+        let line = json!({"five_hour": {"used_percentage": 40, "resets_at": 1_767_225_600}});
+        let asked = json!({"five_hour": {"utilization": 40.0, "resets_at": "2026-01-01T00:00:00.123456+00:00"},
+            "seven_day": null});
+        assert_eq!(claude_windows(&line), claude_windows(&asked));
+        assert_eq!(claude_windows(&line)[0].resets, 1_767_225_600);
+        assert!(claude_windows(&Value::Null).is_empty());
     }
 
     #[test]

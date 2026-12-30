@@ -16,6 +16,7 @@ x-agents-core.workspace = true
 x-agents-link.workspace = true
 x-agents-update.workspace = true
 x-agents-pty.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 base64 = "0.22"
 

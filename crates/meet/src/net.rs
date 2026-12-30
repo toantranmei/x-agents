@@ -47,7 +47,7 @@ pub fn why_detour(away: &Net, home: Option<&Net>) -> String {
         t!("On the other machine's router: turn on UPnP, or open UDP port {PORT} for that machine.");
     let Some(home) = home.filter(|h| h.is_known()) else {
         return t!("The other machine runs an old version, so the reason is unknown. Update \
-         x-agents there.")
+         X Agents there.")
         .into();
     };
     if !away.udp {

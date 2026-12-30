@@ -43,6 +43,9 @@ fn an_agent_can_use_a_page() {
     run(Action::Type { item: 1.into(), text: "trà đá".into(), enter: false }).unwrap();
     assert_eq!(run(Action::Type { item: 2.into(), text: "hai".into(), enter: false }).unwrap(), "chose Hai");
     assert!(run(Action::Click { item: 3.into() }).unwrap().starts_with("trà đá"));
+    // App dựa vào đây để vẽ con trỏ của agent, đúng chỗ nó vừa bấm.
+    let drive = browser.state().tabs[0].drive.clone().unwrap();
+    assert!(drive.n > 0 && drive.press && drive.x > 0. && drive.x < 1. && drive.y > 0. && drive.y < 1.);
     run(Action::Wait { text: "xong rồi".into(), gone: false, seconds: 5 }).unwrap();
     assert!(run(Action::Console).unwrap().contains("bấm trà đá"));
     assert!(run(Action::Click { item: 9.into() }).unwrap_err().contains("No item 9"));

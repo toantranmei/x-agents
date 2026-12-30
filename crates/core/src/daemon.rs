@@ -4,7 +4,8 @@ use crate::accounts::{self, Account};
 use crate::agents::{Commands, Kind};
 use crate::awake::Awake;
 use crate::begin;
-use crate::chat::{Chats, Done, Opening, Watcher};
+use crate::bots::{self, Bots, Role};
+use crate::chat::{Act as ChatAct, Chats, Done, Opening, Watcher};
 use crate::disk::{self, Disks, Held};
 use crate::edit;
 use crate::files;
@@ -90,6 +91,10 @@ pub fn by_words(paths: &Paths, words: &[impl AsRef<str>]) -> Option<io::Result<(
         ["daemon"] => run(paths.clone(), Options::default()),
         #[cfg(windows)]
         ["don-he-thong", ref names @ ..] => crate::os::clean_system(names),
+        #[cfg(windows)]
+        [crate::os::uninstall::WORD, key] => {
+            crate::os::uninstall::quietly(key, false).map_err(io::Error::other)
+        }
         ["daemon", handover::TAKE, file] => {
             // Trên Windows, bản cũ còn đang chép tay nắm sang. Nó gửi một dòng khi xong.
             let ready =
@@ -171,6 +176,9 @@ fn live(
     {
         eprintln!("Could not install status reporting: {e}");
     }
+    if let Some(user) = os::home() {
+        crate::guide::refresh(&paths, &user);
+    }
     let memory = Memory::new(&paths.home);
     let shelf = Shelf::new(&paths.home);
     std::thread::spawn(move || shelf.tidy());
@@ -180,7 +188,14 @@ fn live(
     let next_term = saved.as_ref().map_or(1, |s| s.next_term).max(newest + 1);
     let daemon = Arc::new_cyclic(|own: &Weak<Daemon>| {
         let to = own.clone();
-        let (chats, last) = Chats::open(paths.clone(), move |event| {
+        let bots = Bots::open(paths.clone(), Arc::new(BotGround(own.clone())));
+        let (chats, last) = Chats::open(paths.clone(), bots.clone(), move |event| {
+            // Cuộc chạy ngầm của bot thì không app nào cần thấy.
+            if let Event::TermOpened { term } | Event::TermChanged { term } = &event
+                && term.role.as_ref().is_some_and(Role::is_hidden)
+            {
+                return;
+            }
             if let Some(daemon) = to.upgrade() {
                 daemon.broadcast(&event);
             }
@@ -188,6 +203,7 @@ fn live(
         Daemon {
             own: own.clone(),
             chats,
+            bots,
             later: Mutex::default(),
             disks: Disks::new(paths.home.clone()),
             shelf: Shelf::new(&paths.home),
@@ -226,6 +242,8 @@ fn live(
         disk::sweep(&home);
         files::sweep_received(&home);
     });
+    let bots = daemon.bots.clone();
+    std::thread::Builder::new().name("bots".into()).spawn(move || bots.run())?;
     let (accepting, listener) = (daemon.clone(), Arc::new(listener));
     let open = listener.clone();
     std::thread::Builder::new().name("accept connections".into()).spawn(move || {
@@ -283,10 +301,148 @@ impl web::Host for WebHost {
     }
 }
 
+/// Đường từ bot về các cuộc chat và dự án.
+struct BotGround(Weak<Daemon>);
+
+/// Bot không xem chat, nó chỉ gửi.
+struct Nobody;
+
+impl Watcher for Nobody {
+    fn id(&self) -> u64 {
+        u64::MAX
+    }
+
+    fn send(&self, _: Event) {}
+}
+
+impl BotGround {
+    fn daemon(&self) -> Result<Arc<Daemon>, String> {
+        self.0.upgrade().ok_or_else(|| t!("X Agents is closing").into())
+    }
+
+    fn act(&self, term: TermId, act: ChatAct) -> Result<(), String> {
+        let nobody: Arc<dyn Watcher> = Arc::new(Nobody);
+        self.daemon()?.chats.act(term, act, &nobody).map(drop)
+    }
+}
+
+impl bots::Ground for BotGround {
+    fn open(&self, opening: Opening) -> Result<TermId, String> {
+        let daemon = self.daemon()?;
+        let id = daemon.next_term.fetch_add(1, Ordering::Relaxed);
+        Ok(daemon.chats.start(id, opening)?.id)
+    }
+
+    fn send(&self, term: TermId, text: String) -> Result<(), String> {
+        self.act(term, ChatAct::Send { text, images: Vec::new() })
+    }
+
+    fn reach(
+        &self,
+        hand: &bots::Hand,
+        on: Box<dyn FnMut(crate::client::Incoming) + Send>,
+    ) -> Result<Arc<crate::client::Client>, String> {
+        let daemon = self.daemon()?;
+        // Thư mục của một daemon khác ngay trên máy này; chỉ để thử.
+        if let Some(home) = hand.host.strip_prefix("gan:") {
+            return crate::client::Client::connect(&Paths::at(home), on).map_err(|e| e.to_string());
+        }
+        crate::remote::reach(&daemon.paths, &hand.host, &hand.exe, on)
+    }
+
+    fn shift(&self, term: TermId, kind: Kind, command: String, why: String) -> Result<(), String> {
+        self.act(term, ChatAct::Move { kind, command, why })
+    }
+
+    fn spent(&self, kind: Kind, command: &str) -> Option<u64> {
+        let daemon = self.daemon().ok()?;
+        let user = os::home()?;
+        let home = accounts::home_of(&daemon.accounts(), &user, kind, command)?;
+        let known = crate::usage::all(&daemon.paths, &user);
+        let name = kind.name();
+        let account = known.iter().find(|a| {
+            a.kind == name && a.home.clone().unwrap_or_else(|| user.join(format!(".{name}"))) == home
+        })?;
+        account.windows.iter().filter(|w| w.used >= 99.5).map(|w| w.resets).max()
+    }
+
+    fn stop(&self, term: TermId) {
+        let _ = self.act(term, ChatAct::Stop);
+    }
+
+    fn close(&self, term: TermId) {
+        if let Ok(daemon) = self.daemon() {
+            daemon.chats.close(term);
+        }
+    }
+
+    fn tune(&self, term: TermId, bot: &bots::Bot) {
+        // Cuộc đã chuyển sang agent khác thì model của bot không có nghĩa ở đó.
+        let own = self.report(term).is_some_and(|(i, ..)| i.kind == bot.agent);
+        if !own {
+            let _ = self.act(term, ChatAct::SetMode(bot.mode));
+            return;
+        }
+        let _ = self.act(term, ChatAct::SetModel(bot.model.clone()));
+        let _ = self.act(term, ChatAct::SetEffort(bot.effort.clone()));
+        let _ = self.act(term, ChatAct::SetMode(bot.mode));
+    }
+
+    fn report(&self, term: TermId) -> Option<(crate::chat::Info, String, String)> {
+        Some(self.daemon().ok()?.chats.get(term)?.report())
+    }
+
+    fn typed(&self, term: TermId, since: u64) -> Vec<String> {
+        self.daemon().ok().and_then(|d| Some(d.chats.get(term)?.typed(since))).unwrap_or_default()
+    }
+
+    fn cast(&self) -> Vec<(TermId, Role)> {
+        self.daemon().map(|d| d.chats.cast()).unwrap_or_default()
+    }
+
+    fn signs(&self) -> Vec<(TermId, String, String)> {
+        self.daemon().map(|d| d.chats.signs()).unwrap_or_default()
+    }
+
+    fn command(&self, kind: Kind) -> String {
+        let own = self.daemon().map(|d| Commands::load(&d.paths.agents())).unwrap_or_default();
+        own.get(kind).to_owned()
+    }
+
+    fn grow(&self, tree: &bots::NewTree) -> Result<PathBuf, String> {
+        let daemon = self.daemon()?;
+        let (id, _) =
+            self.project(&tree.project).ok_or_else(|| t!("There is no project {}", tree.project))?;
+        let made = git::create(
+            &daemon.store.repo(&id)?,
+            &daemon.store.worktree_parent(&id)?,
+            &tree.branch,
+            tree.base.as_deref(),
+        )?;
+        daemon.broadcast(&Event::ProjectsChanged);
+        Ok(made.path)
+    }
+
+    fn project(&self, name: &str) -> Option<(String, PathBuf)> {
+        let all = self.daemon().ok()?.store.list();
+        let fits = |p: &&proto::Project| {
+            p.id == name || p.path == Path::new(name) || p.name.eq_ignore_ascii_case(name)
+        };
+        all.iter().find(fits).map(|p| (p.id.clone(), p.path.clone()))
+    }
+
+    fn changed(&self) {
+        if let Ok(daemon) = self.daemon() {
+            daemon.broadcast(&Event::BotsChanged);
+        }
+    }
+}
+
 struct Daemon {
     own: Weak<Daemon>,
     browser: Arc<Browser>,
     chats: Chats,
+    bots: Arc<Bots>,
     /// Bản mới chờ các cuộc chat trả lời xong rồi mới thay.
     later: Mutex<Option<PathBuf>>,
     disks: Disks,
@@ -474,6 +630,7 @@ impl Terminal {
             agent: inner.agent.clone(),
             chat: None,
             resting: self.is_resting(),
+            role: None,
         }
     }
 
@@ -637,6 +794,7 @@ impl Client {
                     | Loads { .. }
                     | Disk { .. }
                     | DiskFinds { .. }
+                    | DiskLast { .. }
                     | DiskProjects { .. }
                     | DiskApps { .. },
                 ..
@@ -1032,6 +1190,23 @@ impl Daemon {
                 settings.save(&file).map_err(|e| t!("Could not save the settings: {e}"))?;
                 Ok(Reply::Done)
             }
+            Request::Bot { act, from } => {
+                let from = from.map_or(bots::Caller::Owner, |term| match self.chats.get(term) {
+                    Some(chat) => bots::Caller::Chat(term, chat.report().0.role),
+                    None => bots::Caller::Term(term),
+                });
+                Ok(Reply::Bot { said: self.bots.act(*act, &from)? })
+            }
+            Request::ToolsFind => Ok(Reply::Tools { tools: crate::tools::look(&user_path()) }),
+            Request::GuidesGet => {
+                let user = os::home().ok_or("no home folder")?;
+                Ok(Reply::Guides { guides: crate::guide::look(&self.paths, &user) })
+            }
+            Request::GuideSet { kind, on } => {
+                let user = os::home().ok_or("no home folder")?;
+                crate::guide::set(&self.paths, &user, kind, on)?;
+                Ok(Reply::Guides { guides: crate::guide::look(&self.paths, &user) })
+            }
             Request::AwakeSet { on } => {
                 let file = self.paths.settings();
                 Settings { awake: on, ..Settings::load(&file) }
@@ -1060,15 +1235,20 @@ impl Daemon {
                 let user = os::home().ok_or(t!("The user folder was not found"))?;
                 Ok(Reply::Usage { accounts: usage::all(&self.paths, &user) })
             }
-            Request::UsageAsk { home, own } => {
+            Request::UsageAsk { kind, home, own } => {
                 let user = os::home().ok_or(t!("The user folder was not found"))?;
-                let line = accounts::command_for(&self.accounts(), &user, Kind::Codex, home.as_deref(), &own);
+                if kind == Kind::Claude.name() {
+                    let line = self.asking_line(&user, Kind::Claude, home.as_deref(), &own);
+                    usage::ask_claude(&self.paths, &line, home)?;
+                    return Ok(Reply::Usage { accounts: usage::all(&self.paths, &user) });
+                }
+                let line = self.asking_line(&user, Kind::Codex, home.as_deref(), &own);
                 usage::ask_codex(&self.paths, &line, home)?;
                 Ok(Reply::Usage { accounts: usage::all(&self.paths, &user) })
             }
             Request::UsageRefill { home, own, key } => {
                 let user = os::home().ok_or(t!("The user folder was not found"))?;
-                let line = accounts::command_for(&self.accounts(), &user, Kind::Codex, home.as_deref(), &own);
+                let line = self.asking_line(&user, Kind::Codex, home.as_deref(), &own);
                 usage::refill_codex(&line, &key)?;
                 // Nạp xong rồi mà không hỏi lại được con số thì cũng không phải là nạp hỏng.
                 let _ = usage::ask_codex(&self.paths, &line, home);
@@ -1084,6 +1264,8 @@ impl Daemon {
             Request::DiskScan { root } => {
                 self.disks.scan(root.map(from_home), self.busy_dirs()).map(|()| Reply::Done)
             }
+            Request::DiskRefresh => self.disks.refresh(self.busy_dirs()).map(|()| Reply::Done),
+            Request::DiskLast => Ok(Reply::DiskLast { kept: self.disks.last() }),
             Request::DiskLook { path } => Ok(Reply::Disk { look: self.disks.look(path) }),
             Request::DiskFinds => Ok(Reply::DiskFinds { finds: self.disks.finds() }),
             Request::DiskProjects => {
@@ -1156,8 +1338,17 @@ impl Daemon {
             }
             Request::ChatOpen { cwd, kind, command, session, title, model, effort, mode } => {
                 let id = self.next_term.fetch_add(1, Ordering::Relaxed);
-                let opening =
-                    Opening { cwd: from_home(cwd), kind, command, session, title, model, effort, mode };
+                let opening = Opening {
+                    cwd: from_home(cwd),
+                    kind,
+                    command,
+                    session,
+                    title,
+                    model,
+                    effort,
+                    mode,
+                    role: None,
+                };
                 Ok(Reply::Term { term: self.chats.start(id, opening)? })
             }
             Request::Chat { term, act } => {
@@ -1324,6 +1515,10 @@ impl Daemon {
                 self.browser.seen(client.id);
                 Ok(Reply::Done)
             }
+            Request::WebSaw { n } => {
+                self.browser.saw_pointer(n);
+                Ok(Reply::Done)
+            }
             Request::WebInput { input, tab } => {
                 self.browser.input(input, tab);
                 Ok(Reply::Done)
@@ -1398,6 +1593,26 @@ impl Daemon {
                 self.store.set_setup(&project, &setup)?;
                 self.broadcast(&Event::ProjectsChanged);
                 Ok(Reply::Done)
+            }
+            Request::LoginsFind => {
+                Ok(Reply::Logins { desks: crate::forges::look(&self.paths, &user_path()) })
+            }
+            Request::LoginDo { login, deed } => {
+                crate::forges::act(&self.paths, &user_path(), &login, &deed)?;
+                Ok(Reply::Done)
+            }
+            Request::ProjectLogin { project, forge, login } => {
+                if let Some(login) = &login {
+                    crate::forges::verify(&self.paths, &user_path(), login)?;
+                }
+                self.store.set_login(&project, forge, login.as_ref())?;
+                // Shell mở sẵn còn mang tài khoản cũ.
+                self.drop_spares(|_| true);
+                self.broadcast(&Event::ProjectsChanged);
+                Ok(Reply::Done)
+            }
+            Request::ProjectTie { project } => {
+                Ok(Reply::Tie { tie: crate::forges::tie(&self.store.repo(&project)?) })
             }
             Request::ProjectLink { project, path } => {
                 self.store.link(&project, &from_home(path))?;
@@ -1657,7 +1872,11 @@ impl Daemon {
             file: shell.to_owned(),
             args,
             cwd: Some(cwd.to_str().ok_or(t!("The path is not UTF-8"))?.to_owned()),
-            env: Some(child_env(term.id, &self.paths)),
+            env: Some({
+                let mut env = child_env(term.id, &self.paths);
+                crate::forges::env_at(cwd).lay_over(&mut env);
+                env
+            }),
             name: Some("xterm-256color".into()),
             cols: size.cols,
             rows: size.rows,
@@ -1677,6 +1896,18 @@ impl Daemon {
         let _ = term.fit(&lock(&term.inner));
         session.start_io(io);
         Ok(())
+    }
+
+    /// Lệnh để hỏi hạn mức. `own` là lệnh đặt ở app, có thể là alias chỉ có ở máy đang mở app.
+    fn asking_line(&self, user: &Path, kind: Kind, home: Option<&Path>, own: &str) -> String {
+        let all = self.accounts();
+        let known = accounts::first_word(own).is_some_and(|word| {
+            word == kind.default_command()
+                || all.iter().any(|a| a.name == word)
+                || os::find_program(&word, &user_path()).is_some()
+        });
+        let line = accounts::command_for(&all, user, kind, home, if known { own } else { "" });
+        if cfg!(windows) { accounts::plain(&all, user, kind, &line) } else { line }
     }
 
     fn accounts(&self) -> Vec<Account> {
@@ -2123,6 +2354,7 @@ impl Daemon {
                 && lock(&self.terms).values().all(|t| t.is_resting())
                 && !self.browser.is_running()
                 && !self.chats.is_running()
+                && !self.bots.is_needed()
                 && !self.tidying.load(Ordering::SeqCst)
                 && self.busy.load(Ordering::SeqCst) == 0;
             if !idle {
@@ -2315,6 +2547,7 @@ impl Daemon {
     }
 
     fn close_all(&self) {
+        self.bots.stop();
         self.drop_spares(|_| true);
         self.browser.quit();
         self.chats.stop_all();
@@ -2421,6 +2654,14 @@ fn is_slow(request: &Request) -> bool {
             | ProjectCreate { .. }
             | ProjectGit { .. }
             | AgentsFind
+            | Bot { .. }
+            | GuidesGet
+            | ToolsFind
+            | LoginsFind
+            | LoginDo { .. }
+            | ProjectLogin { .. }
+            | ProjectTie { .. }
+            | GuideSet { .. }
             | Folders { .. }
             | FilePut { .. }
             | Loads
@@ -2435,6 +2676,8 @@ fn is_slow(request: &Request) -> bool {
             | DiskScan { .. }
             | DiskLook { .. }
             | DiskFinds
+            | DiskRefresh
+            | DiskLast
             | DiskProjects
             | DiskApps
             | AppsRemove { .. }
@@ -2466,7 +2709,7 @@ fn with_tool_dirs(path: &str, home: &Path) -> String {
     os::join_dirs(all)
 }
 
-pub(crate) fn user_path() -> String {
+pub fn user_path() -> String {
     let now = std::env::var("PATH").unwrap_or_default();
     os::home().map_or(now.clone(), |home| with_tool_dirs(&now, &home))
 }

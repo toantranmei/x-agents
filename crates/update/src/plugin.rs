@@ -15,7 +15,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use x_agents_core::paths::Paths;
 use x_agents_core::plugin::record;
-pub use x_agents_core::plugin::{BROWSER, Installed, installed};
+pub use x_agents_core::plugin::{BROWSER, Installed, OFFICE, installed};
 use x_agents_lang::t;
 
 /// Tên danh sách ở nơi phát hành.
@@ -55,6 +55,7 @@ pub struct Part {
     pub kind: Kind,
     /// Địa chỉ `https`, tên file trong bản phát hành, hoặc `own:<thư mục>` là nằm sẵn trong app.
     pub from: String,
+    /// Trống trong danh sách của mã nguồn với file mà chính dự án dựng ra: lúc phát hành mới biết.
     #[serde(default)]
     pub sha256: String,
     #[serde(default)]
@@ -93,8 +94,16 @@ pub fn own_files(folder: &str) -> Files {
         .collect()
 }
 
-/// Danh sách nằm trong app.
+/// Danh sách nằm trong app. Thứ chưa có dấu thì bỏ: không kiểm được file tải về thì không cài.
 pub fn built_in() -> Shelf {
+    let mut shelf = written();
+    for plugin in &mut shelf.plugins {
+        plugin.systems.retain(|_, b| b.parts.iter().all(|p| p.sha256.len() == 64));
+    }
+    shelf
+}
+
+fn written() -> Shelf {
     let mut shelf: Shelf =
         serde_json::from_str(include_str!("../../../plugins/plugins.json")).expect("valid plugins.json");
     for part in shelf.plugins.iter_mut().flat_map(|p| p.systems.values_mut()).flat_map(|b| &mut b.parts) {
@@ -340,13 +349,23 @@ fn unzip(file: &Path, to: &Path) -> Res<()> {
     Ok(())
 }
 
+#[cfg(feature = "pack")]
+const MOST_PACKAGE: u64 = 400 << 20;
+
 /// Phía phát hành: thay phần `own:` bằng file kèm bản phát hành rồi ký cả danh sách.
 #[cfg(feature = "pack")]
 pub fn pack(release: &str, out: &Path, key: &[u8; 32]) -> Res<Shelf> {
-    let mut shelf = built_in();
+    let mut shelf = written();
     shelf.release = release.into();
     for plugin in &mut shelf.plugins {
         for part in plugin.systems.values_mut().flat_map(|b| &mut b.parts) {
+            // File đã đưa lên từ trước, ở bản phát hành riêng của plugin: tải về để ghi dấu.
+            if part.sha256.is_empty() {
+                let body = get(&agent(), &part.from, MOST_PACKAGE, |_| {})?
+                    .ok_or_else(|| t!("There is no file at {}", part.from))?;
+                (part.sha256, part.size) = (digest(&body), body.len() as u64);
+                continue;
+            }
             let Some(folder) = part.from.strip_prefix("own:") else { continue };
             let packed = patch::pack(&serde_json::to_vec(&own_files(folder)).map_err(fail)?)?;
             let file = format!("{folder}-{}.goi", plugin.version);
@@ -448,6 +467,9 @@ mod tests {
             let parts = &browser.systems[system].parts;
             assert!(parts.iter().all(|p| p.sha256.len() == 64 && p.size > 1000), "{system}");
         }
+        // Plugin mà CI mới dựng ra thì trong mã nguồn chưa có dấu: không được chào cài.
+        assert!(written().plugins.iter().any(|p| p.id == OFFICE && !p.systems.is_empty()));
+        assert!(shelf.plugins.iter().any(|p| p.id == OFFICE && p.systems.is_empty()));
         let key = [7; 32];
         let public = ed25519_dalek::SigningKey::from_bytes(&key).verifying_key().to_bytes();
         let sealed = shelf.sign(&key).unwrap();

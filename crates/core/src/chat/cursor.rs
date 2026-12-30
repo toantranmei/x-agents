@@ -14,6 +14,8 @@ const SKIP: &str = "__ask_question_skip__";
 #[derive(Default)]
 pub struct Cursor {
     cwd: String,
+    brief: String,
+    servers: Value,
     next: u64,
     pending: HashMap<u64, Wanted>,
     session: Option<String>,
@@ -76,7 +78,14 @@ enum Wanted {
 
 impl Cursor {
     pub fn new(cwd: &str) -> Self {
-        Self { cwd: cwd.into(), ..Self::default() }
+        Self { cwd: cwd.into(), servers: json!([]), ..Self::default() }
+    }
+
+    /// Cursor không có chỗ cho lời dặn riêng, nên nó đi kèm câu đầu tiên của phiên.
+    pub fn briefed(mut self, brief: &str, tools: Value) -> Self {
+        self.brief = brief.into();
+        self.servers = tools;
+        self
     }
 
     fn call(&mut self, wanted: Wanted, method: &str, params: Value) -> Value {
@@ -102,7 +111,7 @@ impl Cursor {
                 self.can_load = can["loadSession"] == true;
                 self.can_see = can["promptCapabilities"]["image"] == true;
                 let mut out = vec![self.call(Wanted::Models, "cursor/list_available_models", json!({}))];
-                let mut params = json!({"cwd": self.cwd, "mcpServers": []});
+                let mut params = json!({"cwd": self.cwd, "mcpServers": self.servers});
                 // Không gọi `authenticate`: chưa đăng nhập thì nó tự mở trình duyệt rồi treo ở đó.
                 out.push(match talk.info.session.clone().filter(|_| self.can_load) {
                     Some(old) => {
@@ -253,7 +262,15 @@ impl Cursor {
         if !self.ready || self.running.is_some() || self.held.is_empty() {
             return Vec::new();
         }
-        let held = self.held.remove(0);
+        let mut held = self.held.remove(0);
+        let brief = std::mem::take(&mut self.brief);
+        let new = !talk.items.iter().any(|i| matches!(i.part, Part::Say { .. }));
+        if new
+            && !brief.is_empty()
+            && let Some(parts) = held.prompt.as_array_mut()
+        {
+            parts.insert(0, json!({"type": "text", "text": brief}));
+        }
         self.running = Some(Instant::now());
         talk.sent(&held.key, Sent::Seen);
         talk.phase(Phase::Working);
@@ -329,8 +346,11 @@ impl Cursor {
                 talk.info(|i| i.todo = steps);
             }
             "available_commands_update" => {
-                let commands = blocks(&u["availableCommands"])
-                    .map(|c| Command { name: text(&c["name"]), about: text(&c["description"]) });
+                let commands = blocks(&u["availableCommands"]).map(|c| Command {
+                    name: text(&c["name"]),
+                    about: text(&c["description"]),
+                    hint: text(&c["input"]["hint"]),
+                });
                 let menu = super::Menu { models: talk.menu.models.clone(), commands: commands.collect() };
                 talk.menu(menu);
             }
@@ -595,10 +615,6 @@ fn fill(tool: &mut Tool, u: &Value, cwd: &str, stopping: bool) {
         Some("failed") => Ran::Failed,
         _ => tool.state,
     };
-}
-
-fn blocks(value: &Value) -> impl Iterator<Item = &Value> {
-    value.as_array().into_iter().flatten()
 }
 
 impl Brain for Cursor {

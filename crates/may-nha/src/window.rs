@@ -529,7 +529,7 @@ fn draw(pen: &Pen, app: &mut App) {
         );
         button(pen.rect(EDGE + 28 + half, 208, half, 38), t!("New code"), Deed::Renew, false);
     }
-    let how = t!("On the other machine: open x-agents › Settings › Remote machines, enter this \
+    let how = t!("On the other machine: open X Agents › Settings › Remote machines, enter this \
          code and choose Pair. Each code works once.");
     pen.text(how, pen.rect(EDGE, 276, INNER, 40), Look { align: DT_LEFT | DT_WORDBREAK, ..SMALL });
 
@@ -572,7 +572,7 @@ fn draw(pen: &Pen, app: &mut App) {
         None if on => (t!("On. Works after you close this window or restart the machine."), color::DIM),
         None => (
             t!("Reaches the lock screen and works after a restart. Opens the Windows \
-             firewall for x-agents only."),
+             firewall for X Agents only."),
             color::DIM,
         ),
     };

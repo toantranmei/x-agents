@@ -19,7 +19,7 @@ pub(crate) fn no_peer() -> &'static str {
 }
 
 fn old() -> &'static str {
-    t!("The two machines run different versions of x-agents. Update both and try again.")
+    t!("The two machines run different versions of X Agents. Update both and try again.")
 }
 
 /// Máy này, khi đi gọi máy khác.
@@ -90,7 +90,7 @@ pub fn pair(visitor: &Visitor, typed: &str) -> Res<Peer> {
         // Khoá phải đúng dạng thì lần sau mới gọi được.
         let id: EndpointId =
             welcome.id.parse().map_err(|_| t!("The other machine sent an unexpected answer."))?;
-        let peer = Peer { id: id.to_string(), name: short(&welcome.name), desk: welcome.desk };
+        let peer = Peer { id: id.to_string(), name: short(&welcome.name), desk: welcome.desk, of: None };
         visitor.book.remember(peer.clone())?;
         Ok(peer)
     })

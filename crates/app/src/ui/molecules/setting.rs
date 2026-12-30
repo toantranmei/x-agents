@@ -17,7 +17,8 @@ pub fn setting_group(
         .flex_col()
         .gap_2()
         .when(title.is_some() || !about.is_empty(), |d| {
-            d.child(div().px_1().children(title.map(strong)).child(note(about).text_xs()))
+            let about = (!about.is_empty()).then(|| note(about).text_xs());
+            d.child(div().px_1().children(title.map(strong)).children(about))
         })
         .child(card().children(rows))
 }

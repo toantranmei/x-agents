@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use x_agents_lang::t;
 
-pub const TITLE: &str = "x-agents · Host";
+pub const TITLE: &str = "X Agents · Host";
 
 static FOLDER: OnceLock<PathBuf> = OnceLock::new();
 
@@ -56,7 +56,7 @@ pub fn speak_up_on_crash(aloud: bool) {
         let _ = std::fs::write(&file, format!("{info}\n{}", std::backtrace::Backtrace::force_capture()));
         if aloud {
             alarm(&t!(
-                "x-agents ran into an error and has to stop.\n\n{info}\n\nDetails: {}",
+                "X Agents ran into an error and has to stop.\n\n{info}\n\nDetails: {}",
                 file.display()
             ));
         }

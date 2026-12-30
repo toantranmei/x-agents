@@ -1,7 +1,9 @@
 //! `x-agents`: điều khiển daemon từ dòng lệnh. Agent cũng dùng được các lệnh này.
 
+mod account;
 mod agent;
 mod attach;
+mod bot;
 mod plugin;
 #[cfg(unix)]
 mod timing;
@@ -11,8 +13,10 @@ use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Arc, OnceLock};
+use x_agents_core::agents;
 use x_agents_core::client::{Client, Incoming};
 use x_agents_core::daemon;
+use x_agents_core::guide::GuideState;
 use x_agents_core::paths::Paths;
 use x_agents_core::proto::{Project, Reply, Request, TermId, TermInfo, place_of};
 use x_agents_core::remote::{self, Machine};
@@ -23,7 +27,7 @@ x_agents_lang::watch!();
 
 fn help() -> &'static str {
     t!("\
-x-agents: projects, worktrees and long-lived terminals
+X Agents: projects, worktrees and long-lived terminals
 
   x-agents ls                              projects, worktrees and running terminals
   x-agents add <folder>                    add a project
@@ -48,11 +52,17 @@ x-agents: projects, worktrees and long-lived terminals
                                         subagents, task, current step (separated by tabs)
   x-agents wait <number...> [--all] [--timeout <seconds>]
                                         wait until an agent finishes or needs an answer
+  x-agents bot                             bots, their items and groups; run it to see its commands
+  x-agents worker                          hand a task to another agent and get its report back
+  x-agents auto                            start work on a schedule, later, or when something happens
   x-agents web                             control the browser; run it to see its commands
   x-agents mcp                             the browser over MCP, for agents without a shell
   x-agents guide                           instructions for agents to read
+  x-agents guide <install|remove> <codex|cursor>
+                                        teach that agent this command, or take it back
 
   x-agents time                            measure what slows down opening a terminal
+  x-agents account [add|default|remove|use]  GitHub and GitLab accounts, one per project if you like
   x-agents plugin [install|update|remove]  plugins, e.g. x-agents plugin install browser
   x-agents update                          download and install the latest release, terminals keep running
   x-agents upgrade                         switch the background process to this version, terminals keep running
@@ -103,6 +113,19 @@ fn go(args: &[&str]) -> Res<()> {
             print!("{}", x_agents_core::guide::TEXT);
             Ok(())
         }
+        ["guide", what @ ("install" | "remove"), kind] => {
+            let kind = agents::KINDS.into_iter().find(|k| k.name() == *kind);
+            let kind = kind.ok_or(t!("Usage: x-agents guide <install|remove> <codex|cursor>"))?;
+            let request = Request::GuideSet { kind, on: *what == "install" };
+            let Reply::Guides { guides } = connect(&paths)?.call(request)? else { return Err(odd()) };
+            for g in guides.iter().filter(|g| g.kind == kind) {
+                match g.state {
+                    GuideState::Installed => println!("{}", t!("Written to {}", g.path.display())),
+                    _ => println!("{}", t!("Removed {}", g.path.display())),
+                }
+            }
+            Ok(())
+        }
         ["hook", kind] => {
             agent::hook(&paths, kind);
             Ok(())
@@ -117,6 +140,9 @@ fn go(args: &[&str]) -> Res<()> {
             Ok(())
         }
         ["web", rest @ ..] => web::run(&paths, rest),
+        ["bot", rest @ ..] => bot::run(&paths, rest),
+        ["worker", rest @ ..] => bot::worker(&paths, rest),
+        ["auto", rest @ ..] => bot::auto(&paths, rest),
         ["mcp"] => web::mcp(&paths),
         ["agent", kind, rest @ ..] => agent::launch(&paths, kind, rest),
         ["wait", rest @ ..] => agent::wait(&paths, rest),
@@ -126,6 +152,7 @@ fn go(args: &[&str]) -> Res<()> {
         ["upgrade"] => upgrade(&paths),
         ["update"] => update(&paths),
         ["plugin", rest @ ..] => plugin::run(&paths, rest),
+        ["account", rest @ ..] => account::run(&paths, rest),
         ["ls"] => list(&*connect(&paths)?),
         ["add", path] => {
             // Daemon chạy ở thư mục khác nên phải đổi sang đường dẫn đầy đủ ở đây.
@@ -151,16 +178,17 @@ fn go(args: &[&str]) -> Res<()> {
                     return Err(t!("Usage: x-agents wt new <project> <branch> [--from <base branch>]").into());
                 }
             };
-            let request =
-                Request::WorktreeCreate { project: project.to_string(), branch: branch.to_string(), base };
-            let Reply::Worktree { worktree } = connect(&paths)?.call(request)? else { return Err(odd()) };
+            let client = connect(&paths)?;
+            let project = find_project(&projects(&client)?, project)?.id.clone();
+            let request = Request::WorktreeCreate { project, branch: branch.to_string(), base };
+            let Reply::Worktree { worktree } = client.call(request)? else { return Err(odd()) };
             println!("{}", worktree.path.display());
             Ok(())
         }
         ["wt", "check", project, which] => {
             let client = connect(&paths)?;
-            let path = find_worktree(&client, project, which)?;
-            let request = Request::WorktreeCheck { project: project.to_string(), path };
+            let (project, path) = find_worktree(&client, project, which)?;
+            let request = Request::WorktreeCheck { project, path };
             let Reply::Removal { check } = client.call(request)? else { return Err(odd()) };
             for f in &check.changed {
                 println!("{}", t!("uncommitted    {f}"));
@@ -200,9 +228,9 @@ fn go(args: &[&str]) -> Res<()> {
                 _ => return Err(t!("Usage: x-agents wt rm <project> <branch|path> [--force]").into()),
             };
             let client = connect(&paths)?;
-            let path = find_worktree(&client, project, which)?;
+            let (id, path) = find_worktree(&client, project, which)?;
             client
-                .call(Request::WorktreeRemove { project: project.to_string(), path: path.clone(), force })
+                .call(Request::WorktreeRemove { project: id, path: path.clone(), force })
                 .map_err(|e| t!("{e}\nFor details: x-agents wt check {project} {which}"))?;
             println!("{}", t!("Deleted {}. The branch is kept.", path.display()));
             Ok(())
@@ -396,18 +424,34 @@ fn projects(client: &Client) -> Res<Vec<Project>> {
     }
 }
 
-fn find_worktree(client: &Client, project: &str, which: &str) -> Res<PathBuf> {
-    let all = projects(client)?;
-    let project = all
-        .iter()
+/// Theo tên, hoặc `.` là dự án chứa thư mục đang đứng, kể cả khi đứng trong một worktree của nó.
+fn find_project<'a>(all: &'a [Project], project: &str) -> Res<&'a Project> {
+    if project == "." {
+        let here =
+            std::env::current_dir().ok().and_then(|d| x_agents_core::os::real(&d).ok()).unwrap_or_default();
+        let deep = |p: &&Project| {
+            let inside = p.worktrees.iter().filter(|w| here.starts_with(&w.path));
+            inside.map(|w| w.path.as_os_str().len()).max()
+        };
+        let found = all.iter().filter(|p| deep(p).is_some()).max_by_key(deep);
+        return found
+            .ok_or_else(|| t!("{} is not in a project. See the names with: x-agents ls", here.display()));
+    }
+    all.iter()
         .find(|p| p.id == project || p.name == project)
-        .ok_or_else(|| t!("There is no project \"{project}\""))?;
+        .ok_or_else(|| t!("There is no project \"{project}\""))
+}
+
+/// Số của dự án và thư mục của worktree.
+fn find_worktree(client: &Client, project: &str, which: &str) -> Res<(String, PathBuf)> {
+    let all = projects(client)?;
+    let project = find_project(&all, project)?;
     let path = std::path::absolute(which).ok().and_then(|p| x_agents_core::os::real(&p).ok());
     project
         .worktrees
         .iter()
         .find(|w| w.branch.as_deref() == Some(which) || Some(&w.path) == path.as_ref())
-        .map(|w| w.path.clone())
+        .map(|w| (project.id.clone(), w.path.clone()))
         .ok_or_else(|| t!("Project {} has no worktree \"{which}\"", project.id))
 }
 

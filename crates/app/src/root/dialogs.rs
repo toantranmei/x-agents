@@ -8,7 +8,7 @@ impl Root {
     pub(crate) fn show_dialog(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        self.dialog = Some(Dialog { kind, focus, busy: false, error: None, browse: None });
+        self.dialog = Some(Dialog { kind, focus, busy: false, error: None, browse: None, over: None });
         cx.notify();
     }
 
@@ -133,6 +133,11 @@ impl Root {
                 }
                 keep = (*machine == 0).then(|| into.clone());
                 Request::ProjectCreate { into: typed_path(*machine, &into), title, git: *git }
+            }
+            Kind::ClosePlace { terms, .. } => {
+                let terms = terms.clone();
+                self.close_dialog(window, cx);
+                return self.close_now(terms, window, cx);
             }
             Kind::CloseTerminal { term, .. } => Request::TermClose { term: *term },
         };

@@ -16,7 +16,7 @@ fn main() {
         // Cài bằng dòng lệnh thì ghi lý do ra file để `scripts/install.ps1` in lại, thay vì mở hộp thoại.
         let told = std::env::var_os("X_AGENTS_SETUP_LOG").is_some_and(|to| std::fs::write(to, &why).is_ok());
         if !told {
-            windows::alarm(&t!("x-agents could not be installed.\n\n{why}"));
+            windows::alarm(&t!("X Agents could not be installed.\n\n{why}"));
         }
         std::process::exit(1);
     }
@@ -43,7 +43,7 @@ mod windows {
             MessageBoxW(
                 std::ptr::null_mut(),
                 wide(text).as_ptr(),
-                wide("x-agents").as_ptr(),
+                wide("X Agents").as_ptr(),
                 MB_OK | MB_ICONERROR,
             )
         };

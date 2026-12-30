@@ -6,7 +6,7 @@
 use super::{guard, known};
 use crate::os;
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashSet};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Condvar, Mutex, MutexGuard};
@@ -31,6 +31,28 @@ pub struct Node {
     pub repo: bool,
     /// Đang ở trong một thứ đã được kể tên rồi: gói, thư mục tạo lại được, hay `.git`.
     pub inside: bool,
+    /// Lần cuối một file nằm thẳng trong nó đổi.
+    pub own: u64,
+    /// Lúc hệ thống ghi nhận thư mục này thêm hay bớt thứ gì. 0 là lần sau phải đọc lại.
+    pub stamp: u64,
+}
+
+impl Node {
+    fn new(parent: u32, name: Box<str>, inside: bool) -> Self {
+        Self {
+            parent,
+            name,
+            bytes: 0,
+            files: 0,
+            touched: 0,
+            kind: None,
+            package: false,
+            repo: false,
+            inside,
+            own: 0,
+            stamp: 0,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -51,10 +73,82 @@ struct State {
     big: BinaryHeap<Reverse<File>>,
     linked: HashSet<(u64, u64)>,
     refused: usize,
+    /// Mục đang chờ nào là mục nào trong lần quét trước.
+    was: HashMap<u32, u32>,
+}
+
+/// Kết quả lần trước. Thư mục nào từ đó tới nay không đổi thì lấy lại số cũ, khỏi đọc.
+pub struct Before {
+    pub at: u64,
+    pub nodes: Vec<Node>,
+    /// Con của mỗi thư mục nằm liền nhau trong danh sách: bắt đầu từ đâu, bao nhiêu cái.
+    kids: Vec<(u32, u32)>,
+    heavy: HashSet<u32>,
+}
+
+/// File còn được ghi trong chừng này trước lần quét cũ thì có thể vẫn đang lớn lên mà thư mục không hay biết.
+const LIVELY: u64 = 7 * 86400;
+
+impl Before {
+    pub fn new(at: u64, nodes: Vec<Node>, big: &[File]) -> Self {
+        let mut kids = vec![(0u32, 0u32); nodes.len()];
+        for (i, node) in (0u32..).zip(&nodes).skip(1) {
+            let line = &mut kids[node.parent as usize];
+            if line.1 == 0 {
+                line.0 = i;
+            }
+            line.1 += 1;
+        }
+        let heavy = big.iter().map(|f| f.dir).collect();
+        Self { at, nodes, kids, heavy }
+    }
+
+    fn kids(&self, id: u32) -> impl Iterator<Item = (u32, &Node)> {
+        let (from, count) = self.kids[id as usize];
+        (from..from + count).map(|i| (i, &self.nodes[i as usize])).filter(|(_, n)| !n.name.is_empty())
+    }
+
+    fn is_same(&self, id: u32, dir: &Path) -> bool {
+        let node = &self.nodes[id as usize];
+        node.stamp != 0
+            && node.own + LIVELY < self.at
+            && !self.heavy.contains(&id)
+            && stamp(dir) == node.stamp
+    }
+
+    /// Số của riêng một thư mục là tổng trừ đi phần của các con.
+    fn again(&self, old: u32, id: u32, dir: &Path) -> Found {
+        let node = &self.nodes[old as usize];
+        let mut found = Found {
+            bytes: node.bytes,
+            files: node.files,
+            touched: node.own,
+            repo: node.repo,
+            stamp: node.stamp,
+            ..Found::default()
+        };
+        for (_, kid) in self.kids(old) {
+            found.bytes = found.bytes.saturating_sub(kid.bytes);
+            found.files = found.files.saturating_sub(kid.files);
+            let mut fresh = Node::new(id, kid.name.clone(), kid.inside);
+            (fresh.kind, fresh.package) = (kid.kind, kid.package);
+            found.dirs.push((fresh, dir.join(&*kid.name)));
+        }
+        found
+    }
+}
+
+fn stamp(dir: &Path) -> u64 {
+    let time = std::fs::symlink_metadata(dir).and_then(|m| m.modified()).ok();
+    let time = time.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+    time.map_or(0, |d| d.as_nanos() as u64)
 }
 
 pub struct Scan {
     pub root: PathBuf,
+    /// Lúc bắt đầu quét, giây Unix.
+    pub at: u64,
+    before: Option<Before>,
     state: Mutex<State>,
     more: Condvar,
     stop: AtomicBool,
@@ -91,25 +185,35 @@ fn is_elsewhere(path: &Path) -> bool {
 }
 
 impl Scan {
-    pub fn new(root: PathBuf) -> Self {
-        let first = Node {
-            parent: 0,
-            name: root.to_string_lossy().into(),
-            bytes: 0,
-            files: 0,
-            touched: 0,
-            kind: None,
-            package: false,
-            repo: false,
-            inside: false,
-        };
-        let state = State { nodes: vec![first], waiting: vec![(0, root.clone())], ..State::default() };
+    /// `before` là kết quả lần trước của cùng gốc này; trống là đọc lại hết.
+    pub fn new(root: PathBuf, before: Option<Before>) -> Self {
+        let first = Node::new(0, root.to_string_lossy().into(), false);
+        let mut state = State { nodes: vec![first], waiting: vec![(0, root.clone())], ..State::default() };
+        if before.is_some() {
+            state.was.insert(0, 0);
+        }
         Self {
             root,
+            at: crate::status::now(),
+            before,
             state: Mutex::new(state),
             more: Condvar::new(),
             stop: AtomicBool::new(false),
             done: AtomicBool::new(false),
+        }
+    }
+
+    /// Dựng lại từ sổ đã lưu, như vừa quét xong.
+    pub fn restored(root: PathBuf, at: u64, nodes: Vec<Node>, big: Vec<File>, refused: usize) -> Self {
+        let big = big.into_iter().map(Reverse).collect();
+        Self {
+            root,
+            at,
+            before: None,
+            state: Mutex::new(State { nodes, big, refused, ..State::default() }),
+            more: Condvar::new(),
+            stop: AtomicBool::new(false),
+            done: AtomicBool::new(true),
         }
     }
 
@@ -134,7 +238,7 @@ impl Scan {
         }
         let mut state = lock(&self.state);
         add_up(&mut state.nodes);
-        state.linked = HashSet::new();
+        (state.linked, state.was) = (HashSet::new(), HashMap::new());
         let packages: Vec<File> = (0u32..)
             .zip(&state.nodes)
             .filter(|(_, n)| n.package && !n.inside && n.bytes >= BIG)
@@ -166,8 +270,15 @@ impl Scan {
                 node.inside || node.package || node.kind.is_some() || &*node.name == ".git"
             };
             state.working += 1;
+            let old = state.was.remove(&id);
             drop(state);
-            let found = read(&path, id, inside);
+            let old = self.before.as_ref().zip(old);
+            let found = match old {
+                Some((before, old)) if before.is_same(old, &path) => Some(before.again(old, id, &path)),
+                _ => read(&path, id, inside),
+            };
+            let was: HashMap<&str, u32> =
+                old.iter().flat_map(|(b, old)| b.kids(*old)).map(|(i, n)| (&*n.name, i)).collect();
             state = lock(&self.state);
             state.working -= 1;
             let Some(found) = found else {
@@ -187,11 +298,15 @@ impl Scan {
             let node = &mut state.nodes[id as usize];
             (node.bytes, node.files, node.touched, node.repo) =
                 (bytes, found.files, found.touched, found.repo);
+            (node.own, node.stamp) = (found.touched, found.stamp);
             for file in found.big {
                 keep(&mut state.big, file);
             }
             for (node, path) in found.dirs {
                 let next = state.nodes.len() as u32;
+                if let Some(old) = was.get(&*node.name) {
+                    state.was.insert(next, *old);
+                }
                 state.nodes.push(node);
                 state.waiting.push((next, path));
             }
@@ -311,13 +426,15 @@ struct Found {
     files: u32,
     touched: u64,
     repo: bool,
+    stamp: u64,
     linked: Vec<((u64, u64), u64)>,
     big: Vec<File>,
     dirs: Vec<(Node, PathBuf)>,
 }
 
 fn read(dir: &Path, id: u32, inside: bool) -> Option<Found> {
-    let mut found = Found::default();
+    // Xem giờ trước khi đọc: có gì đổi trong lúc đọc thì lần sau sẽ thấy khác.
+    let mut found = Found { stamp: stamp(dir), ..Found::default() };
     for entry in std::fs::read_dir(dir).ok()?.flatten() {
         let Ok(kind) = entry.file_type() else { continue };
         let name = entry.file_name();
@@ -330,17 +447,8 @@ fn read(dir: &Path, id: u32, inside: bool) -> Option<Found> {
             let text = name.to_string_lossy();
             let kind = if !inside && known::is_named(&text) { known::kind(&path) } else { None };
             let package = !inside && guard::is_package(&name);
-            let node = Node {
-                parent: id,
-                name: text.into(),
-                bytes: 0,
-                files: 0,
-                touched: 0,
-                kind,
-                package,
-                repo: false,
-                inside,
-            };
+            let mut node = Node::new(id, text.into(), inside);
+            (node.kind, node.package) = (kind, package);
             found.dirs.push((node, path));
             continue;
         }
@@ -359,6 +467,10 @@ fn read(dir: &Path, id: u32, inside: bool) -> Option<Found> {
             let name = name.to_string_lossy().into();
             found.big.push(File { bytes, touched: crate::git::touched(&meta), dir: id, name });
         }
+    }
+    if !found.linked.is_empty() {
+        // File nối cứng phải thấy đủ mọi nơi mới biết đếm một lần.
+        found.stamp = 0;
     }
     Some(found)
 }

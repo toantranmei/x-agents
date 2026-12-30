@@ -74,6 +74,12 @@ pub enum Kind {
         term: TermId,
         program: String,
     },
+    /// Đóng mọi tab của một thư mục ngoài dự án; `busy` là số cái đang làm dở.
+    ClosePlace {
+        name: String,
+        terms: Vec<TermId>,
+        busy: usize,
+    },
     /// Đưa các file về commit gần nhất.
     Discard {
         pane: WeakEntity<ChangesPane>,
@@ -99,10 +105,24 @@ pub struct Dialog {
     pub error: Option<String>,
     /// Đang chọn thư mục trên máy khác.
     pub browse: Option<Browse>,
+    /// Chuyện của riêng một ô thì hộp nằm giữa ô đó; không thì giữa cửa sổ.
+    pub over: Option<Bounds<Pixels>>,
+}
+
+/// Vùng để đặt hộp vào giữa: ô hẹp hơn hộp thì nới ra, nhưng không tràn khỏi cửa sổ.
+fn region(over: Bounds<Pixels>, need: Size<Pixels>, room: Size<Pixels>) -> Bounds<Pixels> {
+    let along = |from: Pixels, long: Pixels, need: Pixels, room: Pixels| {
+        let grown = long.max(need).min(room);
+        let start = (from + long / 2. - grown / 2.).min(room - grown).max(Pixels::ZERO);
+        (start, grown)
+    };
+    let (x, w) = along(over.origin.x, over.size.width, need.width, room.width);
+    let (y, h) = along(over.origin.y, over.size.height, need.height, room.height);
+    Bounds::new(point(x, y), size(w, h))
 }
 
 impl Dialog {
-    pub fn render(&self, cx: &mut Context<Root>) -> impl IntoElement + use<> {
+    pub fn render(&self, window: &Window, cx: &mut Context<Root>) -> impl IntoElement + use<> {
         let (title, body, action, tint) = match &self.kind {
             Kind::NewWorktree { project_name, branch, base, setup, branches, .. } => {
                 let typed = branch.read(cx).text().trim().to_owned();
@@ -289,52 +309,76 @@ impl Dialog {
                 t!("Close"),
                 tokens::danger(),
             ),
+            Kind::ClosePlace { name, terms, busy } => (
+                t!("Close everything in {name}?"),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(t!(
+                        "{} tabs will close, and anything running in them will stop. The folder and its files stay, and old agent sessions can be reopened later.",
+                        terms.len()
+                    ))
+                    .when(*busy > 0, |d| {
+                        d.child(
+                            div()
+                                .text_color(tokens::danger())
+                                .child(t!("{busy} of them are still working and will be stopped.")),
+                        )
+                    }),
+                t!("Close all"),
+                tokens::danger(),
+            ),
         };
         let waiting = self.busy || matches!(self.kind, Kind::RemoveWorktree { check: None, .. });
         let action = if self.busy { t!("In progress…") } else { action };
-        div()
-            .absolute()
-            .inset_0()
-            .flex()
-            .justify_center()
-            .items_start()
-            .pt(px(110.))
-            .bg(tokens::veil())
-            .occlude()
-            .child(
-                div()
-                    .key_context("Dialog")
-                    .track_focus(&self.focus)
-                    .on_action(cx.listener(Root::cancel_dialog))
-                    .on_action(cx.listener(Root::confirm_dialog))
-                    .on_action(cx.listener(Root::next_field))
-                    .w(px(460.))
-                    .max_w_full()
-                    .p_4()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .map(floating)
-                    .child(strong(title).text_base())
-                    .child(body)
-                    .children(self.error.clone().map(error))
-                    .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .gap_2()
-                            .child(
-                                button("huy", t!("Cancel"), None).on_click(
+        let room = window.viewport_size();
+        let whole = Bounds::new(Point::default(), room);
+        let at = self.over.map_or(whole, |over| region(over, size(px(492.), px(240.)), room));
+        div().absolute().inset_0().bg(tokens::veil()).occlude().child(
+            div()
+                .absolute()
+                .left(at.origin.x)
+                .top(at.origin.y)
+                .w(at.size.width)
+                .h(at.size.height)
+                .flex()
+                .justify_center()
+                .items_center()
+                .p_4()
+                .child(
+                    div()
+                        .key_context("Dialog")
+                        .track_focus(&self.focus)
+                        .on_action(cx.listener(Root::cancel_dialog))
+                        .on_action(cx.listener(Root::confirm_dialog))
+                        .on_action(cx.listener(Root::next_field))
+                        .w(px(460.))
+                        .max_w_full()
+                        .p_4()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .map(floating)
+                        .child(strong(title).text_base())
+                        .child(body)
+                        .children(self.error.clone().map(error))
+                        .child(
+                            div()
+                                .flex()
+                                .justify_end()
+                                .gap_2()
+                                .child(button("huy", t!("Cancel"), None).on_click(
                                     cx.listener(|this, _, w, cx| this.cancel_dialog(&Cancel, w, cx)),
+                                ))
+                                .child(
+                                    button("lam", action, Some(tint))
+                                        .when(waiting, |b| b.opacity(0.5))
+                                        .on_click(cx.listener(|this, _, w, cx| this.run_dialog(w, cx))),
                                 ),
-                            )
-                            .child(
-                                button("lam", action, Some(tint))
-                                    .when(waiting, |b| b.opacity(0.5))
-                                    .on_click(cx.listener(|this, _, w, cx| this.run_dialog(w, cx))),
-                            ),
-                    ),
-            )
+                        ),
+                ),
+        )
     }
 }
 
@@ -508,5 +552,23 @@ fn kept(check: &RemovalCheck) -> Div {
         note(t!("The branch is kept, including {} commits not pushed yet.", check.unpushed))
     } else {
         note(t!("The branch is kept."))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::region;
+    use gpui::{Bounds, point, px, size};
+
+    #[test]
+    fn a_box_sits_in_the_middle_of_its_pane_and_inside_the_window() {
+        let (need, room) = (size(px(400.), px(200.)), size(px(1000.), px(800.)));
+        let at = |x: f32, y: f32, w: f32, h: f32| {
+            region(Bounds::new(point(px(x), px(y)), size(px(w), px(h))), need, room)
+        };
+        assert_eq!(at(300., 40., 700., 700.).center(), point(px(650.), px(390.)));
+        // Ô hẹp sát mép phải: hộp lùi vào, không tràn ra ngoài.
+        let narrow = at(900., 40., 100., 700.);
+        assert_eq!((narrow.right(), narrow.size.width), (px(1000.), px(400.)));
     }
 }

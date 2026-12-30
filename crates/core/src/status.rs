@@ -312,7 +312,8 @@ pub fn claude_hook(input: &Value, home: Option<PathBuf>) -> Option<Report> {
         kind: "claude".into(),
         state: Some(State::Running),
         session: text("session_id"),
-        home,
+        // Windows viết đường dẫn hai kiểu, mà máy khác thì chỉ so chữ.
+        home: home.map(|h| crate::os::slashed(&h)),
         note: None,
         task: None,
         child: None,
@@ -464,9 +465,9 @@ pub fn write_claude_plugin(paths: &Paths) -> io::Result<PathBuf> {
     let manifest = json!({
         "name": "x-agents",
         "version": env!("CARGO_PKG_VERSION"),
-        "description": t!("Reports status to x-agents and explains the x-agents command"),
+        "description": t!("Reports status to X Agents and explains the x-agents command"),
     });
-    let skill = format!("{SKILL_HEAD}{}", crate::guide::TEXT);
+    let skill = crate::guide::skill("You are running inside x-agents and the `x-agents` command does these.");
     let files: [(&str, Vec<u8>); 3] = [
         (".claude-plugin/plugin.json", serde_json::to_vec_pretty(&manifest)?),
         ("hooks/hooks.json", serde_json::to_vec_pretty(&json!({ "hooks": hooks }))?),
@@ -482,14 +483,6 @@ pub fn write_claude_plugin(paths: &Paths) -> io::Result<PathBuf> {
     }
     Ok(root)
 }
-
-const SKILL_HEAD: &str = "\
----
-name: x-agents
-description: Use when the user asks to open, watch or delegate to another agent or terminal, create a worktree, or drive a real Chrome browser (open a page, click, type, screenshot, end-to-end test). You are running inside x-agents and the `x-agents` command does these.
----
-
-";
 
 /// Đặt lệnh `x-agents` ở chỗ cố định, để hook và agent gọi được dù app nằm đâu.
 pub fn link_tool(paths: &Paths) -> io::Result<()> {

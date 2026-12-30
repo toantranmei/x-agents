@@ -12,6 +12,7 @@ pub struct Codex {
     cwd: String,
     /// Thư mục ngoài dự án mà nó cũng được sửa.
     folders: Vec<PathBuf>,
+    brief: String,
     replay: bool,
     next: u64,
     thread: Option<String>,
@@ -19,6 +20,9 @@ pub struct Codex {
     pending: HashMap<u64, Wanted>,
     /// Câu gửi khi chưa có phiên, hoặc lượt đang chạy không nhận thêm lời.
     held: Vec<Held>,
+    /// Câu hỏi về chính cuộc chat tới trước khi Codex đáp lời chào.
+    early: Vec<Subject>,
+    greeted: bool,
     items: HashMap<String, ItemId>,
     asks: HashMap<ItemId, Asked>,
     thinking: Option<std::time::Instant>,
@@ -54,12 +58,19 @@ enum Wanted {
         seen: Vec<Value>,
     },
     Back,
+    Look(Subject),
     Other,
 }
 
 impl Codex {
     pub fn new(cwd: &str, folders: &[PathBuf]) -> Self {
         Self { cwd: cwd.into(), folders: folders.into(), ..Self::default() }
+    }
+
+    /// Lời dặn riêng cho cuộc này, ngoài cấu hình của người dùng.
+    pub fn briefed(mut self, brief: &str) -> Self {
+        self.brief = brief.into();
+        self
     }
 
     fn call(&mut self, wanted: Wanted, method: &str, params: Value) -> Value {
@@ -76,8 +87,13 @@ impl Codex {
             params["sandbox"] = sandbox.into();
             params["approvalsReviewer"] = reviewer.into();
         }
-        if let Some(note) = crate::store::about_folders(&self.folders) {
-            params["developerInstructions"] = note.into();
+        let notes: Vec<String> = [crate::store::about_folders(&self.folders), Some(self.brief.clone())]
+            .into_iter()
+            .flatten()
+            .filter(|n| !n.is_empty())
+            .collect();
+        if !notes.is_empty() {
+            params["developerInstructions"] = notes.join("\n\n").into();
         }
         params
     }
@@ -144,12 +160,17 @@ impl Codex {
         let result = &line["result"];
         match (wanted, error) {
             (Wanted::Hello, None) => {
-                return vec![
+                self.greeted = true;
+                let mut out = vec![
                     json!({"method": "initialized"}),
                     self.call(Wanted::Models, "model/list", json!({})),
                     self.call(Wanted::Account, "account/read", json!({})),
                     self.open(talk),
                 ];
+                for subject in std::mem::take(&mut self.early) {
+                    out.extend(self.look(subject, talk));
+                }
+                return out;
             }
             (Wanted::Models, None) => {
                 let models = blocks(&result["data"]).filter(|m| m["hidden"] != true).map(|m| Model {
@@ -164,7 +185,11 @@ impl Codex {
                     ("compact", t!("Summarize the chat to free up context")),
                     ("review", t!("Review uncommitted changes")),
                 ];
-                let commands = own.map(|(name, about)| Command { name: name.into(), about: about.into() });
+                let commands = own.map(|(name, about)| Command {
+                    name: name.into(),
+                    about: about.into(),
+                    hint: String::new(),
+                });
                 talk.menu(super::Menu { models: models.collect(), commands: commands.into() });
             }
             (Wanted::Account, None)
@@ -203,6 +228,22 @@ impl Codex {
             (Wanted::Turns { .. } | Wanted::Back, Some(e)) => {
                 talk.rewound = Some(Err(t!("Codex could not go back: {e}")));
             }
+            (Wanted::Look(subject), None) => talk.look(
+                subject,
+                Ok(|looks: &mut Looks| match subject {
+                    Subject::Mcp => looks.servers = Some(about::servers(result)),
+                    _ => {
+                        let now = status::now();
+                        let own = crate::usage::from_codex(result, None, now);
+                        let limits =
+                            own.windows.into_iter().map(|window| Limit { of: String::new(), window });
+                        let plan = text(&result["rateLimits"]["planType"]);
+                        looks.spent =
+                            Some(Spent { at: now, plan, limits: limits.collect(), ..Spent::default() });
+                    }
+                }),
+            ),
+            (Wanted::Look(subject), Some(why)) => talk.look(subject, Err::<fn(&mut Looks), _>(why)),
             (Wanted::Turn(_), None) => {
                 self.turn = result["turn"]["id"].as_str().map(str::to_owned);
                 return self.push_rest();
@@ -582,6 +623,10 @@ impl Codex {
         let failed = turn["status"] == "failed";
         if failed {
             trouble(&turn["error"], talk);
+            // Codex không nói khi nào nạp lại; bên lo bot sẽ tự tra trong hạn mức đã biết.
+            if turn["error"]["codexErrorInfo"] == "usageLimitExceeded" {
+                talk.info(|i| i.until = status::now() + 5 * 3600);
+            }
         }
         let secs = (turn["durationMs"].as_u64().unwrap_or(0) / 1000) as u32;
         talk.add(Part::End { secs, tokens: 0, cost: 0., stopped });
@@ -701,6 +746,22 @@ impl Brain for Codex {
         if starting { Vec::new() } else { self.release(talk) }
     }
 
+    fn look(&mut self, subject: Subject, _: &mut Talk) -> Vec<Value> {
+        if !self.greeted {
+            self.early.push(subject);
+            return Vec::new();
+        }
+        match subject {
+            Subject::Usage => vec![self.call(Wanted::Look(subject), "account/rateLimits/read", json!({}))],
+            Subject::Mcp => {
+                let params = json!({"detail": "toolsAndAuthOnly"});
+                vec![self.call(Wanted::Look(subject), "mcpServerStatus/list", params)]
+            }
+            // Codex tự báo con số này sau mỗi lượt, đã có sẵn trong `info`.
+            Subject::Context => Vec::new(),
+        }
+    }
+
     fn rewind(&mut self, key: &str, _files: bool, talk: &mut Talk) -> Vec<Value> {
         if self.thread.is_none() {
             talk.rewound = Some(Err(t!("Codex is still opening the session, try again in a moment").into()));
@@ -783,10 +844,6 @@ fn policy(mode: Mode) -> (&'static str, Option<&'static str>, &'static str) {
         Mode::Auto => ("on-request", Some("workspace-write"), "auto_review"),
         Mode::Full => ("never", Some("danger-full-access"), "user"),
     }
-}
-
-fn blocks(value: &Value) -> impl Iterator<Item = &Value> {
-    value.as_array().into_iter().flatten()
 }
 
 fn diff_of(changes: &[&Value]) -> String {

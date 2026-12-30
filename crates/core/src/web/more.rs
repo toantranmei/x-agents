@@ -60,6 +60,7 @@ impl Page {
     }
 
     pub(super) fn press_at(&self, at: (f64, f64), button: &str, times: u32) -> Result<(), String> {
+        self.show(at, true);
         self.mouse("mouseMoved", at, "none", 0)?;
         for count in 1..=times {
             self.mouse("mousePressed", at, button, count)?;
@@ -176,8 +177,10 @@ impl Browser {
                 // Cuộn tới đích có thể đã dời điểm đầu đi, nên hỏi lại.
                 let from = page.point(&word("from").into()).unwrap_or(from);
                 let to = page.point(&word("to").into()).unwrap_or(to);
+                page.show(from, true);
                 if page.own {
                     page.call("XAgents.drag", json!({ "from": [from.0, from.1], "to": [to.0, to.1] }))?;
+                    page.show(to, false);
                     return here();
                 }
                 page.mouse("mouseMoved", from, "none", 0)?;
@@ -188,12 +191,17 @@ impl Browser {
                     page.mouse("mouseMoved", at, "left", 0)?;
                     std::thread::sleep(Duration::from_millis(16));
                 }
+                page.show(to, false);
                 page.mouse("mouseReleased", to, "left", 1)?;
                 here()
             }
             "mouse" => {
                 let at = (number("x").unwrap_or(0.), number("y").unwrap_or(0.));
                 let button = if word("button").is_empty() { "left" } else { word("button") };
+                match word("do") {
+                    "move" | "down" | "up" => page.show(at, word("do") == "down"),
+                    _ => {}
+                }
                 match word("do") {
                     "move" => page.mouse("mouseMoved", at, "none", 0)?,
                     "down" => page.mouse("mousePressed", at, button, 1)?,

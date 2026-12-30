@@ -1,6 +1,7 @@
 //! Terminal nào đang cần bạn để ý, và khi nào thì gọi.
 
 use super::*;
+use x_agents_core::bots::Role;
 use x_agents_core::status::{AgentInfo, State};
 use x_agents_lang::t;
 
@@ -33,6 +34,13 @@ impl Root {
         self.calling.remove(&id);
         window.focus(&self.focus, cx);
         self.peek = false;
+        // Cuộc chat bot tự mở thì chưa có tab nào.
+        if let Some(term) = self.terms.get(&id)
+            && !self.layout.everywhere().any(|(_, p)| p.find(id).is_some())
+        {
+            let place = self.place_for(term);
+            self.layout.add_tab(&place, id);
+        }
         self.layout.reveal(id);
         self.changed(window, cx);
     }
@@ -88,6 +96,13 @@ impl Root {
             State::Ready | State::Interrupted | State::Running | State::Monitoring => false,
         };
         if !worth {
+            return;
+        }
+        // Bot tự báo khi có gì cần bạn; từng lần chạy xong thì đừng gọi, trừ khi nó kẹt.
+        if term.role.is_some()
+            && agent.state == State::Done
+            && !matches!(term.role, Some(Role::Home(_) | Role::Side(_)))
+        {
             return;
         }
         let first = windows::is_first(window.window_handle().window_id());

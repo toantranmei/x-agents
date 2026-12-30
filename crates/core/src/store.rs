@@ -1,5 +1,6 @@
 //! Danh sách dự án, lưu ở `projects.json`. Worktree không lưu: git là nguồn đúng duy nhất.
 
+use crate::forges::{Forge, Login};
 use crate::git;
 use crate::paths::{Paths, write_atomic};
 use crate::proto::Project;
@@ -17,6 +18,8 @@ struct Entry {
     setup: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     folders: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    logins: Vec<Login>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -43,6 +46,7 @@ impl Store {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Saved::default(),
             Err(e) => return Err(t!("Could not read {}: {e}", file.display())),
         };
+        bind(&paths, &saved);
         Ok(Self { paths, saved: Mutex::new(saved) })
     }
 
@@ -56,6 +60,7 @@ impl Store {
                 saved.projects = before;
                 return Err(t!("Could not save the project list: {e}"));
             }
+            bind(&self.paths, &saved);
         }
         Ok(out)
     }
@@ -95,7 +100,8 @@ impl Store {
                 .map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") })
                 .find(|id| saved.projects.iter().all(|p| p.id != *id))
                 .expect("there is always a free id");
-            let entry = Entry { id, name, path: root, setup: String::new(), folders: Vec::new() };
+            let entry =
+                Entry { id, name, path: root, setup: String::new(), folders: Vec::new(), logins: Vec::new() };
             saved.projects.push(entry.clone());
             Ok(entry)
         })?;
@@ -115,6 +121,18 @@ impl Store {
         self.change(|saved| {
             for p in saved.projects.iter_mut().filter(|p| p.id == id) {
                 p.setup = setup.trim().to_owned();
+            }
+            Ok(())
+        })
+    }
+
+    /// `login` trống là dùng tài khoản chung của máy.
+    pub fn set_login(&self, id: &str, forge: Forge, login: Option<&Login>) -> Result<(), String> {
+        let id = self.entry(id)?.id;
+        self.change(|saved| {
+            for p in saved.projects.iter_mut().filter(|p| p.id == id) {
+                p.logins.retain(|l| l.forge != forge);
+                p.logins.extend(login.cloned());
             }
             Ok(())
         })
@@ -188,6 +206,10 @@ pub fn about_folders(folders: &[PathBuf]) -> Option<String> {
     })
 }
 
+fn bind(paths: &Paths, saved: &Saved) {
+    crate::forges::bind(paths, saved.projects.iter().map(|p| (p.path.clone(), p.logins.clone())).collect());
+}
+
 fn describe(entry: Entry) -> Project {
     let (git, worktrees, problem) = if !entry.path.is_dir() {
         (false, Vec::new(), Some(t!("Folder not found").to_owned()))
@@ -207,5 +229,6 @@ fn describe(entry: Entry) -> Project {
         problem,
         setup: entry.setup,
         folders: entry.folders,
+        logins: entry.logins,
     }
 }
